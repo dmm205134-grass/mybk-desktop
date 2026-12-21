@@ -36,6 +36,11 @@ const el = {
   sidebar: document.getElementById('sidebar'),
   btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
   portalNav: document.getElementById('portal-nav'),
+  portalIndicator: document.getElementById('portal-indicator'),
+  portalTransition: document.getElementById('portal-transition'),
+  transitionIcon: document.getElementById('transition-icon'),
+  transitionTitle: document.getElementById('transition-title'),
+  transitionDesc: document.getElementById('transition-desc'),
   btnBack: document.getElementById('btn-back'),
   btnForward: document.getElementById('btn-forward'),
   btnReload: document.getElementById('btn-reload'),
@@ -84,11 +89,65 @@ function showToast(message, type = 'info') {
   }, 3400);
 }
 
-function renderPortals() {
+function spawnGlassRipple(button, event) {
+  const rect = button.getBoundingClientRect();
+  const size = Math.max(rect.width, rect.height);
+  const x = event ? event.clientX - rect.left - size / 2 : rect.width / 2 - size / 2;
+  const y = event ? event.clientY - rect.top - size / 2 : rect.height / 2 - size / 2;
+
+  const ripple = document.createElement('span');
+  ripple.className = 'glass-ripple';
+  ripple.style.width = `${size}px`;
+  ripple.style.height = `${size}px`;
+  ripple.style.left = `${x}px`;
+  ripple.style.top = `${y}px`;
+  button.appendChild(ripple);
+  setTimeout(() => ripple.remove(), 580);
+}
+
+function syncPortalIndicator() {
+  const activeBtn = el.portalNav.querySelector(`.portal-item[data-portal-id="${state.activePortalId}"]`);
+  if (!activeBtn || state.settings.sidebarHidden) {
+    el.portalIndicator.classList.remove('visible');
+    return;
+  }
+  el.portalIndicator.style.transform = `translateY(${activeBtn.offsetTop}px)`;
+  el.portalIndicator.style.height = `${activeBtn.offsetHeight}px`;
+  el.portalIndicator.classList.add('visible');
+}
+
+function playPortalTransition(portal) {
+  if (!portal || !el.portalTransition) return;
+  el.transitionIcon.textContent = PORTAL_ICONS[portal.id] || '🔗';
+  el.transitionTitle.textContent = portal.name;
+  el.transitionDesc.textContent = portal.description || 'Đang mở không gian làm việc...';
+
+  el.portalTransition.classList.remove('animate');
+  // Force reflow so the spring + shimmer animation replays smoothly every switch
+  void el.portalTransition.offsetWidth;
+  el.portalTransition.classList.add('animate');
+}
+
+function updateActivePortalUI(portalId, shouldPulse = false) {
+  state.activePortalId = portalId;
+  for (const btn of el.portalNav.querySelectorAll('.portal-item')) {
+    const isActive = btn.dataset.portalId === portalId;
+    btn.classList.toggle('active', isActive);
+    if (isActive && shouldPulse) {
+      btn.classList.remove('pulse');
+      void btn.offsetWidth;
+      btn.classList.add('pulse');
+    }
+  }
+  requestAnimationFrame(syncPortalIndicator);
+}
+
+function renderPortalsOnce() {
   el.portalNav.innerHTML = '';
   for (const portal of state.portals) {
     const btn = document.createElement('button');
     btn.className = `portal-item${portal.id === state.activePortalId ? ' active' : ''}`;
+    btn.dataset.portalId = portal.id;
     btn.title = `${portal.name} — ${portal.description} (${portal.shortcut})`;
     btn.innerHTML = `
       <span class="portal-icon">${PORTAL_ICONS[portal.id] || '🔗'}</span>
@@ -97,12 +156,16 @@ function renderPortals() {
         <span class="portal-shortcut">${portal.shortcut}</span>
       </span>
     `;
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (event) => {
+      spawnGlassRipple(btn, event);
       if (state.modalOpen) closeSettingsModal();
+      updateActivePortalUI(portal.id, true);
+      playPortalTransition(portal);
       window.mybk.switchPortal(portal.id);
     });
     el.portalNav.appendChild(btn);
   }
+  requestAnimationFrame(syncPortalIndicator);
 }
 
 function applyThemeUI(theme) {
@@ -126,6 +189,7 @@ function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
   el.btnToggleSidebar.title = state.settings.sidebarHidden
     ? 'Hiện thanh bên (Ctrl+B)'
     : 'Ẩn thanh bên (Ctrl+B)';
+  setTimeout(syncPortalIndicator, 60);
 }
 
 function applyZoomUI(zoomFactor) {
@@ -271,6 +335,8 @@ function bindEvents() {
   el.winMax.addEventListener('click', () => window.mybk.windowControl('maximize'));
   el.winClose.addEventListener('click', () => window.mybk.windowControl('close'));
 
+  window.addEventListener('resize', () => requestAnimationFrame(syncPortalIndicator));
+
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.modalOpen) {
       closeSettingsModal();
@@ -285,17 +351,21 @@ async function init() {
   state.activePortalId = initial.activePortalId;
   state.settings = initial.settings;
 
-  renderPortals();
+  renderPortalsOnce();
   applyThemeUI(state.settings.theme);
   applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
   applyZoomUI(state.settings.zoomFactor);
   el.toggleAutoLogin.checked = state.settings.autoLogin;
   applyCredentialUI(initial.credentials);
 
+  const initialPortal = state.portals.find((p) => p.id === state.activePortalId) || state.portals[0];
+  if (initialPortal) {
+    playPortalTransition(initialPortal);
+  }
+
   window.mybk.onPortalState((payload) => {
-    if (payload.activePortalId) {
-      state.activePortalId = payload.activePortalId;
-      renderPortals();
+    if (payload.activePortalId && payload.activePortalId !== state.activePortalId) {
+      updateActivePortalUI(payload.activePortalId, true);
     }
     if (typeof payload.title === 'string' && payload.title.trim()) {
       el.pageTitle.textContent = payload.title;
@@ -316,6 +386,13 @@ async function init() {
     }
     if (typeof payload.isLoading === 'boolean') {
       el.loadingBar.classList.toggle('active', payload.isLoading);
+    }
+  });
+
+  window.mybk.onPortalTransition((portal) => {
+    if (portal && portal.id) {
+      updateActivePortalUI(portal.id, true);
+      playPortalTransition(portal);
     }
   });
 

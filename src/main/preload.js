@@ -44,4 +44,9 @@ contextBridge.exposeInMainWorld('mybk', {
     ipcRenderer.on('settings:sidebar-changed', handler);
     return () => ipcRenderer.removeListener('settings:sidebar-changed', handler);
   },
+  onPortalTransition: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('portal:transition', handler);
+    return () => ipcRenderer.removeListener('portal:transition', handler);
+  },
 });

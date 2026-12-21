@@ -41,17 +41,18 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2.0
-          name: MyBK Desktop v1.2.0 (Windows)
+          tag_name: v1.3.0
+          name: MyBK Desktop v1.3.0 (Windows)
           body: |
-            ## MyBK Desktop v1.2.0 cho Windows 10/11
+            ## MyBK Desktop v1.3.0 — Liquid Glass & Motion Graphics
 
-            ### Điểm mới ở bản v1.2.0
-            - Áp dụng bộ font **Google Sans Flex** & **Google Sans Code** (giống giao diện Antigravity, hỗ trợ đầy đủ dấu tiếng Việt) cho cả thanh công cụ lẫn trang MyBK / BK-LMS.
+            ### Điểm mới ở bản v1.3.0
+            - Giao diện **Liquid Glass** hiện đại: nền kính mờ khúc xạ, viền sáng specular và ánh sáng cực quang dịu phía sau thanh tiêu đề & sidebar.
+            - **Motion Graphics mượt mà khi bấm chuyển ứng dụng**: thanh trượt kính lỏng có độ nảy lò xo (spring physics), gợn sóng ánh sáng tại điểm chạm, và thẻ chuyển cảnh Liquid Glass kèm vệt sáng shimmer khi mở từng cổng.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.1.2.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-1.2.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.1.3.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-1.3.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

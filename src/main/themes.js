@@ -24,6 +24,17 @@ const COMMON_POLISH_CSS = `
 
   html, body {
     scroll-behavior: smooth;
+    animation: mybk-page-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes mybk-page-enter {
+    from { opacity: 0.72; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  header, nav, .navbar {
+    backdrop-filter: blur(18px) saturate(165%) !important;
+    -webkit-backdrop-filter: blur(18px) saturate(165%) !important;
   }
 
   ::-webkit-scrollbar {

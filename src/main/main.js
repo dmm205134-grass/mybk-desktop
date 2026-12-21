@@ -33,8 +33,10 @@ let mainWindow = null;
 let settingsStore = null;
 let credentialVault = null;
 let currentSettings = null;
-let activePortalId = 'mybk';
+let activePortalId = 'lms';
 let isModalOpen = false;
+let isTransitioning = false;
+let portalRevealTimer = null;
 
 /** @type {Map<string, { view: WebContentsView, cssKey: string | null, lastSsoAttemptAt: number }>} */
 const portalViews = new Map();
@@ -66,7 +68,7 @@ function getContentBounds() {
 function layoutActiveView() {
   const entry = portalViews.get(activePortalId);
   if (!entry) return;
-  if (isModalOpen) {
+  if (isModalOpen || isTransitioning) {
     entry.view.setVisible(false);
     return;
   }
@@ -319,18 +321,40 @@ function getOrCreatePortalView(portalId) {
 
 function switchPortal(portalId, overrideUrl = null) {
   const portal = getPortalById(portalId);
+  const wasNewView = !portalViews.has(portal.id);
   activePortalId = portal.id;
   currentSettings = settingsStore.save({ lastTab: portal.id });
 
-  for (const [id, entry] of portalViews.entries()) {
-    entry.view.setVisible(id === portal.id && !isModalOpen);
+  if (portalRevealTimer) {
+    clearTimeout(portalRevealTimer);
+    portalRevealTimer = null;
   }
+
+  // Temporarily hide WebContentsViews so the Liquid Glass motion stage plays cleanly
+  isTransitioning = true;
+  for (const entry of portalViews.values()) {
+    entry.view.setVisible(false);
+  }
+
+  sendToShell('portal:transition', {
+    id: portal.id,
+    name: portal.name,
+    description: portal.description,
+  });
 
   const entry = getOrCreatePortalView(portal.id);
   if (overrideUrl) {
     entry.view.webContents.loadURL(overrideUrl);
   }
-  layoutActiveView();
+
+  const delayMs = wasNewView ? 420 : 260;
+  portalRevealTimer = setTimeout(() => {
+    portalRevealTimer = null;
+    isTransitioning = false;
+    layoutActiveView();
+    emitPortalState(portal.id);
+  }, delayMs);
+
   emitPortalState(portal.id);
 }
 

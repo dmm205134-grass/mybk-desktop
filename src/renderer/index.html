@@ -11,6 +11,12 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="aurora-bg" aria-hidden="true">
+    <span class="aurora-orb orb-1"></span>
+    <span class="aurora-orb orb-2"></span>
+    <span class="aurora-orb orb-3"></span>
+  </div>
+
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
     <header class="titlebar">
@@ -83,7 +89,10 @@
     <div class="workspace">
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-section-label">CỔNG BÁCH KHOA</div>
-        <nav class="portal-nav" id="portal-nav"></nav>
+        <div class="portal-nav-wrap">
+          <div class="portal-indicator" id="portal-indicator" aria-hidden="true"></div>
+          <nav class="portal-nav" id="portal-nav"></nav>
+        </div>
 
         <div class="sidebar-footer">
           <button id="btn-auth-status" class="auth-status-btn" title="Thiết lập tự động đăng nhập SSO">
@@ -98,11 +107,18 @@
         </div>
       </aside>
 
-      <!-- Placeholder where Electron WebContentsView is positioned -->
+      <!-- Placeholder & Liquid Glass Motion Transition Host -->
       <main class="content-host" id="content-host">
-        <div class="content-placeholder" id="content-placeholder">
-          <div class="spinner"></div>
-          <p>Đang tải cổng thông tin Bách Khoa...</p>
+        <div class="portal-transition" id="portal-transition">
+          <div class="glass-stage-card">
+            <div class="glass-shimmer" aria-hidden="true"></div>
+            <div class="transition-ring">
+              <span class="transition-icon" id="transition-icon">📚</span>
+            </div>
+            <h2 class="transition-title" id="transition-title">BK-LMS</h2>
+            <p class="transition-desc" id="transition-desc">Đang chuyển không gian làm việc...</p>
+            <div class="liquid-progress"><span class="liquid-progress-bar"></span></div>
+          </div>
         </div>
       </main>
     </div>
