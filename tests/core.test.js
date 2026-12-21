@@ -91,9 +91,10 @@ test('credential vault refuses to save when OS encryption is unavailable', () =>
 });
 
 test('portals helpers classify HCMUT URLs and match portal tabs accurately', () => {
-  assert.equal(PORTALS.length, 4);
+  assert.equal(PORTALS.length, 5);
   assert.equal(getPortalById('lms').id, 'lms');
-  assert.equal(getPortalById('unknown').id, 'mybk');
+  assert.equal(getPortalById('dkmh').id, 'dkmh');
+  assert.equal(getPortalById('unknown').id, 'lms');
 
   assert.equal(isHcmutUrl('https://mybk.hcmut.edu.vn/my/index.action'), true);
   assert.equal(isHcmutUrl('https://lms.hcmut.edu.vn/course/view.php?id=10'), true);
@@ -106,7 +107,9 @@ test('portals helpers classify HCMUT URLs and match portal tabs accurately', () 
   assert.equal(isLmsLoginUrl('https://lms.hcmut.edu.vn/my/'), false);
 
   assert.equal(matchPortalIdForUrl('https://mybk.hcmut.edu.vn/my/index.action'), 'mybk');
+  assert.equal(matchPortalIdForUrl('https://mybk.hcmut.edu.vn/app/'), 'stinfo');
   assert.equal(matchPortalIdForUrl('https://mybk.hcmut.edu.vn/stinfo/lichhoc'), 'stinfo');
+  assert.equal(matchPortalIdForUrl('https://mybk.hcmut.edu.vn/dkmh/home.action'), 'dkmh');
   assert.equal(matchPortalIdForUrl('https://lms.hcmut.edu.vn/my/'), 'lms');
   assert.equal(matchPortalIdForUrl('https://bkpay.hcmut.edu.vn/'), 'bkpay');
   assert.equal(matchPortalIdForUrl('https://example.com'), null);

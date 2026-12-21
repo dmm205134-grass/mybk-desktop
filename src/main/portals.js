@@ -1,31 +1,41 @@
 const PORTALS = [
   {
-    id: 'mybk',
-    name: 'MyBK',
-    shortLabel: 'MyBK',
-    description: 'Cổng thông tin My Bach Khoa',
-    url: 'https://mybk.hcmut.edu.vn/my/index.action',
-    hosts: ['mybk.hcmut.edu.vn'],
-    shortcut: 'Ctrl+1',
-  },
-  {
     id: 'lms',
     name: 'BK-LMS',
     shortLabel: 'LMS',
-    description: 'Hệ thống học tập trực tuyến BKeL',
+    description: 'Hệ Thống Hỗ Trợ Giảng Dạy Và Học Tập (BKeL)',
     url: 'https://lms.hcmut.edu.vn/my/',
     hosts: ['lms.hcmut.edu.vn', 'e-learning.hcmut.edu.vn'],
-    shortcut: 'Ctrl+2',
+    shortcut: 'Ctrl+1',
   },
   {
     id: 'stinfo',
     name: 'Thông tin SV',
     shortLabel: 'SV',
-    description: 'Thời khóa biểu, Lịch thi, Bảng điểm',
-    url: 'https://mybk.hcmut.edu.vn/stinfo/',
+    description: 'Xem thông tin SV, TKB, Lịch thi, Bảng điểm',
+    url: 'https://mybk.hcmut.edu.vn/app/',
     hosts: ['mybk.hcmut.edu.vn'],
-    pathPrefix: '/stinfo',
+    pathPrefix: '/app',
+    shortcut: 'Ctrl+2',
+  },
+  {
+    id: 'dkmh',
+    name: 'Đăng ký Môn học',
+    shortLabel: 'ĐKMH',
+    description: 'Đăng ký Kế hoạch học tập, Đăng ký môn học',
+    url: 'https://mybk.hcmut.edu.vn/dkmh/home.action',
+    hosts: ['mybk.hcmut.edu.vn'],
+    pathPrefix: '/dkmh',
     shortcut: 'Ctrl+3',
+  },
+  {
+    id: 'mybk',
+    name: 'MyBK',
+    shortLabel: 'MyBK',
+    description: 'Cổng tổng hợp My Bach Khoa',
+    url: 'https://mybk.hcmut.edu.vn/my/index.action',
+    hosts: ['mybk.hcmut.edu.vn'],
+    shortcut: 'Ctrl+4',
   },
   {
     id: 'bkpay',
@@ -34,7 +44,7 @@ const PORTALS = [
     description: 'Cổng thanh toán học phí trực tuyến',
     url: 'https://bkpay.hcmut.edu.vn/',
     hosts: ['bkpay.hcmut.edu.vn'],
-    shortcut: 'Ctrl+4',
+    shortcut: 'Ctrl+5',
   },
 ];
 
@@ -85,7 +95,10 @@ function matchPortalIdForUrl(rawUrl) {
       return 'bkpay';
     }
     if (parsed.hostname === 'mybk.hcmut.edu.vn') {
-      if (parsed.pathname.startsWith('/stinfo')) {
+      if (parsed.pathname.startsWith('/dkmh')) {
+        return 'dkmh';
+      }
+      if (parsed.pathname.startsWith('/app') || parsed.pathname.startsWith('/stinfo')) {
         return 'stinfo';
       }
       return 'mybk';

@@ -304,6 +304,20 @@ html, body {
   padding: 12px 8px;
 }
 
+.sidebar.hidden {
+  width: 0;
+  padding: 0;
+  border-right: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar-toggle-btn.active {
+  color: var(--accent);
+  background: var(--bg-active);
+}
+
 .sidebar-section-label {
   font-size: 10px;
   font-weight: 700;

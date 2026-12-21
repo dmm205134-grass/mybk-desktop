@@ -1,7 +1,8 @@
 const PORTAL_ICONS = {
-  mybk: '🏛️',
   lms: '📚',
   stinfo: '📅',
+  dkmh: '📝',
+  mybk: '🏛️',
   bkpay: '💳',
 };
 
@@ -15,11 +16,12 @@ const THEME_ORDER = ['dark', 'light', 'original'];
 
 let state = {
   portals: [],
-  activePortalId: 'mybk',
+  activePortalId: 'lms',
   settings: {
     theme: 'dark',
     autoLogin: true,
     sidebarCollapsed: false,
+    sidebarHidden: false,
     zoomFactor: 1.0,
   },
   credentials: {
@@ -32,6 +34,7 @@ let state = {
 
 const el = {
   sidebar: document.getElementById('sidebar'),
+  btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
   portalNav: document.getElementById('portal-nav'),
   btnBack: document.getElementById('btn-back'),
   btnForward: document.getElementById('btn-forward'),
@@ -114,9 +117,15 @@ function applyThemeUI(theme) {
   }
 }
 
-function applySidebarUI(collapsed) {
+function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
   state.settings.sidebarCollapsed = Boolean(collapsed);
+  state.settings.sidebarHidden = Boolean(hidden);
   el.sidebar.classList.toggle('collapsed', state.settings.sidebarCollapsed);
+  el.sidebar.classList.toggle('hidden', state.settings.sidebarHidden);
+  el.btnToggleSidebar.classList.toggle('active', !state.settings.sidebarHidden);
+  el.btnToggleSidebar.title = state.settings.sidebarHidden
+    ? 'Hiện thanh bên (Ctrl+B)'
+    : 'Ẩn thanh bên (Ctrl+B)';
 }
 
 function applyZoomUI(zoomFactor) {
@@ -179,9 +188,15 @@ function bindEvents() {
     if (e.target === el.modal) closeSettingsModal();
   });
 
+  el.btnToggleSidebar.addEventListener('click', async () => {
+    const nextHidden = !state.settings.sidebarHidden;
+    applySidebarUI(state.settings.sidebarCollapsed, nextHidden);
+    await window.mybk.setSidebarHidden(nextHidden);
+  });
+
   el.btnCollapse.addEventListener('click', async () => {
     const next = !state.settings.sidebarCollapsed;
-    applySidebarUI(next);
+    applySidebarUI(next, state.settings.sidebarHidden);
     await window.mybk.setSidebarCollapsed(next);
   });
 
@@ -272,7 +287,7 @@ async function init() {
 
   renderPortals();
   applyThemeUI(state.settings.theme);
-  applySidebarUI(state.settings.sidebarCollapsed);
+  applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
   applyZoomUI(state.settings.zoomFactor);
   el.toggleAutoLogin.checked = state.settings.autoLogin;
   applyCredentialUI(initial.credentials);
@@ -310,6 +325,10 @@ async function init() {
 
   window.mybk.onThemeChanged(({ theme }) => {
     applyThemeUI(theme);
+  });
+
+  window.mybk.onSidebarChanged(({ sidebarCollapsed, sidebarHidden }) => {
+    applySidebarUI(sidebarCollapsed, sidebarHidden);
   });
 }
 

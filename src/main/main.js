@@ -50,9 +50,11 @@ function getContentBounds() {
     return { x: SIDEBAR_EXPANDED_WIDTH, y: TITLEBAR_HEIGHT, width: 1000, height: 700 };
   }
   const [width, height] = mainWindow.getContentSize();
-  const sidebarW = currentSettings.sidebarCollapsed
-    ? SIDEBAR_COLLAPSED_WIDTH
-    : SIDEBAR_EXPANDED_WIDTH;
+  const sidebarW = currentSettings.sidebarHidden
+    ? 0
+    : currentSettings.sidebarCollapsed
+      ? SIDEBAR_COLLAPSED_WIDTH
+      : SIDEBAR_EXPANDED_WIDTH;
   return {
     x: sidebarW,
     y: TITLEBAR_HEIGHT,
@@ -179,15 +181,30 @@ async function maybeHandleSso(portalId, entry) {
   }
 }
 
+function toggleSidebarHidden() {
+  currentSettings = settingsStore.save({ sidebarHidden: !currentSettings.sidebarHidden });
+  layoutActiveView();
+  sendToShell('settings:sidebar-changed', {
+    sidebarHidden: currentSettings.sidebarHidden,
+    sidebarCollapsed: currentSettings.sidebarCollapsed,
+  });
+}
+
 function handleKeyboardShortcut(event, input) {
   if (input.type !== 'keyDown') return;
 
   const ctrl = input.control || input.meta;
   if (ctrl && !input.alt && !input.shift) {
-    if (input.key === '1') { event.preventDefault(); switchPortal('mybk'); return; }
-    if (input.key === '2') { event.preventDefault(); switchPortal('lms'); return; }
-    if (input.key === '3') { event.preventDefault(); switchPortal('stinfo'); return; }
-    if (input.key === '4') { event.preventDefault(); switchPortal('bkpay'); return; }
+    if (input.key === '1') { event.preventDefault(); switchPortal('lms'); return; }
+    if (input.key === '2') { event.preventDefault(); switchPortal('stinfo'); return; }
+    if (input.key === '3') { event.preventDefault(); switchPortal('dkmh'); return; }
+    if (input.key === '4') { event.preventDefault(); switchPortal('mybk'); return; }
+    if (input.key === '5') { event.preventDefault(); switchPortal('bkpay'); return; }
+    if (input.key.toLowerCase() === 'b') {
+      event.preventDefault();
+      toggleSidebarHidden();
+      return;
+    }
     if (input.key.toLowerCase() === 'r') {
       event.preventDefault();
       const entry = portalViews.get(activePortalId);
@@ -429,6 +446,12 @@ function registerIpcHandlers() {
 
   ipcMain.handle('settings:set-sidebar-collapsed', (_event, collapsed) => {
     currentSettings = settingsStore.save({ sidebarCollapsed: Boolean(collapsed) });
+    layoutActiveView();
+    return currentSettings;
+  });
+
+  ipcMain.handle('settings:set-sidebar-hidden', (_event, hidden) => {
+    currentSettings = settingsStore.save({ sidebarHidden: Boolean(hidden) });
     layoutActiveView();
     return currentSettings;
   });

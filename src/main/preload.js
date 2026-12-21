@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('mybk', {
 
   setTheme: (theme) => ipcRenderer.invoke('settings:set-theme', theme),
   setSidebarCollapsed: (collapsed) => ipcRenderer.invoke('settings:set-sidebar-collapsed', collapsed),
+  setSidebarHidden: (hidden) => ipcRenderer.invoke('settings:set-sidebar-hidden', hidden),
   setAutoLogin: (enabled) => ipcRenderer.invoke('settings:set-auto-login', enabled),
   adjustZoom: (delta) => ipcRenderer.invoke('settings:adjust-zoom', delta),
 
@@ -37,5 +38,10 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('settings:theme-changed', handler);
     return () => ipcRenderer.removeListener('settings:theme-changed', handler);
+  },
+  onSidebarChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('settings:sidebar-changed', handler);
+    return () => ipcRenderer.removeListener('settings:sidebar-changed', handler);
   },
 });
