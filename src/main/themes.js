@@ -9,10 +9,20 @@
  * course thumbnails, math formulas, and PDFs stay crisp and accurate.
  */
 
+const GOOGLE_FONTS_IMPORT = `@import url('https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,400..700&family=Google+Sans+Code:wght@400;500&display=swap');`;
+
 const COMMON_POLISH_CSS = `
-  html, body {
-    font-family: "Segoe UI", "Inter", system-ui, -apple-system, BlinkMacSystemFont, sans-serif !important;
+  html, body, p, a, li, td, th, h1, h2, h3, h4, h5, h6,
+  button, input, select, textarea, label, .btn, .nav-link, .card-title {
+    font-family: "Google Sans Flex", "Google Sans", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif !important;
     -webkit-font-smoothing: antialiased;
+  }
+
+  code, pre, kbd, samp {
+    font-family: "Google Sans Code", Consolas, ui-monospace, monospace !important;
+  }
+
+  html, body {
     scroll-behavior: smooth;
   }
 
@@ -48,7 +58,7 @@ const COMMON_POLISH_CSS = `
   }
 `;
 
-const DARK_THEME_CSS = `
+const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   :root {
     color-scheme: dark;
     --mybk-bg: #0b1120;
@@ -217,7 +227,7 @@ const DARK_THEME_CSS = `
   }
 `;
 
-const LIGHT_THEME_CSS = `
+const LIGHT_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   :root {
     color-scheme: light;
     --mybk-bg: #f4f7fb;

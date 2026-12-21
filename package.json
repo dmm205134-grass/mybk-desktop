@@ -1,6 +1,6 @@
 {
   "name": "mybk-desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Dark/Light và tự động giữ đăng nhập an toàn.",
   "main": "src/main/main.js",
   "author": "HCMUT Student",

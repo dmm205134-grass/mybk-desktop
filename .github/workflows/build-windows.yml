@@ -41,18 +41,17 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.0
-          name: MyBK Desktop v1.1.0 (Windows)
+          tag_name: v1.2.0
+          name: MyBK Desktop v1.2.0 (Windows)
           body: |
-            ## MyBK Desktop v1.1.0 cho Windows 10/11
+            ## MyBK Desktop v1.2.0 cho Windows 10/11
 
-            ### Điểm mới ở bản v1.1.0
-            - Đưa **BK-LMS**, **Thông tin Sinh viên (`mybk/app`)**, và **Đăng ký Môn học (`mybk/dkmh`)** lên thẳng thanh sidebar bên trái (`Ctrl+1..5`).
-            - Hỗ trợ **Ẩn / Hiện hoàn toàn thanh sidebar** bằng nút trên góc trái thanh tiêu đề hoặc phím tắt `Ctrl+B`.
+            ### Điểm mới ở bản v1.2.0
+            - Áp dụng bộ font **Google Sans Flex** & **Google Sans Code** (giống giao diện Antigravity, hỗ trợ đầy đủ dấu tiếng Việt) cho cả thanh công cụ lẫn trang MyBK / BK-LMS.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.1.1.0.exe** *(Khuyên dùng)*: Nhấn đúp để cài đặt / cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-1.1.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.1.2.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-1.2.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe
