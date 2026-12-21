@@ -1,0 +1,39 @@
+# MyBK Desktop
+
+Ứng dụng desktop dành riêng cho sinh viên Đại học Bách Khoa TP.HCM (HCMUT) trên Windows 10/11: gom **MyBK**, **BK-LMS (BKeL)**, **Thông tin sinh viên (TKB / Điểm)** và **BKPay** vào một cửa sổ hiện đại, có icon ngoài màn hình, tự làm đẹp giao diện và tự động giữ đăng nhập an toàn.
+
+## Tính năng chính
+
+- **Gom toàn bộ cổng Bách Khoa trong 1 app**:
+  - `Ctrl+1` — **MyBK** (`mybk.hcmut.edu.vn/my/index.action`)
+  - `Ctrl+2` — **BK-LMS / BKeL** (`lms.hcmut.edu.vn/my/`)
+  - `Ctrl+3` — **Thông tin SV** (`mybk.hcmut.edu.vn/stinfo/`)
+  - `Ctrl+4` — **BKPay** (`bkpay.hcmut.edu.vn`)
+- **Làm đẹp giao diện trực tiếp (`Ctrl+Shift+T`)**:
+  - **Tối hiện đại (Dark)** — dịu mắt, bo góc, giữ nguyên màu logo & hình ảnh
+  - **Sáng tối giản (Light)** — tinh gọn, sạch sẽ
+  - **Bản gốc (Original)** — hiển thị nguyên bản web trường khi cần
+- **Luôn giữ đăng nhập an toàn**:
+  - Tự động lưu cookies/session cục bộ trên máy (`persist:mybk-session`), mở app là vào thẳng.
+  - Hỗ trợ **Tự động đăng nhập HCMUT SSO** khi phiên bị trường hết hạn: tài khoản được mã hóa bằng **Windows DPAPI** (`safeStorage`) và **chỉ lưu cục bộ trên máy bạn**.
+  - An toàn: tự dừng nếu trang SSO báo sai mật khẩu hoặc yêu cầu CAPTCHA/2FA.
+- **Tiện ích nhỏ**: thanh tiêu đề mượt kiểu Windows 11, thu gọn sidebar, chỉnh độ phóng đại (`Ctrl + / - / 0`), thông báo khi tải slide/bài tập.
+
+## Cách cài đặt ra màn hình Desktop trên Windows 10/11
+
+1. Cài **Node.js (bản LTS)** tại https://nodejs.org/ (nếu máy chưa có).
+2. Tải thư mục `mybk-desktop` này về máy Windows của bạn.
+3. **Cách 1 (Khuyên dùng — tạo file cài `.exe` có icon ngoài Desktop)**:
+   - Nhấn đúp vào file `build-windows.bat`.
+   - Đợi ~1–2 phút, thư mục `dist/` sẽ tự mở ra với 2 file:
+     - `MyBK Desktop Setup 1.0.0.exe` — cài đặt xong tự tạo **icon MyBK Desktop ngoài màn hình Desktop** & Start Menu.
+     - `MyBK-Desktop-Portable-1.0.0.exe` — chạy trực tiếp không cần cài.
+4. **Cách 2 (Chạy nhanh không cần đóng gói)**:
+   - Nhấn đúp vào `start-app.bat` (hoặc chạy `npm install && npm start` trong Terminal).
+
+## Thiết lập tự động đăng nhập SSO
+
+1. Mở **MyBK Desktop**, bấm biểu tượng **⚙️ Cài đặt** ở góc trên bên phải (hoặc nút **Chưa lưu SSO** dưới cùng thanh bên trái).
+2. Bật công tắc **Tự động đăng nhập HCMUT SSO**.
+3. Nhập **Tên đăng nhập BKNetID** và **Mật khẩu**, sau đó bấm **Lưu tài khoản mã hóa**.
+4. Từ giờ mỗi khi phiên SSO hết hạn, app sẽ tự điền và đăng nhập lại giúp bạn.

@@ -1,0 +1,56 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build Windows Installer & Portable (.exe)
+        run: npm run dist:win
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyBK-Desktop-Windows
+          path: |
+            dist/*.exe
+            dist/*.blockmap
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: MyBK Desktop v1.0.0 (Windows)
+          body: |
+            ## MyBK Desktop cho Windows 10/11
+
+            Chọn 1 trong 2 file bên dưới để tải về:
+            - **MyBK Desktop Setup 1.0.0.exe** *(Khuyên dùng)*: Nhấn đúp để cài đặt, tự động tạo **icon MyBK Desktop ngoài màn hình Desktop** & Start Menu.
+            - **MyBK-Desktop-Portable-1.0.0.exe**: Chạy thẳng không cần cài đặt.
+          files: |
+            dist/MyBK Desktop Setup *.exe
+            dist/MyBK-Desktop-Portable-*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

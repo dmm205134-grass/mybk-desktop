@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:;" />
+  <title>MyBK Desktop</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Custom Frameless Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="brand">
+          <img src="../../build/icon.png" alt="MyBK" class="brand-icon" />
+          <span class="brand-title">MyBK</span>
+          <span class="brand-badge">Desktop</span>
+        </div>
+
+        <div class="nav-controls">
+          <button id="btn-back" class="icon-btn" title="Quay lại (Alt+←)" disabled>
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
+          </button>
+          <button id="btn-forward" class="icon-btn" title="Tiến tới (Alt+→)" disabled>
+            <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" /></svg>
+          </button>
+          <button id="btn-reload" class="icon-btn" title="Tải lại (Ctrl+R)">
+            <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" /></svg>
+          </button>
+          <button id="btn-home" class="icon-btn" title="Về trang chủ mục hiện tại">
+            <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5" /><path d="M5 9.5V20h14V9.5" /></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="titlebar-center">
+        <div class="address-pill" id="address-pill" title="Địa chỉ hiện tại">
+          <span class="lock-dot" aria-hidden="true"></span>
+          <span class="page-title" id="page-title">My Bach Khoa</span>
+          <span class="page-url" id="page-url">mybk.hcmut.edu.vn</span>
+        </div>
+      </div>
+
+      <div class="titlebar-right">
+        <button id="btn-theme" class="pill-btn" title="Đổi giao diện (Ctrl+Shift+T)">
+          <span id="theme-icon">🌙</span>
+          <span id="theme-label">Tối</span>
+        </button>
+
+        <button id="btn-external" class="icon-btn" title="Mở trang hiện tại bằng trình duyệt mặc định">
+          <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
+        </button>
+
+        <button id="btn-settings" class="icon-btn" title="Cài đặt & Tự động đăng nhập">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+        </button>
+
+        <div class="window-controls">
+          <button id="win-min" class="win-btn" title="Thu nhỏ">
+            <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" /></svg>
+          </button>
+          <button id="win-max" class="win-btn" title="Phóng to / Khôi phục">
+            <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
+          </button>
+          <button id="win-close" class="win-btn win-close" title="Đóng">
+            <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" /></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="loading-bar" id="loading-bar"></div>
+
+    <!-- Main Layout: Sidebar + Content Viewport -->
+    <div class="workspace">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-section-label">CỔNG BÁCH KHOA</div>
+        <nav class="portal-nav" id="portal-nav"></nav>
+
+        <div class="sidebar-footer">
+          <button id="btn-auth-status" class="auth-status-btn" title="Thiết lập tự động đăng nhập SSO">
+            <span class="status-dot" id="auth-dot"></span>
+            <span class="auth-status-text" id="auth-status-text">Chưa lưu SSO</span>
+          </button>
+
+          <button id="btn-collapse" class="collapse-btn" title="Thu gọn / Mở rộng thanh bên">
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
+            <span class="collapse-label">Thu gọn</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Placeholder where Electron WebContentsView is positioned -->
+      <main class="content-host" id="content-host">
+        <div class="content-placeholder" id="content-placeholder">
+          <div class="spinner"></div>
+          <p>Đang tải cổng thông tin Bách Khoa...</p>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Settings & Auto-Login Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title">Cài đặt MyBK Desktop</h2>
+          <p class="modal-subtitle">Tùy chỉnh giao diện và giữ đăng nhập tự động trên máy của bạn</p>
+        </div>
+        <button id="btn-close-modal" class="icon-btn" title="Đóng">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Theme Picker -->
+        <section class="setting-group">
+          <h3>Giao diện trang web</h3>
+          <div class="theme-grid" id="theme-grid">
+            <button class="theme-option" data-theme-value="dark">
+              <span class="theme-preview preview-dark"></span>
+              <span class="theme-name">Tối hiện đại</span>
+              <span class="theme-desc">Dịu mắt ban đêm</span>
+            </button>
+            <button class="theme-option" data-theme-value="light">
+              <span class="theme-preview preview-light"></span>
+              <span class="theme-name">Sáng tối giản</span>
+              <span class="theme-desc">Gọn gàng, tinh tế</span>
+            </button>
+            <button class="theme-option" data-theme-value="original">
+              <span class="theme-preview preview-original"></span>
+              <span class="theme-name">Bản gốc</span>
+              <span class="theme-desc">Không đổi CSS</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Zoom & Display -->
+        <section class="setting-group row-between">
+          <div>
+            <h3>Độ phóng đại trang web</h3>
+            <p class="muted">Điều chỉnh kích thước chữ hiển thị trên MyBK & LMS</p>
+          </div>
+          <div class="zoom-controls">
+            <button id="btn-zoom-out" class="secondary-btn">−</button>
+            <span id="zoom-label" class="zoom-value">100%</span>
+            <button id="btn-zoom-in" class="secondary-btn">+</button>
+            <button id="btn-zoom-reset" class="ghost-btn">Đặt lại</button>
+          </div>
+        </section>
+
+        <!-- Encrypted Auto-Login -->
+        <section class="setting-group">
+          <div class="row-between">
+            <div>
+              <h3>Tự động đăng nhập HCMUT SSO</h3>
+              <p class="muted">Tự điền tài khoản khi phiên SSO bị trường đăng xuất</p>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="toggle-autologin" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="security-note">
+            <span>🔒</span>
+            <span>Tài khoản được mã hóa bằng <strong>Windows DPAPI</strong> và chỉ lưu cục bộ trên máy tính của bạn. Không gửi dữ liệu ra ngoài.</span>
+          </div>
+
+          <form id="credentials-form" class="cred-form">
+            <div class="field">
+              <label for="input-username">Tên đăng nhập BKNetID</label>
+              <input type="text" id="input-username" placeholder="VD: nguyen.van.a (không cần @hcmut.edu.vn)" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="input-password">Mật khẩu</label>
+              <div class="password-wrap">
+                <input type="password" id="input-password" placeholder="Nhập mật khẩu SSO của bạn" autocomplete="off" />
+                <button type="button" id="btn-toggle-pass" class="ghost-btn small">Hiện</button>
+              </div>
+            </div>
+            <div class="cred-actions">
+              <button type="submit" class="primary-btn">Lưu tài khoản mã hóa</button>
+              <button type="button" id="btn-clear-creds" class="danger-ghost-btn">Xóa tài khoản</button>
+              <button type="button" id="btn-clear-session" class="secondary-btn">Đăng xuất phiên</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- Shortcuts -->
+        <section class="setting-group shortcuts-box">
+          <h3>Phím tắt nhanh</h3>
+          <div class="shortcut-list">
+            <span><kbd>Ctrl</kbd>+<kbd>1..4</kbd> Chuyển cổng</span>
+            <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại</span>
+            <span><kbd>Alt</kbd>+<kbd>←/→</kbd> Lùi / Tiến</span>
+            <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Đổi giao diện</span>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
