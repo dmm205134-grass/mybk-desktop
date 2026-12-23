@@ -1,7 +1,8 @@
 /**
- * Safe, transparent client-side scripts for HCMUT CAS SSO and BK-LMS login handoff.
+ * Safe, reliable client-side scripts for HCMUT CAS SSO and BK-LMS login handoff.
+ * - Case-insensitive matching for Moodle CAS links (e.g. ?authCAS=CAS, "Tài khoản HCMUT").
+ * - Visibility check on error banners so hidden CAS placeholders never block auto-login.
  * - Never bypasses CAPTCHA or 2FA: if detected, stops immediately and lets user interact.
- * - Never loops on invalid credentials: stops if an error banner is visible on the page.
  */
 
 function buildSsoAutofillScript(username, password) {
@@ -10,10 +11,20 @@ function buildSsoAutofillScript(username, password) {
 
   return `(() => {
     try {
+      const isVisible = (el) => {
+        if (!el) return false;
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
+          return false;
+        }
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      };
+
       const captchaSelectors = [
-        'iframe[src*="recaptcha"]',
-        'iframe[src*="hcaptcha"]',
-        'iframe[src*="turnstile"]',
+        'iframe[src*="recaptcha" i]',
+        'iframe[src*="hcaptcha" i]',
+        'iframe[src*="turnstile" i]',
         '.g-recaptcha',
         '.h-captcha',
         'input[name*="captcha" i]',
@@ -22,23 +33,27 @@ function buildSsoAutofillScript(username, password) {
         'input[name*="token" i]:not([name="execution"]):not([type="hidden"])'
       ];
       for (const sel of captchaSelectors) {
-        if (document.querySelector(sel)) {
+        const found = document.querySelector(sel);
+        if (found && isVisible(found)) {
           return { status: 'manual_required', reason: 'captcha_or_2fa' };
         }
       }
 
-      const errorEl = document.querySelector('#msg.errors, .errors, .alert-danger, .error-message');
-      if (errorEl && errorEl.textContent && errorEl.textContent.trim().length > 0) {
-        return { status: 'error_present', message: errorEl.textContent.trim() };
+      const errorEls = document.querySelectorAll('#msg.errors, .errors, .alert-danger, .error-message');
+      for (const errorEl of errorEls) {
+        if (isVisible(errorEl) && errorEl.textContent && errorEl.textContent.trim().length > 0) {
+          return { status: 'error_present', message: errorEl.textContent.trim() };
+        }
       }
 
-      const userInput = document.querySelector('#username, input[name="username"]');
-      const passInput = document.querySelector('#password, input[name="password"]');
+      const userInput = document.querySelector('#username, input[name="username" i], input[type="email"]');
+      const passInput = document.querySelector('#password, input[name="password" i], input[type="password"]');
       if (!userInput || !passInput) {
         return { status: 'no_form' };
       }
 
       const setNativeValue = (el, val) => {
+        el.focus();
         const descriptor = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
         if (descriptor && descriptor.set) {
           descriptor.set.call(el, val);
@@ -47,6 +62,7 @@ function buildSsoAutofillScript(username, password) {
         }
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
+        el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
       };
 
       setNativeValue(userInput, ${safeUser});
@@ -54,10 +70,10 @@ function buildSsoAutofillScript(username, password) {
 
       const form = userInput.closest('form') || document.querySelector('#fm1') || document.querySelector('form');
       const submitBtn = (form || document).querySelector(
-        'input[name="submit"], button[name="submit"], button[type="submit"], input[type="submit"], .btn-submit'
+        'input[name="submit" i], button[name="submit" i], button[type="submit"], input[type="submit"], .btn-submit'
       );
 
-      if (submitBtn) {
+      if (submitBtn && !submitBtn.disabled) {
         submitBtn.click();
         return { status: 'submitted' };
       }
@@ -76,14 +92,63 @@ function buildSsoAutofillScript(username, password) {
 function buildLmsSsoRedirectScript() {
   return `(() => {
     try {
-      const ssoLink = document.querySelector(
-        'a[href*="sso.hcmut.edu.vn"], a[href*="/auth/cas/"], a[href*="cas/login"], .login-identityprovider-btn'
-      );
-      if (ssoLink) {
-        ssoLink.click();
-        return { status: 'clicked_sso' };
+      // 1. Direct selector match (case-insensitive for authCAS=CAS, /auth/cas/, sso.hcmut.edu.vn)
+      const directSelectors = [
+        'a[href*="authCAS" i]',
+        'a[href*="sso.hcmut.edu.vn" i]',
+        'a[href*="/auth/cas/" i]',
+        'a[href*="cas/login" i]',
+        '.login-identityprovider-btn',
+        '.potentialidp a'
+      ];
+      for (const sel of directSelectors) {
+        const el = document.querySelector(sel);
+        if (el) {
+          el.click();
+          return { status: 'clicked_sso', matched: sel };
+        }
       }
+
+      // 2. Fallback text match for "Tài khoản HCMUT" / "HCMUT account" / "Đăng nhập"
+      const candidates = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
+      for (const el of candidates) {
+        const text = ((el.textContent || el.value || '')).trim().toLowerCase();
+        if (
+          text.includes('hcmut') ||
+          text.includes('bknetid') ||
+          text.includes('bách khoa')
+        ) {
+          el.click();
+          return { status: 'clicked_sso', matched: 'text:' + text.slice(0, 32) };
+        }
+      }
+
       return { status: 'no_sso_button' };
+    } catch (err) {
+      return { status: 'exception', message: String(err && err.message ? err.message : err) };
+    }
+  })();`;
+}
+
+function buildMyBkLoginClickScript() {
+  return `(() => {
+    try {
+      const loginLink = document.querySelector(
+        'a[href*="sso.hcmut.edu.vn" i], a[href*="login" i], button[class*="login" i]'
+      );
+      if (loginLink) {
+        const text = (loginLink.textContent || '').trim().toLowerCase();
+        if (
+          text.includes('đăng nhập') ||
+          text.includes('login') ||
+          text.includes('sign in') ||
+          (loginLink.href && loginLink.href.toLowerCase().includes('sso.hcmut.edu.vn'))
+        ) {
+          loginLink.click();
+          return { status: 'clicked_login' };
+        }
+      }
+      return { status: 'already_logged_in_or_no_button' };
     } catch (err) {
       return { status: 'exception', message: String(err && err.message ? err.message : err) };
     }
@@ -93,4 +158,5 @@ function buildLmsSsoRedirectScript() {
 module.exports = {
   buildSsoAutofillScript,
   buildLmsSsoRedirectScript,
+  buildMyBkLoginClickScript,
 };

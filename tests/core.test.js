@@ -16,7 +16,12 @@ const {
   matchPortalIdForUrl,
 } = require('../src/main/portals');
 const { getThemeCss } = require('../src/main/themes');
-const { buildSsoAutofillScript, buildLmsSsoRedirectScript } = require('../src/main/sso-autofill');
+const {
+  buildSsoAutofillScript,
+  buildLmsSsoRedirectScript,
+  buildMyBkLoginClickScript,
+} = require('../src/main/sso-autofill');
+const { buildWebInteractionsScript } = require('../src/main/interactions');
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-desktop-test-'));
@@ -120,22 +125,35 @@ test('themes generator outputs appropriate CSS for dark, light, original, and SS
 
   const darkMyBk = getThemeCss('dark', 'https://mybk.hcmut.edu.vn/my/index.action');
   assert.ok(darkMyBk.includes('color-scheme: dark'));
-  assert.ok(!darkMyBk.includes('radial-gradient'));
+  assert.ok(!darkMyBk.includes('form#fm1'));
 
   const darkSso = getThemeCss('dark', 'https://sso.hcmut.edu.vn/cas/login');
-  assert.ok(darkSso.includes('radial-gradient'));
+  assert.ok(darkSso.includes('form#fm1'));
 
   const lightLms = getThemeCss('light', 'https://lms.hcmut.edu.vn/my/');
   assert.ok(lightLms.includes('color-scheme: light'));
 });
 
-test('SSO autofill and LMS redirect scripts are syntactically valid and safely escaped', () => {
+test('SSO autofill, LMS redirect, MyBK login, and neon FX scripts are syntactically valid', () => {
   const ssoScript = buildSsoAutofillScript('user"test', "p@ss'word\\123");
   assert.doesNotThrow(() => new vm.Script(ssoScript));
   assert.ok(ssoScript.includes('captcha_or_2fa'));
   assert.ok(ssoScript.includes('error_present'));
+  assert.ok(ssoScript.includes('isVisible'));
 
   const lmsScript = buildLmsSsoRedirectScript();
   assert.doesNotThrow(() => new vm.Script(lmsScript));
+  assert.ok(lmsScript.includes('authCAS'));
   assert.ok(lmsScript.includes('sso.hcmut.edu.vn'));
+
+  const mybkScript = buildMyBkLoginClickScript();
+  assert.doesNotThrow(() => new vm.Script(mybkScript));
+
+  const fxEnabled = buildWebInteractionsScript(true);
+  assert.doesNotThrow(() => new vm.Script(fxEnabled));
+  assert.ok(fxEnabled.includes('mybk-fx-spark'));
+
+  const fxDisabled = buildWebInteractionsScript(false);
+  assert.doesNotThrow(() => new vm.Script(fxDisabled));
+  assert.ok(fxDisabled.includes('window.__mybkNeonEnabled = false'));
 });

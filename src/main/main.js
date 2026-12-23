@@ -21,7 +21,12 @@ const {
   matchPortalIdForUrl,
 } = require('./portals');
 const { getThemeCss } = require('./themes');
-const { buildSsoAutofillScript, buildLmsSsoRedirectScript } = require('./sso-autofill');
+const {
+  buildSsoAutofillScript,
+  buildLmsSsoRedirectScript,
+  buildMyBkLoginClickScript,
+} = require('./sso-autofill');
+const { buildWebInteractionsScript } = require('./interactions');
 
 const SESSION_PARTITION = 'persist:mybk-session';
 const TITLEBAR_HEIGHT = 46; // 44px titlebar + 2px loading bar
@@ -114,6 +119,15 @@ async function applyThemeToEntry(entry) {
       // Page might still be initializing
     }
   }
+
+  try {
+    await wc.executeJavaScript(
+      buildWebInteractionsScript(currentSettings.theme !== 'original'),
+      true
+    );
+  } catch {
+    // Ignore if page is not ready for JS injection yet
+  }
 }
 
 async function applyThemeToAllViews() {
@@ -130,7 +144,7 @@ function applyZoomToAllViews() {
   }
 }
 
-async function maybeHandleSso(portalId, entry) {
+async function maybeHandleSso(portalId, entry, isRetry = false) {
   if (!currentSettings.autoLogin) return;
   const creds = credentialVault.loadCredentials();
   if (!creds) return;
@@ -138,14 +152,12 @@ async function maybeHandleSso(portalId, entry) {
   const wc = entry.view.webContents;
   if (wc.isDestroyed()) return;
   const url = wc.getURL();
-
   const now = Date.now();
-  if (now - entry.lastSsoAttemptAt < SSO_COOLDOWN_MS) {
-    return;
-  }
 
+  // 1. BKeL / Moodle login page -> click "Tài khoản HCMUT" (separate cooldown from CAS SSO!)
   if (isLmsLoginUrl(url)) {
-    entry.lastSsoAttemptAt = now;
+    if (now - entry.lastLmsRedirectAt < 5000) return;
+    entry.lastLmsRedirectAt = now;
     try {
       await wc.executeJavaScript(buildLmsSsoRedirectScript(), true);
     } catch {
@@ -154,24 +166,30 @@ async function maybeHandleSso(portalId, entry) {
     return;
   }
 
+  // 2. HCMUT CAS SSO login page -> auto-fill & submit
   if (isSsoUrl(url)) {
-    entry.lastSsoAttemptAt = now;
+    if (!isRetry && now - entry.lastSsoSubmitAt < SSO_COOLDOWN_MS) return;
     try {
       const result = await wc.executeJavaScript(
         buildSsoAutofillScript(creds.username, creds.password),
         true
       );
       if (result && result.status === 'submitted') {
+        entry.lastSsoSubmitAt = now;
         sendToShell('app:toast', {
           message: `Đang tự động đăng nhập SSO (${creds.username})...`,
           type: 'info',
         });
+      } else if (result && result.status === 'no_form' && !isRetry) {
+        setTimeout(() => maybeHandleSso(portalId, entry, true), 450);
       } else if (result && result.status === 'error_present') {
+        entry.lastSsoSubmitAt = now;
         sendToShell('app:toast', {
           message: 'Đăng nhập SSO không thành công. Hãy kiểm tra lại mật khẩu trong Cài đặt.',
           type: 'warning',
         });
       } else if (result && result.status === 'manual_required') {
+        entry.lastSsoSubmitAt = now;
         sendToShell('app:toast', {
           message: 'Trang SSO yêu cầu xác minh thủ công (CAPTCHA/2FA). Vui lòng nhập trực tiếp.',
           type: 'warning',
@@ -180,7 +198,24 @@ async function maybeHandleSso(portalId, entry) {
     } catch {
       // Ignore transient navigation errors
     }
+    return;
   }
+
+  // 3. MyBK portal home -> if a visible "Đăng nhập" link exists, click it once to kick off SSO
+  if (url.includes('mybk.hcmut.edu.vn/my/')) {
+    if (now - entry.lastMyBkLoginAt < 6000) return;
+    try {
+      const res = await wc.executeJavaScript(buildMyBkLoginClickScript(), true);
+      if (res && res.status === 'clicked_login') {
+        entry.lastMyBkLoginAt = now;
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  // User is on a logged-in non-SSO page -> clear SSO submit cooldown for future expirations
+  entry.lastSsoSubmitAt = 0;
 }
 
 function toggleSidebarHidden() {
@@ -272,7 +307,9 @@ function getOrCreatePortalView(portalId) {
   const entry = {
     view,
     cssKey: null,
-    lastSsoAttemptAt: 0,
+    lastSsoSubmitAt: 0,
+    lastLmsRedirectAt: 0,
+    lastMyBkLoginAt: 0,
   };
   portalViews.set(portalId, entry);
 
@@ -487,11 +524,17 @@ function registerIpcHandlers() {
 
   ipcMain.handle('settings:adjust-zoom', (_event, delta) => updateZoom(delta));
 
-  ipcMain.handle('credentials:save', (_event, { username, password }) => {
+  ipcMain.handle('credentials:save', async (_event, { username, password }) => {
     try {
       credentialVault.saveCredentials(username, password);
       for (const entry of portalViews.values()) {
-        entry.lastSsoAttemptAt = 0;
+        entry.lastSsoSubmitAt = 0;
+        entry.lastLmsRedirectAt = 0;
+        entry.lastMyBkLoginAt = 0;
+      }
+      const activeEntry = portalViews.get(activePortalId);
+      if (activeEntry) {
+        setTimeout(() => maybeHandleSso(activePortalId, activeEntry), 200);
       }
       return { ok: true, status: credentialVault.getStatus() };
     } catch (err) {
@@ -507,9 +550,12 @@ function registerIpcHandlers() {
   ipcMain.handle('session:clear', async () => {
     const ses = session.fromPartition(SESSION_PARTITION);
     await ses.clearStorageData({ storages: ['cookies', 'localstorage', 'sessionstorage'] });
+    const now = Date.now();
     for (const [id, entry] of portalViews.entries()) {
       if (!entry.view.webContents.isDestroyed()) {
-        entry.lastSsoAttemptAt = Date.now(); // Don't immediately log back in after explicit logout
+        entry.lastSsoSubmitAt = now;
+        entry.lastLmsRedirectAt = now;
+        entry.lastMyBkLoginAt = now;
         entry.view.webContents.loadURL(getPortalById(id).url);
       }
     }

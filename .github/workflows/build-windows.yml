@@ -41,18 +41,18 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.3.0
-          name: MyBK Desktop v1.3.0 (Windows)
+          tag_name: v1.4.0
+          name: MyBK Desktop v1.4.0 (Windows)
           body: |
-            ## MyBK Desktop v1.3.0 — Liquid Glass & Motion Graphics
+            ## MyBK Desktop v1.4.0 — Sửa lỗi Tự động đăng nhập SSO & Hiệu ứng Neon Rainbow Liquid
 
-            ### Điểm mới ở bản v1.3.0
-            - Giao diện **Liquid Glass** hiện đại: nền kính mờ khúc xạ, viền sáng specular và ánh sáng cực quang dịu phía sau thanh tiêu đề & sidebar.
-            - **Motion Graphics mượt mà khi bấm chuyển ứng dụng**: thanh trượt kính lỏng có độ nảy lò xo (spring physics), gợn sóng ánh sáng tại điểm chạm, và thẻ chuyển cảnh Liquid Glass kèm vệt sáng shimmer khi mở từng cổng.
+            ### Điểm mới ở bản v1.4.0
+            - **Sửa triệt để lỗi tự động đăng nhập SSO**: tách riêng bộ đếm chuyển hướng BKeL (`authCAS=CAS`) và trang đăng nhập CAS `sso.hcmut.edu.vn`, kiểm tra chính xác banner lỗi hiển thị, tự đăng nhập lại ngay khi mở app.
+            - **Hiệu ứng Neon Rainbow Liquid khi tương tác**: gợn sóng đa sắc, tia sáng neon bung ra tại điểm chạm và viền sáng theo chuột trên cả thanh công cụ lẫn các thẻ/nút trong MyBK & BK-LMS.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.1.3.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-1.3.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.1.4.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-1.4.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

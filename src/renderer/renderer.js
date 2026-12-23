@@ -89,11 +89,33 @@ function showToast(message, type = 'info') {
   }, 3400);
 }
 
+const NEON_COLORS = ['#38bdf8', '#818cf8', '#c084fc', '#f472b6', '#22d3ee', '#fbbf24'];
+
+function spawnNeonSparks(clientX, clientY, count = 8) {
+  for (let i = 0; i < count; i++) {
+    const spark = document.createElement('span');
+    spark.className = 'neon-spark';
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+    const dist = 22 + Math.random() * 28;
+    const color = NEON_COLORS[i % NEON_COLORS.length];
+    spark.style.left = `${clientX}px`;
+    spark.style.top = `${clientY}px`;
+    spark.style.background = color;
+    spark.style.boxShadow = `0 0 10px ${color}`;
+    spark.style.setProperty('--dx', `${Math.round(Math.cos(angle) * dist)}px`);
+    spark.style.setProperty('--dy', `${Math.round(Math.sin(angle) * dist)}px`);
+    document.body.appendChild(spark);
+    setTimeout(() => spark.remove(), 540);
+  }
+}
+
 function spawnGlassRipple(button, event) {
   const rect = button.getBoundingClientRect();
   const size = Math.max(rect.width, rect.height);
-  const x = event ? event.clientX - rect.left - size / 2 : rect.width / 2 - size / 2;
-  const y = event ? event.clientY - rect.top - size / 2 : rect.height / 2 - size / 2;
+  const cx = event ? event.clientX : rect.left + rect.width / 2;
+  const cy = event ? event.clientY : rect.top + rect.height / 2;
+  const x = cx - rect.left - size / 2;
+  const y = cy - rect.top - size / 2;
 
   const ripple = document.createElement('span');
   ripple.className = 'glass-ripple';
@@ -103,6 +125,8 @@ function spawnGlassRipple(button, event) {
   ripple.style.top = `${y}px`;
   button.appendChild(ripple);
   setTimeout(() => ripple.remove(), 580);
+
+  spawnNeonSparks(cx, cy, 8);
 }
 
 function syncPortalIndicator() {
@@ -336,6 +360,26 @@ function bindEvents() {
   el.winClose.addEventListener('click', () => window.mybk.windowControl('close'));
 
   window.addEventListener('resize', () => requestAnimationFrame(syncPortalIndicator));
+
+  document.addEventListener('pointermove', (e) => {
+    const item = e.target && e.target.closest
+      ? e.target.closest('.portal-item, .theme-option, .pill-btn, .auth-status-btn, .collapse-btn')
+      : null;
+    if (!item) return;
+    const rect = item.getBoundingClientRect();
+    item.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+    item.style.setProperty('--my', `${e.clientY - rect.top}px`);
+  }, { passive: true });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const btn = e.target && e.target.closest
+      ? e.target.closest('.icon-btn, .pill-btn, .theme-option, .primary-btn, .auth-status-btn, .collapse-btn')
+      : null;
+    if (btn && !btn.disabled) {
+      spawnNeonSparks(e.clientX, e.clientY, 6);
+    }
+  }, { passive: true });
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.modalOpen) {

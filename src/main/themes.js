@@ -52,14 +52,33 @@ const COMMON_POLISH_CSS = `
 
   .card, .box, .panel, .well, .block, .course-info-container,
   .dashboard-card, .activity-item, .section.main, .modal-content {
-    border-radius: 12px !important;
-    transition: box-shadow 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+    border-radius: 13px !important;
+    transition: box-shadow 0.22s ease, transform 0.24s cubic-bezier(0.34, 1.45, 0.64, 1), border-color 0.22s ease !important;
+  }
+
+  .dashboard-card:hover, .activity-item:hover, .list-group-item:hover {
+    transform: translateY(-2px);
+    border-color: rgba(129, 140, 248, 0.45) !important;
+    box-shadow:
+      0 10px 26px rgba(56, 189, 248, 0.16),
+      0 0 0 1px rgba(244, 114, 182, 0.22) !important;
+    background-image: radial-gradient(
+      240px circle at var(--mybk-mx, 50%) var(--mybk-my, 50%),
+      rgba(56, 189, 248, 0.14),
+      rgba(192, 132, 252, 0.08) 45%,
+      transparent 75%
+    ) !important;
   }
 
   button, .btn, input[type="submit"], input[type="button"], a.btn {
-    border-radius: 9px !important;
+    border-radius: 10px !important;
     font-weight: 500 !important;
-    transition: all 0.15s ease !important;
+    transition: transform 0.22s cubic-bezier(0.34, 1.45, 0.64, 1), box-shadow 0.2s ease, border-color 0.2s ease !important;
+  }
+
+  button:active, .btn:active, input[type="submit"]:active, a.btn:active,
+  .dashboard-card:active, .activity-item:active {
+    transform: scale(0.965) !important;
   }
 
   input[type="text"], input[type="password"], input[type="email"],
