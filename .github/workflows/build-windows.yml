@@ -41,18 +41,18 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.0
-          name: MyBK Desktop v1.4.0 (Windows)
+          tag_name: v2.0.0
+          name: MyBK Desktop v2.0.0 — Sidebar MyBK thu gọn & Phòng Thi Thử AI (Windows)
           body: |
-            ## MyBK Desktop v1.4.0 — Sửa lỗi Tự động đăng nhập SSO & Hiệu ứng Neon Rainbow Liquid
+            ## MyBK Desktop v2.0.0 cho Windows 10/11
 
-            ### Điểm mới ở bản v1.4.0
-            - **Sửa triệt để lỗi tự động đăng nhập SSO**: tách riêng bộ đếm chuyển hướng BKeL (`authCAS=CAS`) và trang đăng nhập CAS `sso.hcmut.edu.vn`, kiểm tra chính xác banner lỗi hiển thị, tự đăng nhập lại ngay khi mở app.
-            - **Hiệu ứng Neon Rainbow Liquid khi tương tác**: gợn sóng đa sắc, tia sáng neon bung ra tại điểm chạm và viền sáng theo chuột trên cả thanh công cụ lẫn các thẻ/nút trong MyBK & BK-LMS.
+            ### Điểm mới ở bản v2.0.0
+            - **Thu gọn thanh sidebar thành MyBK + Thi thử AI**: bấm vào **MyBK** sẽ xổ mượt từng mục con (BK-LMS, Thông tin SV, ĐKMH, MyBK, BKPay) theo hiệu ứng lò xo; bấm **☰ / `Ctrl+B`** sẽ trượt mượt toàn bộ thanh bên ra/vào đồng bộ với nội dung trang web.
+            - **Phòng Thi Thử AI (`Ctrl+6`)**: tải lên mọi định dạng đề thi (PDF, PDF scan, Word `.docx`, nhiều ảnh chụp đề, văn bản), chia lưu theo từng tab môn học, làm bài thi thử có đồng hồ đếm ngược, nộp bài xong AI tự chấm điểm và giải chi tiết từng câu với công thức Toán (KaTeX).
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.1.4.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-1.4.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.2.0.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-2.0.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

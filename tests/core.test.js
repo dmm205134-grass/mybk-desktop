@@ -22,6 +22,13 @@ const {
   buildMyBkLoginClickScript,
 } = require('../src/main/sso-autofill');
 const { buildWebInteractionsScript } = require('../src/main/interactions');
+const { createExamsStore } = require('../src/main/exams-store');
+const {
+  createAiKeyVault,
+  parseJsonResponse,
+  extractExamWithAi,
+  solveAndGradeExamWithAi,
+} = require('../src/main/exam-ai');
 
 function makeTempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-desktop-test-'));
@@ -156,4 +163,138 @@ test('SSO autofill, LMS redirect, MyBK login, and neon FX scripts are syntactica
   const fxDisabled = buildWebInteractionsScript(false);
   assert.doesNotThrow(() => new vm.Script(fxDisabled));
   assert.ok(fxDisabled.includes('window.__mybkNeonEnabled = false'));
+});
+
+test('exams store manages subjects, exams, moving between subjects, and attempt history', () => {
+  const dir = makeTempDir();
+  const store = createExamsStore(dir);
+
+  const initial = store.getState();
+  assert.ok(initial.subjects.length >= 4);
+  assert.equal(initial.exams.length, 0);
+
+  const { subject: newSubj } = store.addSubject('Xác suất thống kê');
+  assert.equal(newSubj.name, 'Xác suất thống kê');
+
+  const { exam } = store.addExam({
+    subjectId: newSubj.id,
+    title: 'Đề giữa kỳ XSTK HK251',
+    durationMinutes: 45,
+    questions: [{ id: 'q-1', number: 1, type: 'mcq', prompt: 'Tính P(A)?', options: [{ key: 'A', text: '0.5' }], points: 1 }],
+  });
+  assert.equal(exam.subjectId, newSubj.id);
+  assert.equal(store.getState().exams.length, 1);
+
+  const otherSubj = initial.subjects[0];
+  store.moveExam(exam.id, otherSubj.id);
+  assert.equal(store.getState().exams[0].subjectId, otherSubj.id);
+
+  store.saveAttempt(exam.id, { score10: 9.5, totalEarned: 9.5, totalPossible: 10, results: [] });
+  assert.equal(store.getState().exams[0].attempts.length, 1);
+  assert.equal(store.getState().exams[0].attempts[0].score10, 9.5);
+
+  store.deleteExam(exam.id);
+  assert.equal(store.getState().exams.length, 0);
+});
+
+test('AI key vault encrypts Gemini API key and exam AI extractor/solver handle structured JSON', async () => {
+  const dir = makeTempDir();
+  const mockSafeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain) => Buffer.from(`KEY::${Buffer.from(plain, 'utf8').toString('hex')}`, 'utf8'),
+    decryptString: (buf) => Buffer.from(buf.toString('utf8').slice(5), 'hex').toString('utf8'),
+  };
+
+  const vault = createAiKeyVault(dir, mockSafeStorage);
+  assert.equal(vault.getStatus().hasApiKey, false);
+  vault.saveApiKey('AIzaSyTestSecretKey123456');
+  assert.equal(vault.getStatus().hasApiKey, true);
+  assert.equal(fs.readFileSync(vault.filePath, 'utf8').includes('AIzaSyTestSecretKey123456'), false);
+  assert.equal(vault.loadApiKey(), 'AIzaSyTestSecretKey123456');
+
+  assert.deepEqual(parseJsonResponse('```json\n{"ok":true}\n```'), { ok: true });
+
+  const mockExtractFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  title: 'Đề Giải tích 1',
+                  durationMinutes: 60,
+                  questions: [
+                    {
+                      number: 1,
+                      type: 'mcq',
+                      prompt: 'Tính $\\lim_{x\\to 0} \\frac{\\sin x}{x}$',
+                      options: [
+                        { key: 'A', text: '0' },
+                        { key: 'B', text: '1' },
+                      ],
+                      points: 1,
+                    },
+                  ],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  });
+
+  const extracted = await extractExamWithAi({
+    apiKey: 'AIzaTest',
+    filePaths: [],
+    pastedText: 'Câu 1: Tính lim sin(x)/x khi x->0. A. 0 B. 1',
+    fetchImpl: mockExtractFetch,
+  });
+  assert.equal(extracted.title, 'Đề Giải tích 1');
+  assert.equal(extracted.questions.length, 1);
+  assert.equal(extracted.questions[0].type, 'mcq');
+
+  const mockGradeFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  totalEarned: 1,
+                  totalPossible: 1,
+                  summary: 'Làm bài rất tốt!',
+                  studyTips: 'Tiếp tục phát huy.',
+                  results: [
+                    {
+                      id: 'q-1',
+                      correctAnswer: 'B',
+                      status: 'correct',
+                      earnedPoints: 1,
+                      maxPoints: 1,
+                      explanation: 'Áp dụng giới hạn cơ bản $\\lim_{x\\to 0}\\frac{\\sin x}{x} = 1$.',
+                    },
+                  ],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  });
+
+  const graded = await solveAndGradeExamWithAi({
+    apiKey: 'AIzaTest',
+    exam: extracted,
+    userAnswers: { 'q-1': 'B' },
+    fetchImpl: mockGradeFetch,
+  });
+  assert.equal(graded.score10, 10);
+  assert.equal(graded.results[0].status, 'correct');
+  assert.equal(graded.results[0].correctAnswer, 'B');
 });

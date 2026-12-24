@@ -3,11 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; img-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; script-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:;" />
   <title>MyBK Desktop</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans+Flex:opsz,wght@6..144,400..700&family=Google+Sans+Code:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -31,7 +34,7 @@
           <span class="brand-badge">Desktop</span>
         </div>
 
-        <div class="nav-controls">
+        <div class="nav-controls" id="nav-controls">
           <button id="btn-back" class="icon-btn" title="Quay lại (Alt+←)" disabled>
             <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
@@ -85,30 +88,61 @@
 
     <div class="loading-bar" id="loading-bar"></div>
 
-    <!-- Main Layout: Sidebar + Content Viewport -->
+    <!-- Main Layout: Smooth Slide Sidebar + Viewport -->
     <div class="workspace">
       <aside class="sidebar" id="sidebar">
-        <div class="sidebar-section-label">CỔNG BÁCH KHOA</div>
-        <div class="portal-nav-wrap">
-          <div class="portal-indicator" id="portal-indicator" aria-hidden="true"></div>
-          <nav class="portal-nav" id="portal-nav"></nav>
-        </div>
+        <div class="sidebar-inner">
+          <div class="sidebar-section-label">KHÔNG GIAN HỌC TẬP</div>
 
-        <div class="sidebar-footer">
-          <button id="btn-auth-status" class="auth-status-btn" title="Thiết lập tự động đăng nhập SSO">
-            <span class="status-dot" id="auth-dot"></span>
-            <span class="auth-status-text" id="auth-status-text">Chưa lưu SSO</span>
-          </button>
+          <div class="sidebar-groups">
+            <!-- Top-level Group 1: MyBK Accordion -->
+            <div class="mybk-group" id="mybk-group">
+              <button class="group-toggle-btn" id="btn-mybk-group" title="Bấm để mở / thu gọn các cổng MyBK">
+                <span class="portal-icon mybk-root-icon">🏛️</span>
+                <span class="portal-meta">
+                  <span class="portal-name">MyBK</span>
+                  <span class="portal-shortcut" id="mybk-active-sub">BK-LMS · TKB · ĐKMH</span>
+                </span>
+                <svg class="group-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+              </button>
 
-          <button id="btn-collapse" class="collapse-btn" title="Thu gọn / Mở rộng thanh bên">
-            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
-            <span class="collapse-label">Thu gọn</span>
-          </button>
+              <div class="mybk-submenu" id="mybk-submenu">
+                <div class="mybk-submenu-inner">
+                  <div class="portal-nav-wrap">
+                    <div class="portal-indicator" id="portal-indicator" aria-hidden="true"></div>
+                    <nav class="portal-nav" id="portal-nav"></nav>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Top-level Group 2: Thi thử AI -->
+            <button class="exam-nav-btn" id="btn-exam-mode" title="Phòng Thi thử & Tự giải đề AI (Ctrl+6)">
+              <span class="portal-icon exam-icon">✨</span>
+              <span class="portal-meta">
+                <span class="portal-name">Thi thử AI</span>
+                <span class="portal-shortcut">Ctrl+6 · Đọc mọi đề</span>
+              </span>
+            </button>
+          </div>
+
+          <div class="sidebar-footer">
+            <button id="btn-auth-status" class="auth-status-btn" title="Thiết lập tự động đăng nhập SSO">
+              <span class="status-dot" id="auth-dot"></span>
+              <span class="auth-status-text" id="auth-status-text">Chưa lưu SSO</span>
+            </button>
+
+            <button id="btn-collapse" class="collapse-btn" title="Thu gọn / Mở rộng thanh bên">
+              <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
+              <span class="collapse-label">Thu gọn</span>
+            </button>
+          </div>
         </div>
       </aside>
 
-      <!-- Placeholder & Liquid Glass Motion Transition Host -->
+      <!-- Content Host: Liquid Glass Portal Transition OR Native Exam Studio -->
       <main class="content-host" id="content-host">
+        <!-- Portal Transition Overlay -->
         <div class="portal-transition" id="portal-transition">
           <div class="glass-stage-card">
             <div class="glass-shimmer" aria-hidden="true"></div>
@@ -120,6 +154,116 @@
             <div class="liquid-progress"><span class="liquid-progress-bar"></span></div>
           </div>
         </div>
+
+        <!-- Native Exam Studio ("Thi thử AI") -->
+        <section class="exam-studio hidden" id="exam-studio">
+          <!-- Exam Studio Header & Subject Tabs -->
+          <div class="exam-topbar">
+            <div class="exam-topbar-left">
+              <h1 class="exam-studio-title">✨ Phòng Thi Thử AI</h1>
+              <span class="exam-studio-sub">Tải lên mọi định dạng đề (PDF, Word, Ảnh chụp, Text) · AI tự giải chi tiết khi nộp bài</span>
+            </div>
+            <div class="exam-topbar-right">
+              <button class="pill-btn ai-key-pill" id="btn-ai-key-toggle" title="Cài đặt Gemini API Key miễn phí">
+                <span class="status-dot" id="ai-key-dot"></span>
+                <span id="ai-key-label">Cài đặt AI Key</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Inline Gemini API Key Panel -->
+          <div class="ai-key-panel hidden" id="ai-key-panel">
+            <div class="ai-key-info">
+              <strong>Gemini API Key (Miễn phí)</strong> — Dùng Gemini 2.5 Flash để đọc ảnh chụp/PDF scan/Word/công thức Toán và tự giải từng câu. Key được mã hóa bằng <strong>Windows DPAPI</strong> ngay trên máy bạn.
+            </div>
+            <form id="ai-key-form" class="ai-key-form">
+              <input type="password" id="input-ai-key" placeholder="Dán Gemini API Key (AIza...)" autocomplete="off" />
+              <button type="submit" class="primary-btn">Lưu Key</button>
+              <button type="button" id="btn-open-aistudio" class="secondary-btn">Lấy Key miễn phí ↗</button>
+              <button type="button" id="btn-clear-ai-key" class="danger-ghost-btn">Xóa Key</button>
+            </form>
+          </div>
+
+          <!-- Subject Tabs Strip -->
+          <div class="subject-bar">
+            <div class="subject-tabs" id="subject-tabs"></div>
+            <form id="add-subject-form" class="add-subject-form">
+              <input type="text" id="input-new-subject" placeholder="+ Tên môn mới..." maxlength="40" />
+              <button type="submit" class="secondary-btn small-btn">Thêm môn</button>
+            </form>
+          </div>
+
+          <!-- View 1: Subject Library & Upload -->
+          <div class="exam-view" id="exam-library-view">
+            <div class="exam-upload-card">
+              <div class="upload-header">
+                <div>
+                  <h3>Tạo bài thi thử mới từ đề thi của bạn</h3>
+                  <p class="muted">Hỗ trợ: PDF (cả PDF scan), Word (.docx), Ảnh chụp đề (.png/.jpg/.webp), Text/Markdown — có thể chọn nhiều trang ảnh cùng lúc!</p>
+                </div>
+                <span class="subject-badge" id="upload-subject-badge">Môn: Giải tích</span>
+              </div>
+
+              <div class="upload-controls">
+                <input type="text" id="input-exam-title" placeholder="Tên đề thi (để trống AI sẽ tự đặt tên theo đề)" />
+                <button type="button" id="btn-pick-files" class="secondary-btn">📎 Chọn file đề thi (PDF, Word, Ảnh...)</button>
+              </div>
+
+              <div class="selected-files-list" id="selected-files-list"></div>
+
+              <textarea id="input-pasted-exam" rows="3" placeholder="Hoặc dán trực tiếp nội dung đề thi dạng văn bản vào đây (không bắt buộc nếu đã chọn file)..."></textarea>
+
+              <div class="upload-actions">
+                <button type="button" id="btn-create-exam" class="primary-btn">✨ Phân tích & Tạo bài thi thử</button>
+                <span class="upload-status hidden" id="upload-status"></span>
+              </div>
+            </div>
+
+            <div class="exam-list-header">
+              <h3 id="exam-list-heading">Đề thi đã lưu</h3>
+              <span class="muted" id="exam-list-count">0 đề</span>
+            </div>
+            <div class="exam-grid" id="exam-grid"></div>
+          </div>
+
+          <!-- View 2: Interactive Mock Exam Runner -->
+          <div class="exam-view hidden" id="exam-runner-view">
+            <div class="runner-header">
+              <div>
+                <h2 id="runner-title">Đề thi thử</h2>
+                <span class="muted" id="runner-meta">0 câu hỏi</span>
+              </div>
+              <div class="runner-actions">
+                <div class="timer-pill" id="runner-timer">60:00</div>
+                <button type="button" id="btn-submit-exam" class="primary-btn">✨ Nộp bài & AI Tự Giải</button>
+                <button type="button" id="btn-exit-runner" class="ghost-btn">Thoát</button>
+              </div>
+            </div>
+
+            <div class="runner-body">
+              <div class="questions-column" id="questions-column"></div>
+              <aside class="navigator-column">
+                <h4>Danh sách câu hỏi</h4>
+                <div class="question-nav-grid" id="question-nav-grid"></div>
+                <div class="nav-legend">
+                  <span><i class="dot answered"></i> Đã làm</span>
+                  <span><i class="dot flagged"></i> Đánh dấu</span>
+                  <span><i class="dot empty"></i> Chưa làm</span>
+                </div>
+              </aside>
+            </div>
+          </div>
+
+          <!-- View 3: AI Graded Result & Step-by-Step Solutions -->
+          <div class="exam-view hidden" id="exam-result-view">
+            <div class="result-banner" id="result-banner"></div>
+            <div class="result-actions-bar">
+              <button type="button" id="btn-retake-exam" class="primary-btn">🔄 Làm lại đề này</button>
+              <button type="button" id="btn-back-library" class="secondary-btn">← Quay lại danh sách môn</button>
+            </div>
+            <div class="solutions-list" id="solutions-list"></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -216,10 +360,10 @@
         <section class="setting-group shortcuts-box">
           <h3>Phím tắt nhanh</h3>
           <div class="shortcut-list">
-            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> Chuyển cổng</span>
+            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> Cổng MyBK</span>
+            <span><kbd>Ctrl</kbd>+<kbd>6</kbd> Thi thử AI</span>
             <span><kbd>Ctrl</kbd>+<kbd>B</kbd> Ẩn / Hiện thanh bên</span>
             <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại</span>
-            <span><kbd>Alt</kbd>+<kbd>←/→</kbd> Lùi / Tiến</span>
             <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Đổi giao diện</span>
           </div>
         </section>
@@ -230,6 +374,7 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toast-container"></div>
 
+  <script src="exam-studio.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

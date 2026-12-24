@@ -1,7 +1,7 @@
 {
   "name": "mybk-desktop",
-  "version": "1.4.0",
-  "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Dark/Light và tự động giữ đăng nhập an toàn.",
+  "version": "2.0.0",
+  "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Liquid Glass, tự động giữ đăng nhập và phòng Thi thử AI.",
   "main": "src/main/main.js",
   "author": "HCMUT Student",
   "license": "MIT",
@@ -11,6 +11,9 @@
     "dist:win": "electron-builder --win nsis portable",
     "dist:win-installer": "electron-builder --win nsis",
     "dist:win-portable": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "mammoth": "^1.8.0"
   },
   "devDependencies": {
     "electron": "^35.0.0",

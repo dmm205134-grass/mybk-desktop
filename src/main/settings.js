@@ -6,6 +6,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   autoLogin: true,
   sidebarCollapsed: false,
   sidebarHidden: false,
+  mybkExpanded: false,
   lastTab: 'lms',
   zoomFactor: 1.0,
   windowBounds: {
@@ -44,6 +45,7 @@ function createSettingsStore(baseDir) {
     merged.autoLogin = Boolean(merged.autoLogin);
     merged.sidebarCollapsed = Boolean(merged.sidebarCollapsed);
     merged.sidebarHidden = Boolean(merged.sidebarHidden);
+    merged.mybkExpanded = Boolean(merged.mybkExpanded);
     if (typeof merged.lastTab !== 'string' || !merged.lastTab.trim()) {
       merged.lastTab = DEFAULT_SETTINGS.lastTab;
     }

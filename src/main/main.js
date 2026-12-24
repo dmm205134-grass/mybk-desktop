@@ -8,10 +8,17 @@ const {
   session,
   shell,
   Menu,
+  dialog,
 } = require('electron');
 
 const { createSettingsStore } = require('./settings');
 const { createCredentialVault } = require('./credentials');
+const { createExamsStore } = require('./exams-store');
+const {
+  createAiKeyVault,
+  extractExamWithAi,
+  solveAndGradeExamWithAi,
+} = require('./exam-ai');
 const {
   PORTALS,
   getPortalById,
@@ -30,20 +37,27 @@ const { buildWebInteractionsScript } = require('./interactions');
 
 const SESSION_PARTITION = 'persist:mybk-session';
 const TITLEBAR_HEIGHT = 46; // 44px titlebar + 2px loading bar
-const SIDEBAR_EXPANDED_WIDTH = 204;
+const SIDEBAR_EXPANDED_WIDTH = 212;
 const SIDEBAR_COLLAPSED_WIDTH = 64;
+const SIDEBAR_ANIM_MS = 240;
 const SSO_COOLDOWN_MS = 15000;
 
 let mainWindow = null;
 let settingsStore = null;
 let credentialVault = null;
+let examsStore = null;
+let aiKeyVault = null;
 let currentSettings = null;
 let activePortalId = 'lms';
+let activeMode = 'portal'; // 'portal' | 'exam'
 let isModalOpen = false;
 let isTransitioning = false;
 let portalRevealTimer = null;
 
-/** @type {Map<string, { view: WebContentsView, cssKey: string | null, lastSsoAttemptAt: number }>} */
+let animatedSidebarWidth = SIDEBAR_EXPANDED_WIDTH;
+let sidebarAnimTimer = null;
+
+/** @type {Map<string, { view: WebContentsView, cssKey: string | null, lastSsoSubmitAt: number, lastLmsRedirectAt: number, lastMyBkLoginAt: number }>} */
 const portalViews = new Map();
 
 function sendToShell(channel, payload) {
@@ -52,16 +66,20 @@ function sendToShell(channel, payload) {
   }
 }
 
-function getContentBounds() {
+function getTargetSidebarWidth() {
+  if (!currentSettings) return SIDEBAR_EXPANDED_WIDTH;
+  if (currentSettings.sidebarHidden) return 0;
+  return currentSettings.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
+}
+
+function getContentBounds(sidebarWidthOverride = null) {
   if (!mainWindow || mainWindow.isDestroyed()) {
     return { x: SIDEBAR_EXPANDED_WIDTH, y: TITLEBAR_HEIGHT, width: 1000, height: 700 };
   }
   const [width, height] = mainWindow.getContentSize();
-  const sidebarW = currentSettings.sidebarHidden
-    ? 0
-    : currentSettings.sidebarCollapsed
-      ? SIDEBAR_COLLAPSED_WIDTH
-      : SIDEBAR_EXPANDED_WIDTH;
+  const sidebarW = Math.round(
+    sidebarWidthOverride != null ? sidebarWidthOverride : getTargetSidebarWidth()
+  );
   return {
     x: sidebarW,
     y: TITLEBAR_HEIGHT,
@@ -70,19 +88,54 @@ function getContentBounds() {
   };
 }
 
-function layoutActiveView() {
+function layoutActiveView(sidebarWidthOverride = null) {
   const entry = portalViews.get(activePortalId);
   if (!entry) return;
-  if (isModalOpen || isTransitioning) {
+  if (activeMode !== 'portal' || isModalOpen || isTransitioning) {
     entry.view.setVisible(false);
     return;
   }
-  entry.view.setBounds(getContentBounds());
+  entry.view.setBounds(getContentBounds(sidebarWidthOverride));
   entry.view.setVisible(true);
 }
 
+/**
+ * Smoothly animates WebContentsView bounds in sync with CSS sidebar slide-in/out.
+ */
+function animateSidebarBounds() {
+  const target = getTargetSidebarWidth();
+  if (sidebarAnimTimer) {
+    clearInterval(sidebarAnimTimer);
+    sidebarAnimTimer = null;
+  }
+
+  const start = animatedSidebarWidth;
+  if (Math.abs(target - start) < 1 || activeMode !== 'portal' || isModalOpen || isTransitioning) {
+    animatedSidebarWidth = target;
+    layoutActiveView(target);
+    return;
+  }
+
+  const startTime = Date.now();
+  sidebarAnimTimer = setInterval(() => {
+    const elapsed = Date.now() - startTime;
+    const t = Math.min(1, elapsed / SIDEBAR_ANIM_MS);
+    // easeOutCubic for silky slide feel
+    const eased = 1 - Math.pow(1 - t, 3);
+    animatedSidebarWidth = start + (target - start) * eased;
+    layoutActiveView(animatedSidebarWidth);
+
+    if (t >= 1) {
+      clearInterval(sidebarAnimTimer);
+      sidebarAnimTimer = null;
+      animatedSidebarWidth = target;
+      layoutActiveView(target);
+    }
+  }, 16);
+}
+
 function emitPortalState(portalId) {
-  if (portalId !== activePortalId) return;
+  if (activeMode !== 'portal' || portalId !== activePortalId) return;
   const entry = portalViews.get(portalId);
   if (!entry) return;
   const wc = entry.view.webContents;
@@ -154,7 +207,6 @@ async function maybeHandleSso(portalId, entry, isRetry = false) {
   const url = wc.getURL();
   const now = Date.now();
 
-  // 1. BKeL / Moodle login page -> click "Tài khoản HCMUT" (separate cooldown from CAS SSO!)
   if (isLmsLoginUrl(url)) {
     if (now - entry.lastLmsRedirectAt < 5000) return;
     entry.lastLmsRedirectAt = now;
@@ -166,7 +218,6 @@ async function maybeHandleSso(portalId, entry, isRetry = false) {
     return;
   }
 
-  // 2. HCMUT CAS SSO login page -> auto-fill & submit
   if (isSsoUrl(url)) {
     if (!isRetry && now - entry.lastSsoSubmitAt < SSO_COOLDOWN_MS) return;
     try {
@@ -201,7 +252,6 @@ async function maybeHandleSso(portalId, entry, isRetry = false) {
     return;
   }
 
-  // 3. MyBK portal home -> if a visible "Đăng nhập" link exists, click it once to kick off SSO
   if (url.includes('mybk.hcmut.edu.vn/my/')) {
     if (now - entry.lastMyBkLoginAt < 6000) return;
     try {
@@ -214,17 +264,38 @@ async function maybeHandleSso(portalId, entry, isRetry = false) {
     }
   }
 
-  // User is on a logged-in non-SSO page -> clear SSO submit cooldown for future expirations
   entry.lastSsoSubmitAt = 0;
 }
 
 function toggleSidebarHidden() {
   currentSettings = settingsStore.save({ sidebarHidden: !currentSettings.sidebarHidden });
-  layoutActiveView();
+  animateSidebarBounds();
   sendToShell('settings:sidebar-changed', {
     sidebarHidden: currentSettings.sidebarHidden,
     sidebarCollapsed: currentSettings.sidebarCollapsed,
   });
+}
+
+function setAppMode(mode) {
+  activeMode = mode === 'exam' ? 'exam' : 'portal';
+  if (portalRevealTimer) {
+    clearTimeout(portalRevealTimer);
+    portalRevealTimer = null;
+    isTransitioning = false;
+  }
+
+  if (activeMode === 'exam') {
+    for (const entry of portalViews.values()) {
+      entry.view.setVisible(false);
+    }
+  } else {
+    animatedSidebarWidth = getTargetSidebarWidth();
+    layoutActiveView(animatedSidebarWidth);
+    emitPortalState(activePortalId);
+  }
+
+  sendToShell('app:mode-changed', { mode: activeMode });
+  return { mode: activeMode };
 }
 
 function handleKeyboardShortcut(event, input) {
@@ -237,12 +308,13 @@ function handleKeyboardShortcut(event, input) {
     if (input.key === '3') { event.preventDefault(); switchPortal('dkmh'); return; }
     if (input.key === '4') { event.preventDefault(); switchPortal('mybk'); return; }
     if (input.key === '5') { event.preventDefault(); switchPortal('bkpay'); return; }
+    if (input.key === '6') { event.preventDefault(); setAppMode('exam'); return; }
     if (input.key.toLowerCase() === 'b') {
       event.preventDefault();
       toggleSidebarHidden();
       return;
     }
-    if (input.key.toLowerCase() === 'r') {
+    if (input.key.toLowerCase() === 'r' && activeMode === 'portal') {
       event.preventDefault();
       const entry = portalViews.get(activePortalId);
       if (entry && !entry.view.webContents.isDestroyed()) entry.view.webContents.reload();
@@ -275,7 +347,7 @@ function handleKeyboardShortcut(event, input) {
     return;
   }
 
-  if (input.alt && !ctrl) {
+  if (input.alt && !ctrl && activeMode === 'portal') {
     const entry = portalViews.get(activePortalId);
     if (!entry || entry.view.webContents.isDestroyed()) return;
     if (input.key === 'ArrowLeft') {
@@ -359,6 +431,7 @@ function getOrCreatePortalView(portalId) {
 function switchPortal(portalId, overrideUrl = null) {
   const portal = getPortalById(portalId);
   const wasNewView = !portalViews.has(portal.id);
+  activeMode = 'portal';
   activePortalId = portal.id;
   currentSettings = settingsStore.save({ lastTab: portal.id });
 
@@ -367,12 +440,12 @@ function switchPortal(portalId, overrideUrl = null) {
     portalRevealTimer = null;
   }
 
-  // Temporarily hide WebContentsViews so the Liquid Glass motion stage plays cleanly
   isTransitioning = true;
   for (const entry of portalViews.values()) {
     entry.view.setVisible(false);
   }
 
+  sendToShell('app:mode-changed', { mode: 'portal' });
   sendToShell('portal:transition', {
     id: portal.id,
     name: portal.name,
@@ -384,11 +457,12 @@ function switchPortal(portalId, overrideUrl = null) {
     entry.view.webContents.loadURL(overrideUrl);
   }
 
-  const delayMs = wasNewView ? 420 : 260;
+  const delayMs = wasNewView ? 420 : 250;
   portalRevealTimer = setTimeout(() => {
     portalRevealTimer = null;
     isTransitioning = false;
-    layoutActiveView();
+    animatedSidebarWidth = getTargetSidebarWidth();
+    layoutActiveView(animatedSidebarWidth);
     emitPortalState(portal.id);
   }, delayMs);
 
@@ -425,13 +499,15 @@ function configureSessionDownloads() {
 
 function createMainWindow() {
   const bounds = currentSettings.windowBounds;
+  animatedSidebarWidth = getTargetSidebarWidth();
+
   mainWindow = new BrowserWindow({
     width: bounds.width,
     height: bounds.height,
-    minWidth: 900,
-    minHeight: 620,
+    minWidth: 920,
+    minHeight: 640,
     frame: false,
-    backgroundColor: currentSettings.theme === 'light' ? '#f1f5f9' : '#0b1120',
+    backgroundColor: currentSettings.theme === 'light' ? '#eaf2fb' : '#060b16',
     icon: path.join(__dirname, '../../build/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -447,7 +523,8 @@ function createMainWindow() {
   mainWindow.webContents.on('before-input-event', handleKeyboardShortcut);
 
   mainWindow.on('resize', () => {
-    layoutActiveView();
+    animatedSidebarWidth = getTargetSidebarWidth();
+    layoutActiveView(animatedSidebarWidth);
     if (!mainWindow.isMaximized()) {
       const [width, height] = mainWindow.getSize();
       currentSettings = settingsStore.save({ windowBounds: { width, height } });
@@ -455,16 +532,18 @@ function createMainWindow() {
   });
 
   mainWindow.on('maximize', () => {
-    layoutActiveView();
+    animatedSidebarWidth = getTargetSidebarWidth();
+    layoutActiveView(animatedSidebarWidth);
     sendToShell('window:state', { isMaximized: true });
   });
   mainWindow.on('unmaximize', () => {
-    layoutActiveView();
+    animatedSidebarWidth = getTargetSidebarWidth();
+    layoutActiveView(animatedSidebarWidth);
     sendToShell('window:state', { isMaximized: false });
   });
 
   mainWindow.webContents.once('did-finish-load', () => {
-    switchPortal(currentSettings.lastTab || 'mybk');
+    switchPortal(currentSettings.lastTab || 'lms');
   });
 }
 
@@ -472,9 +551,13 @@ function registerIpcHandlers() {
   ipcMain.handle('app:get-initial-state', () => ({
     portals: PORTALS,
     activePortalId,
+    activeMode,
     settings: currentSettings,
     credentials: credentialVault.getStatus(),
+    aiKey: aiKeyVault.getStatus(),
   }));
+
+  ipcMain.handle('app:set-mode', (_event, mode) => setAppMode(mode));
 
   ipcMain.handle('portal:switch', (_event, portalId) => {
     switchPortal(portalId);
@@ -482,6 +565,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('nav:action', (_event, action) => {
+    if (activeMode !== 'portal') return;
     const entry = portalViews.get(activePortalId);
     if (!entry || entry.view.webContents.isDestroyed()) return;
     const wc = entry.view.webContents;
@@ -492,6 +576,7 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('nav:open-external', () => {
+    if (activeMode !== 'portal') return;
     const entry = portalViews.get(activePortalId);
     const url = entry && !entry.view.webContents.isDestroyed()
       ? entry.view.webContents.getURL()
@@ -507,13 +592,18 @@ function registerIpcHandlers() {
 
   ipcMain.handle('settings:set-sidebar-collapsed', (_event, collapsed) => {
     currentSettings = settingsStore.save({ sidebarCollapsed: Boolean(collapsed) });
-    layoutActiveView();
+    animateSidebarBounds();
     return currentSettings;
   });
 
   ipcMain.handle('settings:set-sidebar-hidden', (_event, hidden) => {
     currentSettings = settingsStore.save({ sidebarHidden: Boolean(hidden) });
-    layoutActiveView();
+    animateSidebarBounds();
+    return currentSettings;
+  });
+
+  ipcMain.handle('settings:set-mybk-expanded', (_event, expanded) => {
+    currentSettings = settingsStore.save({ mybkExpanded: Boolean(expanded) });
     return currentSettings;
   });
 
@@ -533,7 +623,7 @@ function registerIpcHandlers() {
         entry.lastMyBkLoginAt = 0;
       }
       const activeEntry = portalViews.get(activePortalId);
-      if (activeEntry) {
+      if (activeEntry && activeMode === 'portal') {
         setTimeout(() => maybeHandleSso(activePortalId, activeEntry), 200);
       }
       return { ok: true, status: credentialVault.getStatus() };
@@ -562,6 +652,129 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
+  // --- Exam Studio IPC Handlers ---
+  ipcMain.handle('exam:get-state', () => ({
+    ...examsStore.getState(),
+    aiKey: aiKeyVault.getStatus(),
+  }));
+
+  ipcMain.handle('exam:save-api-key', (_event, apiKey) => {
+    try {
+      const status = aiKeyVault.saveApiKey(apiKey);
+      return { ok: true, aiKey: status };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('exam:clear-api-key', () => ({
+    ok: true,
+    aiKey: aiKeyVault.clearApiKey(),
+  }));
+
+  ipcMain.handle('exam:open-aistudio', () => {
+    shell.openExternal('https://aistudio.google.com/apikey');
+  });
+
+  ipcMain.handle('exam:add-subject', (_event, name) => {
+    try {
+      const { subject, db } = examsStore.addSubject(name);
+      return { ok: true, subject, db };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('exam:delete-subject', (_event, subjectId) => {
+    try {
+      const db = examsStore.deleteSubject(subjectId);
+      return { ok: true, db };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('exam:pick-files', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn file đề thi (PDF, Word, Ảnh chụp, Text...)',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: 'Tất cả định dạng đề thi',
+          extensions: ['pdf', 'docx', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'txt', 'md', 'html', 'csv', 'json', 'tex'],
+        },
+        { name: 'PDF & Word', extensions: ['pdf', 'docx'] },
+        { name: 'Hình ảnh đề thi', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] },
+        { name: 'Mọi tệp tin', extensions: ['*'] },
+      ],
+    });
+    if (res.canceled) return { canceled: true, files: [] };
+    return {
+      canceled: false,
+      files: res.filePaths.map((p) => ({ path: p, name: path.basename(p) })),
+    };
+  });
+
+  ipcMain.handle('exam:import', async (_event, { subjectId, title, filePaths, pastedText }) => {
+    try {
+      const apiKey = aiKeyVault.loadApiKey();
+      const extracted = await extractExamWithAi({
+        apiKey,
+        filePaths: Array.isArray(filePaths) ? filePaths : [],
+        pastedText: pastedText || '',
+        customTitle: title || '',
+      });
+      const { exam, db } = examsStore.addExam({
+        subjectId,
+        ...extracted,
+      });
+      return { ok: true, exam, db };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể phân tích đề thi.' };
+    }
+  });
+
+  ipcMain.handle('exam:move', (_event, { examId, subjectId }) => {
+    try {
+      const db = examsStore.moveExam(examId, subjectId);
+      return { ok: true, db };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('exam:delete', (_event, examId) => {
+    try {
+      const db = examsStore.deleteExam(examId);
+      return { ok: true, db };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('exam:submit', async (_event, { examId, userAnswers, elapsedSeconds }) => {
+    try {
+      const db = examsStore.getState();
+      const exam = db.exams.find((e) => e.id === examId);
+      if (!exam) throw new Error('Không tìm thấy đề thi.');
+
+      const apiKey = aiKeyVault.loadApiKey();
+      const graded = await solveAndGradeExamWithAi({
+        apiKey,
+        exam,
+        userAnswers: userAnswers || {},
+      });
+
+      const saved = examsStore.saveAttempt(examId, {
+        ...graded,
+        elapsedSeconds: Number(elapsedSeconds) || 0,
+      });
+      return { ok: true, attempt: saved.attempt, exam: saved.exam, db: saved.db };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể chấm & giải bài thi.' };
+    }
+  });
+
   ipcMain.handle('ui:set-modal-open', (_event, open) => {
     isModalOpen = Boolean(open);
     layoutActiveView();
@@ -579,7 +792,6 @@ function registerIpcHandlers() {
   });
 }
 
-// Single instance lock so clicking the desktop icon focuses the open app
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -595,8 +807,11 @@ if (!gotLock) {
     const userDataDir = app.getPath('userData');
     settingsStore = createSettingsStore(userDataDir);
     credentialVault = createCredentialVault(userDataDir, safeStorage);
+    examsStore = createExamsStore(userDataDir);
+    aiKeyVault = createAiKeyVault(userDataDir, safeStorage);
+
     currentSettings = settingsStore.load();
-    activePortalId = currentSettings.lastTab || 'mybk';
+    activePortalId = currentSettings.lastTab || 'lms';
 
     configureSessionDownloads();
     registerIpcHandlers();

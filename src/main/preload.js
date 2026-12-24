@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('mybk', {
   getInitialState: () => ipcRenderer.invoke('app:get-initial-state'),
+  setAppMode: (mode) => ipcRenderer.invoke('app:set-mode', mode),
   switchPortal: (portalId) => ipcRenderer.invoke('portal:switch', portalId),
   navigateAction: (action) => ipcRenderer.invoke('nav:action', action),
   openExternal: () => ipcRenderer.invoke('nav:open-external'),
@@ -9,12 +10,26 @@ contextBridge.exposeInMainWorld('mybk', {
   setTheme: (theme) => ipcRenderer.invoke('settings:set-theme', theme),
   setSidebarCollapsed: (collapsed) => ipcRenderer.invoke('settings:set-sidebar-collapsed', collapsed),
   setSidebarHidden: (hidden) => ipcRenderer.invoke('settings:set-sidebar-hidden', hidden),
+  setMyBkExpanded: (expanded) => ipcRenderer.invoke('settings:set-mybk-expanded', expanded),
   setAutoLogin: (enabled) => ipcRenderer.invoke('settings:set-auto-login', enabled),
   adjustZoom: (delta) => ipcRenderer.invoke('settings:adjust-zoom', delta),
 
   saveCredentials: (username, password) => ipcRenderer.invoke('credentials:save', { username, password }),
   clearCredentials: () => ipcRenderer.invoke('credentials:clear'),
   clearSession: () => ipcRenderer.invoke('session:clear'),
+
+  // Exam Studio APIs
+  getExamState: () => ipcRenderer.invoke('exam:get-state'),
+  saveAiKey: (apiKey) => ipcRenderer.invoke('exam:save-api-key', apiKey),
+  clearAiKey: () => ipcRenderer.invoke('exam:clear-api-key'),
+  openAiStudio: () => ipcRenderer.invoke('exam:open-aistudio'),
+  addSubject: (name) => ipcRenderer.invoke('exam:add-subject', name),
+  deleteSubject: (subjectId) => ipcRenderer.invoke('exam:delete-subject', subjectId),
+  pickExamFiles: () => ipcRenderer.invoke('exam:pick-files'),
+  importExam: (payload) => ipcRenderer.invoke('exam:import', payload),
+  moveExam: (examId, subjectId) => ipcRenderer.invoke('exam:move', { examId, subjectId }),
+  deleteExam: (examId) => ipcRenderer.invoke('exam:delete', examId),
+  submitExam: (payload) => ipcRenderer.invoke('exam:submit', payload),
 
   setModalOpen: (isOpen) => ipcRenderer.invoke('ui:set-modal-open', isOpen),
   windowControl: (action) => ipcRenderer.invoke('window:control', action),
@@ -48,5 +63,10 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('portal:transition', handler);
     return () => ipcRenderer.removeListener('portal:transition', handler);
+  },
+  onModeChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('app:mode-changed', handler);
+    return () => ipcRenderer.removeListener('app:mode-changed', handler);
   },
 });
