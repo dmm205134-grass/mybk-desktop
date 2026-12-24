@@ -321,3 +321,48 @@ test('exams store includes full TKVM 2024 curriculum and safely migrates legacy 
   // Legacy exam under subj-gt should be remapped cleanly to MT1003 (Giải tích 1)
   assert.equal(state.exams[0].subjectId, 'MT1003');
 });
+
+test('extractExamWithAi detects matching curriculum subjectId when subjects catalog is provided', async () => {
+  const mockFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: JSON.stringify({
+                  title: 'Midterm C Programming',
+                  detectedSubjectId: 'EE2081',
+                  durationMinutes: 60,
+                  questions: [
+                    {
+                      number: 1,
+                      type: 'mcq',
+                      prompt: 'What is the output?\n```c\nint main() { return 0; }\n```',
+                      options: [{ key: 'A', text: '0' }, { key: 'B', text: '1' }],
+                      points: 1,
+                    },
+                  ],
+                }),
+              },
+            ],
+          },
+        },
+      ],
+    }),
+  });
+
+  const extracted = await extractExamWithAi({
+    apiKey: 'AIzaTest',
+    filePaths: [],
+    pastedText: 'C pointer exam',
+    subjects: [
+      { id: 'MT1003', code: 'MT1003', name: 'Giải tích 1', semester: 'HK1' },
+      { id: 'EE2081', code: 'EE2081', name: 'Ngôn ngữ lập trình', semester: 'HK3' },
+    ],
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(extracted.detectedSubjectId, 'EE2081');
+});

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"></script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -90,6 +91,7 @@
 
     <!-- Main Layout: Smooth Slide Sidebar + Viewport -->
     <div class="workspace">
+      <div class="sidebar-edge-trigger" id="sidebar-edge-trigger" title="Di chuột vào đây để trượt mở thanh bên"></div>
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-inner">
           <div class="sidebar-section-label">KHÔNG GIAN HỌC TẬP</div>
@@ -205,9 +207,11 @@
               <div class="upload-header">
                 <div>
                   <h3>Tạo bài thi thử mới từ đề thi của bạn</h3>
-                  <p class="muted">Hỗ trợ: PDF (cả PDF scan), Word (.docx), Ảnh chụp đề (.png/.jpg/.webp), Text/Markdown — có thể chọn nhiều trang ảnh cùng lúc!</p>
+                  <p class="muted">Hỗ trợ: PDF (cả PDF scan), Word (.docx), Ảnh chụp đề (.png/.jpg/.webp), Text/Markdown — AI tự nhận diện môn học!</p>
                 </div>
-                <span class="subject-badge" id="upload-subject-badge">Môn: Giải tích</span>
+                <select id="select-upload-subject" class="upload-subject-select" title="Chọn môn lưu đề hoặc để AI tự nhận diện">
+                  <option value="AUTO">✨ Tự động nhận diện môn (AI)</option>
+                </select>
               </div>
 
               <div class="upload-controls">

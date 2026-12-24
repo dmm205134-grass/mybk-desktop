@@ -39,7 +39,8 @@ const SESSION_PARTITION = 'persist:mybk-session';
 const TITLEBAR_HEIGHT = 46; // 44px titlebar + 2px loading bar
 const SIDEBAR_EXPANDED_WIDTH = 212;
 const SIDEBAR_COLLAPSED_WIDTH = 64;
-const SIDEBAR_ANIM_MS = 240;
+const SIDEBAR_EDGE_WIDTH = 6;
+const SIDEBAR_ANIM_MS = 320;
 const SSO_COOLDOWN_MS = 15000;
 
 let mainWindow = null;
@@ -52,6 +53,7 @@ let activePortalId = 'lms';
 let activeMode = 'portal'; // 'portal' | 'exam'
 let isModalOpen = false;
 let isTransitioning = false;
+let isSidebarPeeking = false;
 let portalRevealTimer = null;
 
 let animatedSidebarWidth = SIDEBAR_EXPANDED_WIDTH;
@@ -68,7 +70,12 @@ function sendToShell(channel, payload) {
 
 function getTargetSidebarWidth() {
   if (!currentSettings) return SIDEBAR_EXPANDED_WIDTH;
-  if (currentSettings.sidebarHidden) return 0;
+  if (currentSettings.sidebarHidden) {
+    if (isSidebarPeeking) {
+      return currentSettings.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
+    }
+    return SIDEBAR_EDGE_WIDTH;
+  }
   return currentSettings.sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH;
 }
 
@@ -100,7 +107,7 @@ function layoutActiveView(sidebarWidthOverride = null) {
 }
 
 /**
- * Smoothly animates WebContentsView bounds in sync with CSS sidebar slide-in/out.
+ * Smoothly animates WebContentsView bounds with quintic ease-out (matching CSS 320ms drawer).
  */
 function animateSidebarBounds() {
   const target = getTargetSidebarWidth();
@@ -116,12 +123,12 @@ function animateSidebarBounds() {
     return;
   }
 
-  const startTime = Date.now();
+  const startTime = performance.now();
   sidebarAnimTimer = setInterval(() => {
-    const elapsed = Date.now() - startTime;
+    const elapsed = performance.now() - startTime;
     const t = Math.min(1, elapsed / SIDEBAR_ANIM_MS);
-    // easeOutCubic for silky slide feel
-    const eased = 1 - Math.pow(1 - t, 3);
+    // Quintic ease-out closely matching cubic-bezier(0.16, 1, 0.3, 1)
+    const eased = 1 - Math.pow(1 - t, 4);
     animatedSidebarWidth = start + (target - start) * eased;
     layoutActiveView(animatedSidebarWidth);
 
@@ -597,9 +604,17 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('settings:set-sidebar-hidden', (_event, hidden) => {
+    isSidebarPeeking = false;
     currentSettings = settingsStore.save({ sidebarHidden: Boolean(hidden) });
     animateSidebarBounds();
     return currentSettings;
+  });
+
+  ipcMain.handle('settings:set-sidebar-peek', (_event, peeking) => {
+    if (!currentSettings.sidebarHidden) return { peeking: false };
+    isSidebarPeeking = Boolean(peeking);
+    animateSidebarBounds();
+    return { peeking: isSidebarPeeking };
   });
 
   ipcMain.handle('settings:set-mybk-expanded', (_event, expanded) => {
@@ -720,17 +735,32 @@ function registerIpcHandlers() {
   ipcMain.handle('exam:import', async (_event, { subjectId, title, filePaths, pastedText }) => {
     try {
       const apiKey = aiKeyVault.loadApiKey();
+      const currentDb = examsStore.getState();
       const extracted = await extractExamWithAi({
         apiKey,
         filePaths: Array.isArray(filePaths) ? filePaths : [],
         pastedText: pastedText || '',
         customTitle: title || '',
+        subjects: currentDb.subjects,
       });
+
+      const isAuto = !subjectId || subjectId === 'AUTO';
+      const resolvedSubjectId = isAuto
+        ? (extracted.detectedSubjectId || currentDb.subjects[0].id)
+        : subjectId;
+
       const { exam, db } = examsStore.addExam({
-        subjectId,
+        subjectId: resolvedSubjectId,
         ...extracted,
       });
-      return { ok: true, exam, db };
+      const assignedSubject = db.subjects.find((s) => s.id === exam.subjectId) || null;
+      return {
+        ok: true,
+        exam,
+        assignedSubject,
+        autoDetected: isAuto && Boolean(extracted.detectedSubjectId),
+        db,
+      };
     } catch (err) {
       return { ok: false, error: err.message || 'Không thể phân tích đề thi.' };
     }

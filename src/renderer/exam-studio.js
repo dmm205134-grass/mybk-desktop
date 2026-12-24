@@ -45,7 +45,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     inputNewSubject: document.getElementById('input-new-subject'),
 
     libraryView: document.getElementById('exam-library-view'),
-    uploadSubjectBadge: document.getElementById('upload-subject-badge'),
+    selectUploadSubject: document.getElementById('select-upload-subject'),
     inputExamTitle: document.getElementById('input-exam-title'),
     btnPickFiles: document.getElementById('btn-pick-files'),
     selectedFilesList: document.getElementById('selected-files-list'),
@@ -80,8 +80,126 @@ window.createExamStudio = function createExamStudio({ showToast }) {
       .replace(/"/g, '&quot;');
   }
 
+  /**
+   * Offline fallback VS Code Dark+ tokenizer (C/C++/Verilog/Python/JS/Assembly)
+   * when Highlight.js CDN is unavailable.
+   */
+  function fallbackHighlightVsCode(rawCode) {
+    let html = escapeHtml(rawCode);
+    const tokens = [];
+    const stash = (cls, match) => {
+      const idx = tokens.length;
+      tokens.push(`<span class="vsc-${cls}">${match}</span>`);
+      return `\u0000${idx}\u0000`;
+    };
+
+    // Comments & strings first
+    html = html.replace(/(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*)/g, (m) => stash('comment', m));
+    html = html.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;|'(?:\\.|[^'\\])*')/g, (m) => stash('string', m));
+
+    // Control flow keywords (purple in VS Code Dark+)
+    html = html.replace(
+      /\b(return|if|else|for|while|do|switch|case|default|break|continue|goto|try|catch|throw|import|from|include|define|ifdef|endif|begin|end|always|assign)\b/g,
+      (m) => stash('control', m)
+    );
+
+    // Types & storage keywords (blue/teal in VS Code Dark+)
+    html = html.replace(
+      /\b(void|int|char|float|double|long|short|unsigned|signed|bool|boolean|const|static|extern|struct|union|enum|typedef|sizeof|class|public|private|protected|virtual|auto|nullptr|NULL|true|false|def|lambda|wire|reg|logic|input|output|module|endmodule|parameter|localparam)\b/g,
+      (m) => stash('keyword', m)
+    );
+
+    // Function calls (yellow in VS Code Dark+)
+    html = html.replace(/\b([A-Za-z_][A-Za-z0-9_]*)(?=\s*\()/g, (m) => stash('func', m));
+
+    // Numbers (light green in VS Code Dark+)
+    html = html.replace(/\b(0x[0-9a-fA-F]+|\d+(?:\.\d+)?)\b/g, (m) => stash('number', m));
+
+    return html.replace(/\u0000(\d+)\u0000/g, (_m, i) => tokens[Number(i)]);
+  }
+
+  function highlightCodeVsCode(rawCode, lang) {
+    const cleanLang = String(lang || '').trim().toLowerCase();
+    if (window.hljs) {
+      try {
+        if (cleanLang && window.hljs.getLanguage(cleanLang)) {
+          return window.hljs.highlight(rawCode, { language: cleanLang, ignoreIllegals: true }).value;
+        }
+        return window.hljs.highlightAuto(rawCode).value;
+      } catch {
+        // Fall through to offline highlighter
+      }
+    }
+    return fallbackHighlightVsCode(rawCode);
+  }
+
+  function renderCodeBlock(rawCode, lang) {
+    const trimmed = String(rawCode || '').replace(/^\n+|\n+$/g, '');
+    const displayLang = (lang || 'code').toUpperCase();
+    const lines = trimmed.split('\n');
+    const lineNumsHtml = lines.map((_l, i) => `<span>${i + 1}</span>`).join('');
+    const highlighted = highlightCodeVsCode(trimmed, lang);
+    const encodedRaw = encodeURIComponent(trimmed);
+
+    return `
+      <div class="vscode-block" data-raw-code="${encodedRaw}">
+        <div class="vscode-header">
+          <div class="vscode-dots" aria-hidden="true">
+            <span class="dot-red"></span>
+            <span class="dot-yellow"></span>
+            <span class="dot-green"></span>
+          </div>
+          <span class="vscode-lang">${escapeHtml(displayLang)}</span>
+          <button type="button" class="vscode-copy-btn" title="Sao chép code">📋 Copy</button>
+        </div>
+        <div class="vscode-body">
+          <div class="vscode-gutter" aria-hidden="true">${lineNumsHtml}</div>
+          <pre class="vscode-pre"><code class="hljs">${highlighted}</code></pre>
+        </div>
+      </div>
+    `;
+  }
+
+  function formatInlineSegment(segment) {
+    const codeSnippets = [];
+    let html = escapeHtml(segment);
+
+    // Protect inline code `...`
+    html = html.replace(/`([^`\n]+)`/g, (_m, code) => {
+      const idx = codeSnippets.length;
+      codeSnippets.push(`<code class="inline-code">${code}</code>`);
+      return `\u0001${idx}\u0001`;
+    });
+
+    // Bold **...**
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+    // Line breaks
+    html = html.replace(/\n/g, '<br />');
+
+    return html.replace(/\u0001(\d+)\u0001/g, (_m, i) => codeSnippets[Number(i)]);
+  }
+
   function formatRichText(str) {
-    return escapeHtml(str).replace(/\n/g, '<br />');
+    const input = String(str || '');
+    const fenceRegex = /```([a-zA-Z0-9_+#-]*)\s*\n?([\s\S]*?)```/g;
+    let out = '';
+    let lastIndex = 0;
+    let match;
+
+    while ((match = fenceRegex.exec(input)) !== null) {
+      if (match.index > lastIndex) {
+        out += formatInlineSegment(input.slice(lastIndex, match.index));
+      }
+      out += renderCodeBlock(match[2], match[1]);
+      lastIndex = fenceRegex.lastIndex;
+    }
+
+    if (lastIndex < input.length) {
+      out += formatInlineSegment(input.slice(lastIndex));
+    }
+
+    return out;
   }
 
   function renderMathIn(container) {
@@ -94,6 +212,8 @@ window.createExamStudio = function createExamStudio({ showToast }) {
           { left: '\\(', right: '\\)', display: false },
           { left: '\\[', right: '\\]', display: true },
         ],
+        ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'],
+        ignoredClasses: ['vscode-block', 'inline-code'],
         throwOnError: false,
       });
     } catch {
@@ -116,6 +236,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
   }
 
   function showSubView(viewName) {
+    dom.root.classList.toggle('focus-mode', viewName !== 'library');
     dom.libraryView.classList.toggle('hidden', viewName !== 'library');
     dom.runnerView.classList.toggle('hidden', viewName !== 'runner');
     dom.resultView.classList.toggle('hidden', viewName !== 'result');
@@ -237,8 +358,24 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     const activeSubj = studio.subjects.find((s) => s.id === studio.activeSubjectId);
     if (activeSubj) {
       const label = activeSubj.code ? `${activeSubj.code} · ${activeSubj.name}` : activeSubj.name;
-      dom.uploadSubjectBadge.textContent = `Lưu vào môn: ${label}`;
       dom.examListHeading.textContent = `Đề thi môn ${label}`;
+    }
+
+    if (dom.selectUploadSubject) {
+      const prev = dom.selectUploadSubject.value || 'AUTO';
+      dom.selectUploadSubject.innerHTML =
+        `<option value="AUTO">✨ Tự động nhận diện môn (AI)</option>` +
+        studio.subjects
+          .map((s) => {
+            const text = s.code ? `[${s.code}] ${s.name} (${s.semester})` : `${s.name} (${s.semester || 'Khác'})`;
+            return `<option value="${s.id}">${escapeHtml(text)}</option>`;
+          })
+          .join('');
+      if (prev === 'AUTO' || studio.subjects.some((s) => s.id === prev)) {
+        dom.selectUploadSubject.value = prev;
+      } else {
+        dom.selectUploadSubject.value = 'AUTO';
+      }
     }
   }
 
@@ -602,8 +739,9 @@ window.createExamStudio = function createExamStudio({ showToast }) {
       dom.uploadStatus.textContent = '✨ AI đang đọc đề thi & tách câu hỏi (10–25 giây)...';
       dom.uploadStatus.classList.remove('hidden');
 
+      const chosenSubjectId = dom.selectUploadSubject ? dom.selectUploadSubject.value : 'AUTO';
       const res = await window.mybk.importExam({
-        subjectId: studio.activeSubjectId,
+        subjectId: chosenSubjectId,
         title: dom.inputExamTitle.value.trim(),
         filePaths: studio.selectedFiles.map((f) => f.path),
         pastedText,
@@ -614,18 +752,52 @@ window.createExamStudio = function createExamStudio({ showToast }) {
       dom.uploadStatus.classList.add('hidden');
 
       if (res.ok) {
+        studio.semesters = res.db.semesters || studio.semesters;
         studio.subjects = res.db.subjects;
         studio.exams = res.db.exams;
         studio.selectedFiles = [];
         dom.inputExamTitle.value = '';
         dom.inputPastedExam.value = '';
+
+        // Automatically switch semester & subject tab to the detected/assigned subject
+        if (res.assignedSubject) {
+          studio.activeSemester = res.assignedSubject.semester || 'ELECTIVE';
+          studio.activeSubjectId = res.assignedSubject.id;
+          studio.searchQuery = '';
+          if (dom.inputSubjectSearch) dom.inputSubjectSearch.value = '';
+        }
+
         renderSelectedFiles();
+        renderSemesters();
         renderSubjects();
         renderExamLibrary();
-        showToast(`Đã tạo đề "${res.exam.title}" (${res.exam.questions.length} câu)!`, 'success');
+
+        const subjLabel = res.assignedSubject
+          ? (res.assignedSubject.code ? `${res.assignedSubject.code} · ${res.assignedSubject.name}` : res.assignedSubject.name)
+          : '';
+        const msg = res.autoDetected && subjLabel
+          ? `AI đã tự nhận diện môn "${subjLabel}" & tạo đề (${res.exam.questions.length} câu)!`
+          : `Đã tạo đề "${res.exam.title}" (${res.exam.questions.length} câu)!`;
+        showToast(msg, 'success');
         startExam(res.exam);
       } else {
         showToast(res.error || 'Không thể phân tích đề thi.', 'error');
+      }
+    });
+
+    // Copy button delegation for VS Code code blocks
+    dom.root.addEventListener('click', async (e) => {
+      const copyBtn = e.target && e.target.closest ? e.target.closest('.vscode-copy-btn') : null;
+      if (!copyBtn) return;
+      const block = copyBtn.closest('.vscode-block');
+      if (!block) return;
+      try {
+        const raw = decodeURIComponent(block.dataset.rawCode || '');
+        await navigator.clipboard.writeText(raw);
+        copyBtn.textContent = '✓ Đã copy';
+        setTimeout(() => { copyBtn.textContent = '📋 Copy'; }, 1600);
+      } catch {
+        showToast('Không thể sao chép code.', 'warning');
       }
     });
 

@@ -387,21 +387,51 @@ html[data-theme="light"] .aurora-orb {
 
 /* Workspace & Liquid Glass Sidebar */
 .workspace {
+  position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
 }
 
+.sidebar-edge-trigger {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 40;
+  background: transparent;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
+  pointer-events: none;
+}
+
+.sidebar-edge-trigger.active {
+  pointer-events: auto;
+  cursor: e-resize;
+}
+
+.sidebar-edge-trigger.active:hover {
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.35), rgba(168, 85, 247, 0.4), rgba(244, 114, 182, 0.35));
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+}
+
 .sidebar {
   width: var(--sidebar-w);
+  margin-left: 0;
   background: var(--bg-surface);
   backdrop-filter: blur(26px) saturate(185%);
   -webkit-backdrop-filter: blur(26px) saturate(185%);
   border-right: 1px solid var(--glass-border);
   box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.04);
   overflow: hidden;
-  transition: width 0.24s var(--smooth), border-color 0.22s ease;
+  transition:
+    margin-left 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+    width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.26s ease,
+    box-shadow 0.28s ease;
+  will-change: margin-left, width;
   flex-shrink: 0;
+  z-index: 30;
 }
 
 .sidebar-inner {
@@ -410,8 +440,7 @@ html[data-theme="light"] .aurora-orb {
   display: flex;
   flex-direction: column;
   padding: 12px 10px;
-  transition: transform 0.24s var(--smooth), opacity 0.2s ease, width 0.24s var(--smooth), padding 0.24s var(--smooth);
-  will-change: transform, opacity;
+  transition: width 0.28s cubic-bezier(0.16, 1, 0.3, 1), padding 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .sidebar.collapsed {
@@ -424,14 +453,20 @@ html[data-theme="light"] .aurora-orb {
 }
 
 .sidebar.hidden {
-  width: 0;
-  border-right-color: transparent;
+  margin-left: calc(var(--sidebar-w) * -1);
+  opacity: 0;
   pointer-events: none;
 }
 
-.sidebar.hidden .sidebar-inner {
-  transform: translateX(-28px);
-  opacity: 0;
+.sidebar.collapsed.hidden {
+  margin-left: -64px;
+}
+
+.sidebar.hidden.peeking {
+  margin-left: 0;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: 12px 0 42px rgba(0, 0, 0, 0.45), inset -1px 0 0 var(--glass-pill-border);
 }
 
 .sidebar-groups {
@@ -2280,3 +2315,206 @@ kbd {
   color: var(--accent);
   opacity: 0.92;
 }
+
+/* =====================================================================
+   SLEEK LIQUID GLASS SCROLLBARS (REPLACES DEFAULT WHITE WINDOWS BARS)
+   ===================================================================== */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.48);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* =====================================================================
+   FULL-HEIGHT FOCUS MODE FOR EXAM RUNNER & SOLUTIONS
+   ===================================================================== */
+.exam-studio.focus-mode {
+  padding: 12px 18px 16px;
+  gap: 12px;
+}
+
+.exam-studio.focus-mode .exam-topbar,
+.exam-studio.focus-mode .ai-key-panel,
+.exam-studio.focus-mode .semester-bar,
+.exam-studio.focus-mode .subject-bar {
+  display: none !important;
+}
+
+#exam-runner-view {
+  overflow: hidden !important;
+  padding-right: 0;
+}
+
+#exam-runner-view .runner-body {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  grid-template-columns: minmax(0, 1fr) 232px;
+}
+
+.upload-subject-select {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-pill-border);
+  background: var(--bg-elevated);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 290px;
+  outline: none;
+}
+
+.upload-subject-select option {
+  background: #0f172a;
+  color: #f1f5f9;
+}
+
+html[data-theme="light"] .upload-subject-select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+/* =====================================================================
+   VS CODE DARK+ CODE BLOCKS & SYNTAX HIGHLIGHTING
+   ===================================================================== */
+.vscode-block {
+  margin: 10px 0 6px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1e1e1e;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  font-family: "Google Sans Code", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+
+.vscode-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: #252526;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.vscode-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vscode-dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.vscode-dots .dot-red { background: #ff5f56; }
+.vscode-dots .dot-yellow { background: #ffbd2e; }
+.vscode-dots .dot-green { background: #27c93f; }
+
+.vscode-lang {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  color: #9cdcfe;
+  background: rgba(86, 156, 214, 0.14);
+  border: 1px solid rgba(86, 156, 214, 0.28);
+  padding: 1px 8px;
+  border-radius: 6px;
+}
+
+.vscode-copy-btn {
+  margin-left: auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cccccc;
+  font-size: 11px;
+  font-family: "Google Sans Flex", "Segoe UI", sans-serif;
+  padding: 2px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.vscode-copy-btn:hover {
+  background: rgba(56, 189, 248, 0.2);
+  color: #ffffff;
+}
+
+.vscode-body {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  padding: 12px 0;
+  font-size: 13.5px;
+  line-height: 1.62;
+  color: #d4d4d4;
+}
+
+.vscode-gutter {
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px 0 14px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  color: #6e7681;
+  text-align: right;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.vscode-pre {
+  margin: 0;
+  padding: 0 16px;
+  white-space: pre;
+  overflow-x: visible;
+  background: transparent;
+  font-family: inherit;
+}
+
+.vscode-pre code {
+  font-family: inherit;
+  background: transparent;
+}
+
+.inline-code {
+  font-family: "Google Sans Code", Consolas, monospace;
+  font-size: 0.9em;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(30, 30, 30, 0.85);
+  color: #9cdcfe;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+/* VS Code Dark+ Token Palette (Highlight.js + Offline Tokenizer) */
+.hljs-keyword, .vsc-keyword { color: #569cd6; font-weight: 500; }
+.hljs-meta, .hljs-meta .hljs-keyword, .vsc-control { color: #c586c0; }
+.hljs-type, .hljs-built_in, .hljs-class .hljs-title { color: #4ec9b0; }
+.hljs-title.function_, .hljs-function .hljs-title, .vsc-func { color: #dcdcaa; }
+.hljs-string, .hljs-meta .hljs-string, .vsc-string { color: #ce9178; }
+.hljs-number, .hljs-literal, .vsc-number { color: #b5cea8; }
+.hljs-comment, .vsc-comment { color: #6a9955; font-style: italic; }
+.hljs-params, .hljs-variable, .hljs-attr { color: #9cdcfe; }
+.hljs-operator, .hljs-punctuation { color: #d4d4d4; }

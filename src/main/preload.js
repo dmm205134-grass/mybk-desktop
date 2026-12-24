@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('mybk', {
   setTheme: (theme) => ipcRenderer.invoke('settings:set-theme', theme),
   setSidebarCollapsed: (collapsed) => ipcRenderer.invoke('settings:set-sidebar-collapsed', collapsed),
   setSidebarHidden: (hidden) => ipcRenderer.invoke('settings:set-sidebar-hidden', hidden),
+  setSidebarPeek: (peeking) => ipcRenderer.invoke('settings:set-sidebar-peek', peeking),
   setMyBkExpanded: (expanded) => ipcRenderer.invoke('settings:set-mybk-expanded', expanded),
   setAutoLogin: (enabled) => ipcRenderer.invoke('settings:set-auto-login', enabled),
   adjustZoom: (delta) => ipcRenderer.invoke('settings:adjust-zoom', delta),

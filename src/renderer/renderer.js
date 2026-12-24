@@ -39,6 +39,7 @@ let examStudio = null;
 
 const el = {
   sidebar: document.getElementById('sidebar'),
+  sidebarEdgeTrigger: document.getElementById('sidebar-edge-trigger'),
   btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
   mybkGroup: document.getElementById('mybk-group'),
   btnMyBkGroup: document.getElementById('btn-mybk-group'),
@@ -257,11 +258,14 @@ function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
   state.settings.sidebarHidden = Boolean(hidden);
   el.sidebar.classList.toggle('collapsed', state.settings.sidebarCollapsed);
   el.sidebar.classList.toggle('hidden', state.settings.sidebarHidden);
+  if (el.sidebarEdgeTrigger) {
+    el.sidebarEdgeTrigger.classList.toggle('active', state.settings.sidebarHidden);
+  }
   el.btnToggleSidebar.classList.toggle('active', !state.settings.sidebarHidden);
   el.btnToggleSidebar.title = state.settings.sidebarHidden
     ? 'Hiện thanh bên (Ctrl+B)'
     : 'Ẩn thanh bên (Ctrl+B)';
-  setTimeout(syncPortalIndicator, 160);
+  setTimeout(syncPortalIndicator, 180);
 }
 
 function applyZoomUI(zoomFactor) {
@@ -351,7 +355,46 @@ function bindEvents() {
     if (e.target === el.modal) closeSettingsModal();
   });
 
+  let peekLeaveTimer = null;
+  const openPeek = () => {
+    if (!state.settings.sidebarHidden) return;
+    if (peekLeaveTimer) {
+      clearTimeout(peekLeaveTimer);
+      peekLeaveTimer = null;
+    }
+    if (!el.sidebar.classList.contains('peeking')) {
+      el.sidebar.classList.add('peeking');
+      window.mybk.setSidebarPeek(true);
+      setTimeout(syncPortalIndicator, 220);
+    }
+  };
+  const scheduleClosePeek = () => {
+    if (!state.settings.sidebarHidden) return;
+    if (peekLeaveTimer) clearTimeout(peekLeaveTimer);
+    peekLeaveTimer = setTimeout(() => {
+      peekLeaveTimer = null;
+      if (el.sidebar.classList.contains('peeking')) {
+        el.sidebar.classList.remove('peeking');
+        window.mybk.setSidebarPeek(false);
+      }
+    }, 280);
+  };
+
+  if (el.sidebarEdgeTrigger) {
+    el.sidebarEdgeTrigger.addEventListener('mouseenter', openPeek);
+    el.sidebarEdgeTrigger.addEventListener('mouseleave', scheduleClosePeek);
+  }
+  el.sidebar.addEventListener('mouseenter', () => {
+    if (peekLeaveTimer) {
+      clearTimeout(peekLeaveTimer);
+      peekLeaveTimer = null;
+    }
+  });
+  el.sidebar.addEventListener('mouseleave', scheduleClosePeek);
+
   el.btnToggleSidebar.addEventListener('click', async () => {
+    if (peekLeaveTimer) clearTimeout(peekLeaveTimer);
+    el.sidebar.classList.remove('peeking');
     const nextHidden = !state.settings.sidebarHidden;
     applySidebarUI(state.settings.sidebarCollapsed, nextHidden);
     await window.mybk.setSidebarHidden(nextHidden);

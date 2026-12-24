@@ -231,26 +231,34 @@ async function callGeminiJson(apiKey, parts, fetchImpl = fetch) {
 }
 
 /**
- * Extract structured interactive mock exam questions from any uploaded exam file(s).
+ * Extract structured interactive mock exam questions from any uploaded exam file(s)
+ * and automatically detect which curriculum subject the exam belongs to.
  */
-async function extractExamWithAi({ apiKey, filePaths, pastedText, customTitle, fetchImpl = fetch }) {
+async function extractExamWithAi({ apiKey, filePaths, pastedText, customTitle, subjects = [], fetchImpl = fetch }) {
   const { parts, sourceNames } = await buildPartsFromFiles(filePaths, pastedText);
   if (parts.length === 0) {
     throw new Error('Không tìm thấy nội dung đề thi để phân tích.');
   }
 
+  const subjectCatalog = Array.isArray(subjects) && subjects.length > 0
+    ? subjects
+        .map((s) => `- "${s.id}": ${s.code ? `[${s.code}] ` : ''}${s.name} (${s.semester || 'ELECTIVE'})`)
+        .join('\n')
+    : '';
+
   const instruction = `Bạn là trợ lý chuyển đổi đề thi đại học (đặc biệt là Đại học Bách Khoa TP.HCM) thành bài thi thử tương tác.
 Hãy đọc toàn bộ tài liệu / hình ảnh / PDF / văn bản đề thi được đính kèm và trích xuất TẤT CẢ các câu hỏi thành JSON hợp lệ theo đúng cấu trúc sau:
 {
-  "title": "Tên đề thi ngắn gọn (VD: Đề thi giữa kỳ Giải tích 1 - HK251)",
+  "title": "Tên đề thi ngắn gọn (VD: Đề thi giữa kỳ Ngôn ngữ lập trình - HK251)",
+  "detectedSubjectId": "ID môn học phù hợp nhất từ danh sách bên dưới (VD: EE2081), hoặc chuỗi rỗng nếu không chắc",
   "durationMinutes": 60,
   "questions": [
     {
       "number": 1,
       "type": "mcq" | "short" | "essay",
-      "prompt": "Nội dung câu hỏi đầy đủ. Mọi công thức toán học/vật lý PHẢI viết bằng LaTeX với $...$ (inline) hoặc $$...$$ (display).",
+      "prompt": "Nội dung câu hỏi đầy đủ. Mọi công thức toán học/vật lý viết bằng LaTeX với $...$ hoặc $$...$$. Mọi đoạn code (C, C++, Verilog, Python, Assembly...) BẮT BUỘC đặt trong fenced code block chuẩn Markdown như \`\`\`c\\n...\\n\`\`\` với thụt lề chuẩn.",
       "options": [
-        { "key": "A", "text": "Nội dung đáp án A (dùng LaTeX nếu có công thức)" },
+        { "key": "A", "text": "Nội dung đáp án A (dùng LaTeX nếu có công thức, dùng \`code\` nếu là code ngắn)" },
         { "key": "B", "text": "Nội dung đáp án B" },
         { "key": "C", "text": "Nội dung đáp án C" },
         { "key": "D", "text": "Nội dung đáp án D" }
@@ -259,13 +267,14 @@ Hãy đọc toàn bộ tài liệu / hình ảnh / PDF / văn bản đề thi đ
     }
   ]
 }
-
+${subjectCatalog ? `\nDanh sách các môn học trong chương trình đào tạo (hãy chọn đúng 1 ID phù hợp nhất cho "detectedSubjectId" dựa vào nội dung đề thi):\n${subjectCatalog}\n` : ''}
 Quy tắc quan trọng:
 1. Nếu câu hỏi có các lựa chọn A, B, C, D (hoặc 1, 2, 3, 4) -> đặt "type": "mcq" và điền đầy đủ mảng "options".
 2. Nếu câu hỏi yêu cầu điền đáp số ngắn -> đặt "type": "short", "options": [].
 3. Nếu câu hỏi là bài toán tự luận / chứng minh / viết code -> đặt "type": "essay", "options": [].
 4. KHÔNG được đưa đáp án hoặc lời giải vào trong "prompt" hay "options" (nếu file đề có bảng đáp án ở cuối, hãy bỏ qua để sinh viên tự làm bài thi thử).
-5. Giữ nguyên ngôn ngữ câu hỏi (Tiếng Việt / Tiếng Anh) và độ chính xác tuyệt đối của số liệu, công thức toán.`;
+5. Với câu hỏi lập trình (C, C++, Verilog, Python...), luôn giữ nguyên thụt lề đẹp trong block \`\`\`ngôn_ngữ ... \`\`\`.
+6. Giữ nguyên ngôn ngữ câu hỏi (Tiếng Việt / Tiếng Anh) và độ chính xác tuyệt đối của số liệu, công thức toán.`;
 
   const parsed = await callGeminiJson(apiKey, [{ text: instruction }, ...parts], fetchImpl);
   const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
@@ -290,8 +299,13 @@ Quy tắc quan trọng:
     };
   });
 
+  const validSubjectIds = new Set(subjects.map((s) => s.id));
+  const rawDetected = String(parsed.detectedSubjectId || '').trim();
+  const detectedSubjectId = validSubjectIds.has(rawDetected) ? rawDetected : '';
+
   return {
     title: String(customTitle || parsed.title || sourceNames[0] || 'Đề thi thử').trim(),
+    detectedSubjectId,
     durationMinutes: Math.max(5, Math.min(240, Number(parsed.durationMinutes) || 60)),
     sourceFiles: sourceNames,
     questions: normalizedQuestions,
