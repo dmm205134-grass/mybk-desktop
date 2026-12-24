@@ -298,3 +298,26 @@ test('AI key vault encrypts Gemini API key and exam AI extractor/solver handle s
   assert.equal(graded.results[0].status, 'correct');
   assert.equal(graded.results[0].correctAnswer, 'B');
 });
+
+test('exams store includes full TKVM 2024 curriculum and safely migrates legacy v1 exams', () => {
+  const dir = makeTempDir();
+  // Simulate legacy v1 exams-db.json
+  fs.writeFileSync(
+    path.join(dir, 'exams-db.json'),
+    JSON.stringify({
+      subjects: [{ id: 'subj-gt', name: 'Giải tích' }, { id: 'subj-custom', name: 'Môn riêng' }],
+      exams: [{ id: 'exam-old', subjectId: 'subj-gt', title: 'Đề cũ', questions: [], attempts: [] }],
+    }),
+    'utf8'
+  );
+
+  const store = createExamsStore(dir);
+  const state = store.getState();
+
+  assert.equal(state.curriculumVersion, 2);
+  assert.ok(state.subjects.some((s) => s.code === 'EE3201' && s.semester === 'HK5'));
+  assert.ok(state.subjects.some((s) => s.code === 'EE3117' && s.semester === 'HK6'));
+  assert.ok(state.subjects.some((s) => s.id === 'subj-custom'));
+  // Legacy exam under subj-gt should be remapped cleanly to MT1003 (Giải tích 1)
+  assert.equal(state.exams[0].subjectId, 'MT1003');
+});

@@ -41,18 +41,19 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.0.0
-          name: MyBK Desktop v2.0.0 — Sidebar MyBK thu gọn & Phòng Thi Thử AI (Windows)
+          tag_name: v2.1.0
+          name: MyBK Desktop v2.1.0 — Chương trình Thiết kế Vi mạch K2024 (Windows)
           body: |
-            ## MyBK Desktop v2.0.0 cho Windows 10/11
+            ## MyBK Desktop v2.1.0 cho Windows 10/11
 
-            ### Điểm mới ở bản v2.0.0
-            - **Thu gọn thanh sidebar thành MyBK + Thi thử AI**: bấm vào **MyBK** sẽ xổ mượt từng mục con (BK-LMS, Thông tin SV, ĐKMH, MyBK, BKPay) theo hiệu ứng lò xo; bấm **☰ / `Ctrl+B`** sẽ trượt mượt toàn bộ thanh bên ra/vào đồng bộ với nội dung trang web.
-            - **Phòng Thi Thử AI (`Ctrl+6`)**: tải lên mọi định dạng đề thi (PDF, PDF scan, Word `.docx`, nhiều ảnh chụp đề, văn bản), chia lưu theo từng tab môn học, làm bài thi thử có đồng hồ đếm ngược, nộp bài xong AI tự chấm điểm và giải chi tiết từng câu với công thức Toán (KaTeX).
+            ### Điểm mới ở bản v2.1.0
+            - **Đồng bộ trọn bộ 57 môn học ngành Thiết kế Vi mạch K2024** (từ file `2024_DD_TKVM.pdf`, Khoa Điện - Điện tử ĐHBK TP.HCM) vào Phòng Thi Thử AI.
+            - **Thanh lọc theo Học kỳ (`HK1` → `HK8`, `Tự chọn`, `Tất cả`) + ô tìm kiếm nhanh theo mã môn / tên môn** (`MT1003`, `EE2033`, `EE3201`...).
+            - Tự động giữ nguyên mọi đề thi bạn đã lưu từ bản trước.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.2.0.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-2.0.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.2.1.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-2.1.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

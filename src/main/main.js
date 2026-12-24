@@ -676,9 +676,11 @@ function registerIpcHandlers() {
     shell.openExternal('https://aistudio.google.com/apikey');
   });
 
-  ipcMain.handle('exam:add-subject', (_event, name) => {
+  ipcMain.handle('exam:add-subject', (_event, payload) => {
     try {
-      const { subject, db } = examsStore.addSubject(name);
+      const name = typeof payload === 'string' ? payload : payload && payload.name;
+      const semester = typeof payload === 'object' && payload ? payload.semester : 'ELECTIVE';
+      const { subject, db } = examsStore.addSubject(name, semester);
       return { ok: true, subject, db };
     } catch (err) {
       return { ok: false, error: err.message };

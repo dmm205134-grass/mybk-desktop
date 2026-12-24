@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('mybk', {
   saveAiKey: (apiKey) => ipcRenderer.invoke('exam:save-api-key', apiKey),
   clearAiKey: () => ipcRenderer.invoke('exam:clear-api-key'),
   openAiStudio: () => ipcRenderer.invoke('exam:open-aistudio'),
-  addSubject: (name) => ipcRenderer.invoke('exam:add-subject', name),
+  addSubject: (name, semester) => ipcRenderer.invoke('exam:add-subject', { name, semester }),
   deleteSubject: (subjectId) => ipcRenderer.invoke('exam:delete-subject', subjectId),
   pickExamFiles: () => ipcRenderer.invoke('exam:pick-files'),
   importExam: (payload) => ipcRenderer.invoke('exam:import', payload),

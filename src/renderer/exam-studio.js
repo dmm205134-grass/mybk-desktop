@@ -9,8 +9,11 @@
 
 window.createExamStudio = function createExamStudio({ showToast }) {
   const studio = {
+    semesters: [],
     subjects: [],
     exams: [],
+    activeSemester: 'HK1',
+    searchQuery: '',
     activeSubjectId: null,
     aiKey: { hasApiKey: false, maskedKey: '' },
     selectedFiles: [],
@@ -35,6 +38,8 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     btnOpenAiStudio: document.getElementById('btn-open-aistudio'),
     btnClearAiKey: document.getElementById('btn-clear-ai-key'),
 
+    semesterPills: document.getElementById('semester-pills'),
+    inputSubjectSearch: document.getElementById('input-subject-search'),
     subjectTabs: document.getElementById('subject-tabs'),
     addSubjectForm: document.getElementById('add-subject-form'),
     inputNewSubject: document.getElementById('input-new-subject'),
@@ -151,38 +156,89 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     }
   }
 
-  function renderSubjects() {
-    if (!studio.activeSubjectId && studio.subjects.length > 0) {
-      studio.activeSubjectId = studio.subjects[0].id;
+  function getVisibleSubjects() {
+    const q = studio.searchQuery.trim().toLowerCase();
+    if (q) {
+      return studio.subjects.filter(
+        (s) =>
+          (s.name && s.name.toLowerCase().includes(q)) ||
+          (s.code && s.code.toLowerCase().includes(q))
+      );
     }
-    if (!studio.subjects.some((s) => s.id === studio.activeSubjectId) && studio.subjects.length > 0) {
+    if (studio.activeSemester === 'ALL') {
+      return studio.subjects;
+    }
+    return studio.subjects.filter((s) => (s.semester || 'ELECTIVE') === studio.activeSemester);
+  }
+
+  function renderSemesters() {
+    if (!dom.semesterPills) return;
+    const allPills = [
+      ...studio.semesters,
+      { id: 'ALL', label: 'Tất cả' },
+    ];
+    dom.semesterPills.innerHTML = '';
+    for (const sem of allPills) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `semester-pill${sem.id === studio.activeSemester && !studio.searchQuery ? ' active' : ''}`;
+      btn.textContent = sem.label;
+      btn.addEventListener('click', () => {
+        studio.activeSemester = sem.id;
+        studio.searchQuery = '';
+        if (dom.inputSubjectSearch) dom.inputSubjectSearch.value = '';
+        const visible = getVisibleSubjects();
+        if (visible.length > 0 && !visible.some((s) => s.id === studio.activeSubjectId)) {
+          studio.activeSubjectId = visible[0].id;
+        }
+        renderSemesters();
+        renderSubjects();
+        renderExamLibrary();
+      });
+      dom.semesterPills.appendChild(btn);
+    }
+  }
+
+  function renderSubjects() {
+    const visible = getVisibleSubjects();
+
+    if (visible.length > 0 && !visible.some((s) => s.id === studio.activeSubjectId)) {
+      studio.activeSubjectId = visible[0].id;
+    } else if (!studio.activeSubjectId && studio.subjects.length > 0) {
       studio.activeSubjectId = studio.subjects[0].id;
     }
 
     dom.subjectTabs.innerHTML = '';
-    for (const subj of studio.subjects) {
-      const count = studio.exams.filter((e) => e.subjectId === subj.id).length;
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = `subject-tab${subj.id === studio.activeSubjectId ? ' active' : ''}`;
-      tab.style.setProperty('--subj-color', subj.color || '#38bdf8');
-      tab.innerHTML = `
-        <span class="subj-dot"></span>
-        <span>${escapeHtml(subj.name)}</span>
-        <span class="subj-count">${count}</span>
-      `;
-      tab.addEventListener('click', () => {
-        studio.activeSubjectId = subj.id;
-        renderSubjects();
-        renderExamLibrary();
-      });
-      dom.subjectTabs.appendChild(tab);
+    if (visible.length === 0) {
+      dom.subjectTabs.innerHTML = '<span class="muted">Không tìm thấy môn học phù hợp.</span>';
+    } else {
+      for (const subj of visible) {
+        const count = studio.exams.filter((e) => e.subjectId === subj.id).length;
+        const tab = document.createElement('button');
+        tab.type = 'button';
+        tab.className = `subject-tab${subj.id === studio.activeSubjectId ? ' active' : ''}`;
+        tab.style.setProperty('--subj-color', subj.color || '#38bdf8');
+        tab.title = subj.code ? `${subj.code} — ${subj.name}` : subj.name;
+        tab.innerHTML = `
+          <span class="subj-dot"></span>
+          ${subj.code ? `<span class="subj-code">${escapeHtml(subj.code)}</span>` : ''}
+          <span>${escapeHtml(subj.name)}</span>
+          ${count > 0 ? `<span class="subj-count">${count}</span>` : ''}
+        `;
+        tab.addEventListener('click', () => {
+          studio.activeSubjectId = subj.id;
+          renderSubjects();
+          renderExamLibrary();
+        });
+        dom.subjectTabs.appendChild(tab);
+      }
     }
 
     const activeSubj = studio.subjects.find((s) => s.id === studio.activeSubjectId);
     if (activeSubj) {
-      dom.uploadSubjectBadge.textContent = `Lưu vào môn: ${activeSubj.name}`;
-      dom.examListHeading.textContent = `Đề thi môn ${activeSubj.name}`;
+      const label = activeSubj.code ? `${activeSubj.code} · ${activeSubj.name}` : activeSubj.name;
+      dom.uploadSubjectBadge.textContent = `Lưu vào môn: ${label}`;
+      dom.examListHeading.textContent = `Đề thi môn ${label}`;
     }
   }
 
@@ -484,16 +540,28 @@ window.createExamStudio = function createExamStudio({ showToast }) {
       showToast('Đã xóa Gemini API Key.', 'info');
     });
 
+    if (dom.inputSubjectSearch) {
+      dom.inputSubjectSearch.addEventListener('input', () => {
+        studio.searchQuery = dom.inputSubjectSearch.value;
+        renderSemesters();
+        renderSubjects();
+        renderExamLibrary();
+      });
+    }
+
     dom.addSubjectForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const name = dom.inputNewSubject.value.trim();
       if (!name) return;
-      const res = await window.mybk.addSubject(name);
+      const targetSem = studio.activeSemester === 'ALL' ? 'ELECTIVE' : studio.activeSemester;
+      const res = await window.mybk.addSubject(name, targetSem);
       if (res.ok) {
+        studio.semesters = res.db.semesters || studio.semesters;
         studio.subjects = res.db.subjects;
         studio.exams = res.db.exams;
         studio.activeSubjectId = res.subject.id;
         dom.inputNewSubject.value = '';
+        renderSemesters();
         renderSubjects();
         renderExamLibrary();
         showToast(`Đã tạo tab môn "${res.subject.name}"`, 'success');
@@ -612,10 +680,12 @@ window.createExamStudio = function createExamStudio({ showToast }) {
 
   async function refresh() {
     const data = await window.mybk.getExamState();
+    studio.semesters = data.semesters || [];
     studio.subjects = data.subjects || [];
     studio.exams = data.exams || [];
     studio.aiKey = data.aiKey || { hasApiKey: false, maskedKey: '' };
     updateAiKeyUI();
+    renderSemesters();
     renderSubjects();
     renderExamLibrary();
   }
