@@ -41,19 +41,17 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.0
-          name: MyBK Desktop v2.1.0 — Chương trình Thiết kế Vi mạch K2024 (Windows)
+          tag_name: v2.1.1
+          name: MyBK Desktop v2.1.1 — Cập nhật Gemini 3.5 Flash Lite (Windows)
           body: |
-            ## MyBK Desktop v2.1.0 cho Windows 10/11
+            ## MyBK Desktop v2.1.1 cho Windows 10/11
 
-            ### Điểm mới ở bản v2.1.0
-            - **Đồng bộ trọn bộ 57 môn học ngành Thiết kế Vi mạch K2024** (từ file `2024_DD_TKVM.pdf`, Khoa Điện - Điện tử ĐHBK TP.HCM) vào Phòng Thi Thử AI.
-            - **Thanh lọc theo Học kỳ (`HK1` → `HK8`, `Tự chọn`, `Tất cả`) + ô tìm kiếm nhanh theo mã môn / tên môn** (`MT1003`, `EE2033`, `EE3201`...).
-            - Tự động giữ nguyên mọi đề thi bạn đã lưu từ bản trước.
+            ### Bản vá nhanh v2.1.1
+            - Cập nhật model AI sang **`gemini-3.5-flash-lite`** (có tự động dự phòng sang `gemini-3.5-flash` / `gemini-2.5-flash`) để sửa lỗi `models/gemini-2.5-flash is no longer available to new users`.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.2.1.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-2.1.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.2.1.1.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-2.1.1.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

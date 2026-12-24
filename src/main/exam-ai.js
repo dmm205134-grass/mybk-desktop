@@ -1,7 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+];
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 const MIME_BY_EXT = {
@@ -170,43 +175,59 @@ async function callGeminiJson(apiKey, parts, fetchImpl = fetch) {
     throw new Error('Bạn chưa nhập Gemini API Key. Hãy bấm "Cài đặt AI Key" để thêm key miễn phí từ Google AI Studio.');
   }
 
-  const endpoint = `${GEMINI_API_BASE}/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const response = await fetchImpl(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  let lastError = null;
+  for (const model of GEMINI_MODELS) {
+    const endpoint = `${GEMINI_API_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
 
-  if (!response.ok) {
-    let errMsg = `Gemini API lỗi (${response.status})`;
-    try {
-      const errBody = await response.json();
-      if (errBody && errBody.error && errBody.error.message) {
-        errMsg = errBody.error.message;
+    if (!response.ok) {
+      let errMsg = `Gemini API lỗi (${response.status})`;
+      try {
+        const errBody = await response.json();
+        if (errBody && errBody.error && errBody.error.message) {
+          errMsg = errBody.error.message;
+        }
+      } catch {
+        // Ignore parse failure
       }
-    } catch {
-      // Ignore parse failure
+      lastError = new Error(errMsg);
+
+      const lower = errMsg.toLowerCase();
+      const isModelUnavailable =
+        response.status === 404 ||
+        lower.includes('no longer available') ||
+        lower.includes('not found') ||
+        lower.includes('not supported');
+      if (isModelUnavailable) {
+        continue;
+      }
+      throw lastError;
     }
-    throw new Error(errMsg);
+
+    const data = await response.json();
+    const candidate = data && data.candidates && data.candidates[0];
+    const rawText = candidate && candidate.content && candidate.content.parts
+      ? candidate.content.parts.map((p) => p.text || '').join('')
+      : '';
+
+    if (!rawText) {
+      throw new Error('AI không trả về dữ liệu. Hãy thử lại với file rõ nét hơn.');
+    }
+
+    return parseJsonResponse(rawText);
   }
 
-  const data = await response.json();
-  const candidate = data && data.candidates && data.candidates[0];
-  const rawText = candidate && candidate.content && candidate.content.parts
-    ? candidate.content.parts.map((p) => p.text || '').join('')
-    : '';
-
-  if (!rawText) {
-    throw new Error('AI không trả về dữ liệu. Hãy thử lại với file rõ nét hơn.');
-  }
-
-  return parseJsonResponse(rawText);
+  throw lastError || new Error('Không tìm thấy model Gemini khả dụng cho API Key này.');
 }
 
 /**
