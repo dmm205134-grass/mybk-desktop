@@ -184,7 +184,8 @@ async function callGeminiJson(apiKey, parts, fetchImpl = fetch) {
       body: JSON.stringify({
         contents: [{ role: 'user', parts }],
         generationConfig: {
-          temperature: 0.2,
+          temperature: 0.15,
+          maxOutputTokens: 65536,
           responseMimeType: 'application/json',
         },
       }),
@@ -268,13 +269,13 @@ Hãy đọc toàn bộ tài liệu / hình ảnh / PDF / văn bản đề thi đ
   ]
 }
 ${subjectCatalog ? `\nDanh sách các môn học trong chương trình đào tạo (hãy chọn đúng 1 ID phù hợp nhất cho "detectedSubjectId" dựa vào nội dung đề thi):\n${subjectCatalog}\n` : ''}
-Quy tắc quan trọng:
+Quy tắc quan trọng (BẮT BUỘC TUÂN THỦ):
 1. Nếu câu hỏi có các lựa chọn A, B, C, D (hoặc 1, 2, 3, 4) -> đặt "type": "mcq" và điền đầy đủ mảng "options".
 2. Nếu câu hỏi yêu cầu điền đáp số ngắn -> đặt "type": "short", "options": [].
-3. Nếu câu hỏi là bài toán tự luận / chứng minh / viết code -> đặt "type": "essay", "options": [].
-4. KHÔNG được đưa đáp án hoặc lời giải vào trong "prompt" hay "options" (nếu file đề có bảng đáp án ở cuối, hãy bỏ qua để sinh viên tự làm bài thi thử).
-5. Với câu hỏi lập trình (C, C++, Verilog, Python...), luôn giữ nguyên thụt lề đẹp trong block \`\`\`ngôn_ngữ ... \`\`\`.
-6. Giữ nguyên ngôn ngữ câu hỏi (Tiếng Việt / Tiếng Anh) và độ chính xác tuyệt đối của số liệu, công thức toán.`;
+3. Nếu câu hỏi là bài toán tự luận / chứng minh / phân tích lỗi / viết code -> đặt "type": "essay", "options": [].
+4. TUYỆT ĐỐI KHÔNG ĐƯỢC TÓM TẮT HOẶC BỎ SÓT CODE! Nếu đề bài có chương trình mẫu, đoạn code C/C++/Verilog/Python/Assembly, hàm, struct, bảng dữ liệu hoặc bài toán nhiều dòng (ví dụ "Analyze the provided C program...", "Given the following code..."), BẮT BUỘC phải chép NGUYÊN VĂN 100% từng dòng code đầy đủ vào bên trong \`\`\`ngôn_ngữ\n...\n\`\`\` ngay trong trường "prompt" của câu hỏi đó. Không bao giờ chỉ viết "Analyze the provided program" mà thiếu code!
+5. KHÔNG được đưa đáp án hoặc lời giải vào trong "prompt" hay "options" (nếu file đề có bảng đáp án ở cuối, hãy bỏ qua để sinh viên tự làm bài thi thử).
+6. Giữ nguyên ngôn ngữ gốc của câu hỏi (Tiếng Việt / Tiếng Anh) và độ chính xác tuyệt đối của số liệu, tên biến, con trỏ, công thức toán.`;
 
   const parsed = await callGeminiJson(apiKey, [{ text: instruction }, ...parts], fetchImpl);
   const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];

@@ -41,20 +41,19 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.2.0
-          name: MyBK Desktop v2.2.0 — VS Code Code Blocks, AI Auto-Subject & Smooth Drawer (Windows)
+          tag_name: v2.3.0
+          name: MyBK Desktop v2.3.0 — Tách Trắc nghiệm / Tự luận, Chép code đầy đủ & Ghim đồng hồ (Windows)
           body: |
-            ## MyBK Desktop v2.2.0 cho Windows 10/11
+            ## MyBK Desktop v2.3.0 cho Windows 10/11
 
-            ### Điểm mới ở bản v2.2.0
-            - **Hiển thị code chuẩn VS Code Dark+**: tự động tô màu cú pháp (C, C++, Verilog, Python, Assembly...), đánh số dòng, khung tiêu đề editor và nút **Copy** tiện lợi.
-            - **AI tự nhận diện môn học**: khi up đề thi, AI tự phân loại đúng vào 1 trong 57 môn CTĐT Thiết kế Vi mạch K2024 (VD: đề C tự vào `EE2081 · Ngôn ngữ lập trình`).
-            - **Chế độ Thi tập trung toàn màn hình + thanh cuộn Liquid Glass**: bỏ hoàn toàn thanh cuộn trắng mặc định và tận dụng 100% chiều cao màn hình khi làm bài.
-            - **Hiệu ứng trượt ngăn kéo kính mượt 320ms + di chuột mép trái tự mở** khi thanh sidebar đang ẩn.
+            ### Điểm mới ở bản v2.3.0
+            - **Chép đầy đủ 100% code trong câu hỏi tự luận**: tăng `maxOutputTokens: 65536` và bắt buộc AI giữ nguyên văn từng dòng chương trình C/C++/Verilog/Python (không còn bị tóm tắt mất code ở câu phân tích lỗi).
+            - **Tách riêng Trắc nghiệm (MCQ) và Tự luận (Written)**: có tab lọc `Tất cả · Trắc nghiệm · Tự luận`, tiêu đề phân khu Phần I / Phần II rõ ràng, và chia 2 mục riêng ngay trong bảng danh sách câu hỏi bên phải.
+            - **Cố định đồng hồ đếm ngược & nút Nộp bài 100%**: sửa triệt để lỗi cuộn mất thanh đồng hồ/nút nộp bài khi bấm chọn câu hỏi trong danh sách.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.2.2.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-2.2.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.2.3.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-2.3.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

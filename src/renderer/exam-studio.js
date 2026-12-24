@@ -18,6 +18,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     aiKey: { hasApiKey: false, maskedKey: '' },
     selectedFiles: [],
     activeExam: null,
+    activeRunnerCategory: 'all', // 'all' | 'mcq' | 'written'
     userAnswers: {},
     flaggedIds: new Set(),
     timerInterval: null,
@@ -59,6 +60,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     runnerView: document.getElementById('exam-runner-view'),
     runnerTitle: document.getElementById('runner-title'),
     runnerMeta: document.getElementById('runner-meta'),
+    runnerCategoryTabs: document.getElementById('runner-category-tabs'),
     runnerTimer: document.getElementById('runner-timer'),
     btnSubmitExam: document.getElementById('btn-submit-exam'),
     btnExitRunner: document.getElementById('btn-exit-runner'),
@@ -458,33 +460,191 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     }
   }
 
+  function isMcqQuestion(q) {
+    return q && q.type === 'mcq' && Array.isArray(q.options) && q.options.length > 0;
+  }
+
+  function getQuestionCategory(q) {
+    return isMcqQuestion(q) ? 'mcq' : 'written';
+  }
+
+  function scrollToQuestionCard(questionId) {
+    const target = document.getElementById(`question-card-${questionId}`);
+    const col = dom.questionsColumn;
+    if (!target || !col) return;
+    // Scroll ONLY #questions-column directly (never scrollIntoView, which can scroll parent containers and hide the sticky Timer/Submit bar!)
+    const colRect = col.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const nextTop = col.scrollTop + (targetRect.top - colRect.top) - 10;
+    col.scrollTo({ top: Math.max(0, nextTop), behavior: 'smooth' });
+  }
+
+  function applyRunnerCategoryFilter(category) {
+    studio.activeRunnerCategory = category;
+    for (const btn of dom.runnerCategoryTabs.querySelectorAll('.runner-cat-btn')) {
+      btn.classList.toggle('active', btn.dataset.cat === category);
+    }
+    for (const section of dom.questionsColumn.querySelectorAll('[data-section-cat]')) {
+      const cat = section.dataset.sectionCat;
+      const visible = category === 'all' || cat === category;
+      section.classList.toggle('hidden', !visible);
+    }
+    dom.questionsColumn.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderRunnerCategoryTabs(mcqCount, writtenCount) {
+    if (!dom.runnerCategoryTabs) return;
+    const total = mcqCount + writtenCount;
+    const tabs = [
+      { id: 'all', label: `Tất cả (${total})` },
+    ];
+    if (mcqCount > 0) {
+      tabs.push({ id: 'mcq', label: `📋 Trắc nghiệm (${mcqCount})` });
+    }
+    if (writtenCount > 0) {
+      tabs.push({ id: 'written', label: `✍️ Tự luận (${writtenCount})` });
+    }
+
+    dom.runnerCategoryTabs.innerHTML = '';
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `runner-cat-btn${t.id === studio.activeRunnerCategory ? ' active' : ''}`;
+      btn.dataset.cat = t.id;
+      btn.textContent = t.label;
+      btn.addEventListener('click', () => applyRunnerCategoryFilter(t.id));
+      dom.runnerCategoryTabs.appendChild(btn);
+    }
+  }
+
   function updateNavigatorGrid() {
     if (!studio.activeExam) return;
     dom.questionNavGrid.innerHTML = '';
     let answeredCount = 0;
 
+    const mcqItems = [];
+    const writtenItems = [];
     studio.activeExam.questions.forEach((q, idx) => {
       const val = studio.userAnswers[q.id];
       const isAnswered = val != null && String(val).trim().length > 0;
       if (isAnswered) answeredCount++;
-      const isFlagged = studio.flaggedIds.has(q.id);
-
-      const cell = document.createElement('button');
-      cell.type = 'button';
-      cell.className = `q-nav-cell${isAnswered ? ' answered' : ''}${isFlagged ? ' flagged' : ''}`;
-      cell.textContent = String(q.number || idx + 1);
-      cell.addEventListener('click', () => {
-        const target = document.getElementById(`question-card-${q.id}`);
-        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      });
-      dom.questionNavGrid.appendChild(cell);
+      const entry = { q, idx, isAnswered, isFlagged: studio.flaggedIds.has(q.id) };
+      if (isMcqQuestion(q)) mcqItems.push(entry);
+      else writtenItems.push(entry);
     });
+
+    const renderNavSection = (title, catId, items) => {
+      if (items.length === 0) return;
+      const wrap = document.createElement('div');
+      wrap.className = 'nav-section-group';
+
+      const heading = document.createElement('div');
+      heading.className = 'nav-section-title';
+      heading.textContent = `${title} (${items.length})`;
+      wrap.appendChild(heading);
+
+      const grid = document.createElement('div');
+      grid.className = 'question-nav-grid';
+
+      for (const { q, idx, isAnswered, isFlagged } of items) {
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = `q-nav-cell${isAnswered ? ' answered' : ''}${isFlagged ? ' flagged' : ''}`;
+        cell.textContent = String(q.number || idx + 1);
+        cell.addEventListener('click', () => {
+          if (studio.activeRunnerCategory !== 'all' && studio.activeRunnerCategory !== catId) {
+            applyRunnerCategoryFilter(catId);
+          }
+          requestAnimationFrame(() => scrollToQuestionCard(q.id));
+        });
+        grid.appendChild(cell);
+      }
+
+      wrap.appendChild(grid);
+      dom.questionNavGrid.appendChild(wrap);
+    };
+
+    renderNavSection('📋 Trắc nghiệm (MCQ)', 'mcq', mcqItems);
+    renderNavSection('✍️ Tự luận (Written)', 'written', writtenItems);
 
     dom.runnerMeta.textContent = `Đã làm ${answeredCount}/${studio.activeExam.questions.length} câu · ${studio.activeExam.durationMinutes} phút`;
   }
 
+  function buildQuestionCard(q, idx) {
+    const card = document.createElement('div');
+    card.className = 'question-card';
+    card.id = `question-card-${q.id}`;
+    card.dataset.sectionCat = getQuestionCategory(q);
+
+    const typeLabel = isMcqQuestion(q) ? 'Trắc nghiệm' : q.type === 'short' ? 'Điền đáp số' : 'Tự luận';
+    let inputHtml = '';
+
+    if (isMcqQuestion(q)) {
+      inputHtml = `
+        <div class="mcq-options">
+          ${q.options
+            .map(
+              (opt) => `
+                <label class="mcq-option">
+                  <input type="radio" name="ans-${q.id}" value="${escapeHtml(opt.key)}" />
+                  <span class="mcq-key">${escapeHtml(opt.key)}</span>
+                  <span class="mcq-text">${formatRichText(opt.text)}</span>
+                </label>
+              `
+            )
+            .join('')}
+        </div>
+      `;
+    } else if (q.type === 'short') {
+      inputHtml = `<input type="text" class="short-answer-input" data-qid="${q.id}" placeholder="Nhập đáp số của bạn..." />`;
+    } else {
+      inputHtml = `<textarea class="essay-answer-input" rows="6" data-qid="${q.id}" placeholder="Trình bày lời giải hoặc viết code của bạn tại đây (có thể bỏ trống để AI tự giải hoàn chỉnh)..."></textarea>`;
+    }
+
+    card.innerHTML = `
+      <div class="question-header">
+        <div class="question-title-wrap">
+          <span class="q-num-badge">Câu ${q.number || idx + 1}</span>
+          <span class="q-type-badge">${typeLabel} · ${q.points}đ</span>
+        </div>
+        <button type="button" class="flag-btn" data-qid="${q.id}" title="Đánh dấu câu chưa chắc">🚩 Đánh dấu</button>
+      </div>
+      <div class="question-prompt">${formatRichText(q.prompt)}</div>
+      ${inputHtml}
+    `;
+
+    for (const radio of card.querySelectorAll(`input[name="ans-${q.id}"]`)) {
+      radio.addEventListener('change', () => {
+        studio.userAnswers[q.id] = radio.value;
+        for (const lbl of card.querySelectorAll('.mcq-option')) {
+          lbl.classList.toggle('selected', lbl.querySelector('input').checked);
+        }
+        updateNavigatorGrid();
+      });
+    }
+
+    const textInput = card.querySelector('.short-answer-input, .essay-answer-input');
+    if (textInput) {
+      textInput.addEventListener('input', () => {
+        studio.userAnswers[q.id] = textInput.value;
+        updateNavigatorGrid();
+      });
+    }
+
+    const flagBtn = card.querySelector('.flag-btn');
+    flagBtn.addEventListener('click', () => {
+      if (studio.flaggedIds.has(q.id)) studio.flaggedIds.delete(q.id);
+      else studio.flaggedIds.add(q.id);
+      flagBtn.classList.toggle('active', studio.flaggedIds.has(q.id));
+      updateNavigatorGrid();
+    });
+
+    return card;
+  }
+
   function startExam(exam) {
     studio.activeExam = exam;
+    studio.activeRunnerCategory = 'all';
     studio.userAnswers = {};
     studio.flaggedIds = new Set();
     studio.remainingSeconds = (Number(exam.durationMinutes) || 60) * 60;
@@ -494,79 +654,40 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     dom.runnerTimer.textContent = formatTime(studio.remainingSeconds);
     dom.runnerTimer.classList.remove('warning');
 
-    dom.questionsColumn.innerHTML = '';
+    const mcqList = [];
+    const writtenList = [];
     exam.questions.forEach((q, idx) => {
-      const card = document.createElement('div');
-      card.className = 'question-card';
-      card.id = `question-card-${q.id}`;
-
-      const typeLabel = q.type === 'mcq' ? 'Trắc nghiệm' : q.type === 'short' ? 'Điền đáp số' : 'Tự luận';
-      let inputHtml = '';
-
-      if (q.type === 'mcq' && q.options.length > 0) {
-        inputHtml = `
-          <div class="mcq-options">
-            ${q.options
-              .map(
-                (opt) => `
-                  <label class="mcq-option">
-                    <input type="radio" name="ans-${q.id}" value="${escapeHtml(opt.key)}" />
-                    <span class="mcq-key">${escapeHtml(opt.key)}</span>
-                    <span class="mcq-text">${formatRichText(opt.text)}</span>
-                  </label>
-                `
-              )
-              .join('')}
-          </div>
-        `;
-      } else if (q.type === 'short') {
-        inputHtml = `<input type="text" class="short-answer-input" data-qid="${q.id}" placeholder="Nhập đáp số của bạn..." />`;
-      } else {
-        inputHtml = `<textarea class="essay-answer-input" rows="4" data-qid="${q.id}" placeholder="Trình bày lời giải hoặc hướng làm của bạn (có thể bỏ trống để AI tự giải hoàn chỉnh)..."></textarea>`;
-      }
-
-      card.innerHTML = `
-        <div class="question-header">
-          <div class="question-title-wrap">
-            <span class="q-num-badge">Câu ${q.number || idx + 1}</span>
-            <span class="q-type-badge">${typeLabel} · ${q.points}đ</span>
-          </div>
-          <button type="button" class="flag-btn" data-qid="${q.id}" title="Đánh dấu câu chưa chắc">🚩 Đánh dấu</button>
-        </div>
-        <div class="question-prompt">${formatRichText(q.prompt)}</div>
-        ${inputHtml}
-      `;
-
-      // Bind answer listeners
-      for (const radio of card.querySelectorAll(`input[name="ans-${q.id}"]`)) {
-        radio.addEventListener('change', () => {
-          studio.userAnswers[q.id] = radio.value;
-          for (const lbl of card.querySelectorAll('.mcq-option')) {
-            lbl.classList.toggle('selected', lbl.querySelector('input').checked);
-          }
-          updateNavigatorGrid();
-        });
-      }
-
-      const textInput = card.querySelector('.short-answer-input, .essay-answer-input');
-      if (textInput) {
-        textInput.addEventListener('input', () => {
-          studio.userAnswers[q.id] = textInput.value;
-          updateNavigatorGrid();
-        });
-      }
-
-      const flagBtn = card.querySelector('.flag-btn');
-      flagBtn.addEventListener('click', () => {
-        if (studio.flaggedIds.has(q.id)) studio.flaggedIds.delete(q.id);
-        else studio.flaggedIds.add(q.id);
-        flagBtn.classList.toggle('active', studio.flaggedIds.has(q.id));
-        updateNavigatorGrid();
-      });
-
-      dom.questionsColumn.appendChild(card);
+      if (isMcqQuestion(q)) mcqList.push({ q, idx });
+      else writtenList.push({ q, idx });
     });
 
+    renderRunnerCategoryTabs(mcqList.length, writtenList.length);
+
+    dom.questionsColumn.innerHTML = '';
+
+    if (mcqList.length > 0) {
+      const banner = document.createElement('div');
+      banner.className = 'exam-section-banner';
+      banner.dataset.sectionCat = 'mcq';
+      banner.innerHTML = `<span>📋 Phần I — Trắc nghiệm (MCQ)</span><span class="section-count">${mcqList.length} câu</span>`;
+      dom.questionsColumn.appendChild(banner);
+      for (const { q, idx } of mcqList) {
+        dom.questionsColumn.appendChild(buildQuestionCard(q, idx));
+      }
+    }
+
+    if (writtenList.length > 0) {
+      const banner = document.createElement('div');
+      banner.className = 'exam-section-banner written';
+      banner.dataset.sectionCat = 'written';
+      banner.innerHTML = `<span>✍️ Phần II — Tự luận / Viết code (Written)</span><span class="section-count">${writtenList.length} câu</span>`;
+      dom.questionsColumn.appendChild(banner);
+      for (const { q, idx } of writtenList) {
+        dom.questionsColumn.appendChild(buildQuestionCard(q, idx));
+      }
+    }
+
+    dom.questionsColumn.scrollTop = 0;
     renderMathIn(dom.questionsColumn);
     updateNavigatorGrid();
     showSubView('runner');

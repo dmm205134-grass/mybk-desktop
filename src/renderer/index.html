@@ -239,10 +239,11 @@
           <!-- View 2: Interactive Mock Exam Runner -->
           <div class="exam-view hidden" id="exam-runner-view">
             <div class="runner-header">
-              <div>
+              <div class="runner-header-left">
                 <h2 id="runner-title">Đề thi thử</h2>
                 <span class="muted" id="runner-meta">0 câu hỏi</span>
               </div>
+              <div class="runner-category-tabs" id="runner-category-tabs"></div>
               <div class="runner-actions">
                 <div class="timer-pill" id="runner-timer">60:00</div>
                 <button type="button" id="btn-submit-exam" class="primary-btn">✨ Nộp bài & AI Tự Giải</button>
@@ -254,7 +255,7 @@
               <div class="questions-column" id="questions-column"></div>
               <aside class="navigator-column">
                 <h4>Danh sách câu hỏi</h4>
-                <div class="question-nav-grid" id="question-nav-grid"></div>
+                <div class="question-nav-sections" id="question-nav-grid"></div>
                 <div class="nav-legend">
                   <span><i class="dot answered"></i> Đã làm</span>
                   <span><i class="dot flagged"></i> Đánh dấu</span>
