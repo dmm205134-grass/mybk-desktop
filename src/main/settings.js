@@ -10,8 +10,9 @@ const DEFAULT_SETTINGS = Object.freeze({
     posX: 50,   // 0..100 (%)
     posY: 50,   // 0..100 (%)
     zoom: 100,  // 100..200 (%)
-    dim: 55,    // 0..85 (%) dark overlay for readability
-    blur: 4,    // 0..24 (px)
+    dim: 45,    // 0..85 (%) dark overlay for readability
+    blur: 0,    // 0..24 (px) — 0 keeps 4K images razor-sharp
+    rotation: 0, // 0 | 90 | 180 | 270 (degrees)
   },
   autoLogin: true,
   sidebarCollapsed: false,
@@ -73,14 +74,19 @@ function createSettingsStore(baseDir) {
     const wp = merged.wallpaper && typeof merged.wallpaper === 'object'
       ? merged.wallpaper
       : DEFAULT_SETTINGS.wallpaper;
+    const rawRot = Number(wp.rotation);
+    const normalizedRot = Number.isFinite(rawRot)
+      ? ((((Math.round(rawRot / 90) * 90) % 360) + 360) % 360)
+      : 0;
     merged.wallpaper = {
       enabled: Boolean(wp.enabled && wp.source),
       source: typeof wp.source === 'string' ? wp.source.trim() : '',
       posX: clamp(wp.posX, 0, 100, 50),
       posY: clamp(wp.posY, 0, 100, 50),
       zoom: clamp(wp.zoom, 100, 200, 100),
-      dim: clamp(wp.dim, 0, 85, 55),
-      blur: clamp(wp.blur, 0, 24, 4),
+      dim: clamp(wp.dim, 0, 85, 45),
+      blur: clamp(wp.blur, 0, 24, 0),
+      rotation: normalizedRot,
     };
 
     merged.autoLogin = Boolean(merged.autoLogin);

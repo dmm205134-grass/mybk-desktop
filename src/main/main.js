@@ -605,10 +605,10 @@ function registerIpcHandlers() {
 
   ipcMain.handle('settings:pick-wallpaper', async () => {
     const res = await dialog.showOpenDialog(mainWindow, {
-      title: 'Chọn ảnh nền (JPG, PNG, WEBP, GIF...)',
+      title: 'Chọn ảnh nền (hỗ trợ đến 4K+)',
       properties: ['openFile'],
       filters: [
-        { name: 'Hình ảnh', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
+        { name: 'Hình ảnh', extensions: ['png', 'jpg', 'jpeg', 'webp', 'avif', 'jfif', 'gif', 'bmp', 'tif', 'tiff'] },
       ],
     });
     if (res.canceled || !res.filePaths || res.filePaths.length === 0) {

@@ -105,13 +105,14 @@ button, input, select, textarea {
   font-family: inherit;
 }
 
-/* Custom Wallpaper Layer */
+/* Custom Wallpaper Layer (supports 4K+ & lossless 90°/270° landscape rotation) */
 .wallpaper-layer {
   position: fixed;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  container-type: size;
 }
 
 .wallpaper-layer.hidden {
@@ -119,13 +120,22 @@ button, input, select, textarea {
 }
 
 #wallpaper-img {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100cqw;
+  height: 100cqh;
   object-fit: cover;
   object-position: 50% 50%;
+  transform: translate(-50%, -50%);
   transform-origin: center center;
   transition: transform 0.14s ease, filter 0.16s ease;
   will-change: transform;
+}
+
+#wallpaper-img.rotated-90 {
+  width: 100cqh;
+  height: 100cqw;
 }
 
 .wallpaper-scrim {
@@ -1366,6 +1376,7 @@ html[data-theme="light"] .aurora-orb {
   background: #0d0f14;
   cursor: grab;
   touch-action: none;
+  container-type: size;
 }
 
 .wp-crop-stage.dragging {
@@ -1373,12 +1384,22 @@ html[data-theme="light"] .aurora-orb {
 }
 
 #wp-crop-preview-img {
-  width: 100%;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100cqw;
+  height: 100cqh;
   object-fit: cover;
   object-position: 50% 50%;
+  transform: translate(-50%, -50%);
+  transform-origin: center center;
   pointer-events: none;
   user-select: none;
+}
+
+#wp-crop-preview-img.rotated-90 {
+  width: 100cqh;
+  height: 100cqw;
 }
 
 .wp-crop-scrim {
@@ -1388,18 +1409,37 @@ html[data-theme="light"] .aurora-orb {
   background: rgba(10, 12, 18, 0.45);
 }
 
-.wp-crop-hint {
+.wp-res-badge {
   position: absolute;
-  left: 10px;
-  bottom: 10px;
-  padding: 4px 10px;
+  right: 10px;
+  top: 10px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: rgba(10, 12, 18, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #e6edf3;
   font-size: 11px;
+  font-weight: 600;
   pointer-events: none;
   backdrop-filter: blur(8px);
+}
+
+.wp-res-badge.hidden {
+  display: none;
+}
+
+.wp-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.wp-rotate-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .wp-sliders {

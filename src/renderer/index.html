@@ -99,16 +99,14 @@
       <div class="sidebar-edge-trigger" id="sidebar-edge-trigger" title="Di chuột vào đây để trượt mở thanh bên"></div>
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-inner">
-          <div class="sidebar-section-label">KHÔNG GIAN HỌC TẬP</div>
-
           <div class="sidebar-groups">
             <!-- Top-level Group 1: MyBK Accordion -->
             <div class="mybk-group" id="mybk-group">
-              <button class="group-toggle-btn" id="btn-mybk-group" title="Bấm để mở / thu gọn các cổng MyBK">
+              <button class="group-toggle-btn" id="btn-mybk-group" title="MyBK">
                 <span class="portal-icon mybk-root-icon">🏛️</span>
                 <span class="portal-meta">
                   <span class="portal-name">MyBK</span>
-                  <span class="portal-shortcut" id="mybk-active-sub">BK-LMS · TKB · ĐKMH</span>
+                  <span class="portal-shortcut" id="mybk-active-sub">BK-LMS</span>
                 </span>
                 <svg class="group-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
               </button>
@@ -124,22 +122,21 @@
             </div>
 
             <!-- Top-level Group 2: Thi thử AI -->
-            <button class="exam-nav-btn" id="btn-exam-mode" title="Phòng Thi thử & Tự giải đề AI (Ctrl+6)">
+            <button class="exam-nav-btn" id="btn-exam-mode" title="Thi thử AI (Ctrl+6)">
               <span class="portal-icon exam-icon">✨</span>
               <span class="portal-meta">
                 <span class="portal-name">Thi thử AI</span>
-                <span class="portal-shortcut">Ctrl+6 · Đọc mọi đề</span>
               </span>
             </button>
           </div>
 
           <div class="sidebar-footer">
-            <button id="btn-auth-status" class="auth-status-btn" title="Thiết lập tự động đăng nhập SSO">
+            <button id="btn-auth-status" class="auth-status-btn" title="Tài khoản SSO">
               <span class="status-dot" id="auth-dot"></span>
               <span class="auth-status-text" id="auth-status-text">Chưa lưu SSO</span>
             </button>
 
-            <button id="btn-collapse" class="collapse-btn" title="Thu gọn / Mở rộng thanh bên">
+            <button id="btn-collapse" class="collapse-btn" title="Thu gọn thanh bên">
               <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
               <span class="collapse-label">Thu gọn</span>
             </button>
@@ -157,7 +154,7 @@
               <span class="transition-icon" id="transition-icon">📚</span>
             </div>
             <h2 class="transition-title" id="transition-title">BK-LMS</h2>
-            <p class="transition-desc" id="transition-desc">Đang chuyển không gian làm việc...</p>
+            <p class="transition-desc" id="transition-desc"></p>
             <div class="liquid-progress"><span class="liquid-progress-bar"></span></div>
           </div>
         </div>
@@ -167,13 +164,12 @@
           <!-- Exam Studio Header & Subject Tabs -->
           <div class="exam-topbar">
             <div class="exam-topbar-left">
-              <h1 class="exam-studio-title">✨ Phòng Thi Thử AI</h1>
-              <span class="exam-studio-sub">Tải lên mọi định dạng đề (PDF, Word, Ảnh chụp, Text) · AI tự giải chi tiết khi nộp bài</span>
+              <h1 class="exam-studio-title">Phòng Thi Thử AI</h1>
             </div>
             <div class="exam-topbar-right">
-              <button class="pill-btn ai-key-pill" id="btn-ai-key-toggle" title="Cài đặt Gemini API Key miễn phí">
+              <button class="pill-btn ai-key-pill" id="btn-ai-key-toggle" title="Gemini API Key">
                 <span class="status-dot" id="ai-key-dot"></span>
-                <span id="ai-key-label">Cài đặt AI Key</span>
+                <span id="ai-key-label">AI Key</span>
               </button>
             </div>
           </div>
@@ -181,27 +177,27 @@
           <!-- Inline Gemini API Key Panel -->
           <div class="ai-key-panel hidden" id="ai-key-panel">
             <div class="ai-key-info">
-              <strong>Gemini API Key (Miễn phí)</strong> — Dùng Gemini 2.5 Flash để đọc ảnh chụp/PDF scan/Word/công thức Toán và tự giải từng câu. Key được mã hóa bằng <strong>Windows DPAPI</strong> ngay trên máy bạn.
+              <strong>Gemini API Key</strong>
             </div>
             <form id="ai-key-form" class="ai-key-form">
-              <input type="password" id="input-ai-key" placeholder="Dán Gemini API Key (AIza...)" autocomplete="off" />
-              <button type="submit" class="primary-btn">Lưu Key</button>
-              <button type="button" id="btn-open-aistudio" class="secondary-btn">Lấy Key miễn phí ↗</button>
-              <button type="button" id="btn-clear-ai-key" class="danger-ghost-btn">Xóa Key</button>
+              <input type="password" id="input-ai-key" placeholder="AIza..." autocomplete="off" />
+              <button type="submit" class="primary-btn">Lưu</button>
+              <button type="button" id="btn-open-aistudio" class="secondary-btn">Lấy Key ↗</button>
+              <button type="button" id="btn-clear-ai-key" class="danger-ghost-btn">Xóa</button>
             </form>
           </div>
 
           <!-- Semester Filter Bar (CTĐT Thiết kế Vi mạch K2024) -->
           <div class="semester-bar">
             <div class="semester-pills" id="semester-pills"></div>
-            <input type="search" id="input-subject-search" class="subject-search-input" placeholder="🔍 Tìm mã/tên môn..." />
+            <input type="search" id="input-subject-search" class="subject-search-input" placeholder="Tìm môn..." />
           </div>
 
           <!-- Subject Tabs Strip -->
           <div class="subject-bar">
             <div class="subject-tabs" id="subject-tabs"></div>
             <form id="add-subject-form" class="add-subject-form">
-              <input type="text" id="input-new-subject" placeholder="+ Thêm môn vào kỳ này..." maxlength="40" />
+              <input type="text" id="input-new-subject" placeholder="+ Thêm môn..." maxlength="40" />
               <button type="submit" class="secondary-btn small-btn">Thêm</button>
             </form>
           </div>
@@ -210,26 +206,23 @@
           <div class="exam-view" id="exam-library-view">
             <div class="exam-upload-card">
               <div class="upload-header">
-                <div>
-                  <h3>Tạo bài thi thử mới từ đề thi của bạn</h3>
-                  <p class="muted">Hỗ trợ: PDF (cả PDF scan), Word (.docx), Ảnh chụp đề (.png/.jpg/.webp), Text/Markdown — AI tự nhận diện môn học!</p>
-                </div>
-                <select id="select-upload-subject" class="upload-subject-select" title="Chọn môn lưu đề hoặc để AI tự nhận diện">
-                  <option value="AUTO">✨ Tự động nhận diện môn (AI)</option>
+                <h3>Tạo đề thi mới</h3>
+                <select id="select-upload-subject" class="upload-subject-select" title="Chọn môn">
+                  <option value="AUTO">✨ Tự động nhận diện môn</option>
                 </select>
               </div>
 
               <div class="upload-controls">
-                <input type="text" id="input-exam-title" placeholder="Tên đề thi (để trống AI sẽ tự đặt tên theo đề)" />
-                <button type="button" id="btn-pick-files" class="secondary-btn">📎 Chọn file đề thi (PDF, Word, Ảnh...)</button>
+                <input type="text" id="input-exam-title" placeholder="Tên đề thi (tùy chọn)" />
+                <button type="button" id="btn-pick-files" class="secondary-btn">📎 Chọn file</button>
               </div>
 
               <div class="selected-files-list" id="selected-files-list"></div>
 
-              <textarea id="input-pasted-exam" rows="3" placeholder="Hoặc dán trực tiếp nội dung đề thi dạng văn bản vào đây (không bắt buộc nếu đã chọn file)..."></textarea>
+              <textarea id="input-pasted-exam" rows="3" placeholder="Hoặc dán nội dung đề thi..."></textarea>
 
               <div class="upload-actions">
-                <button type="button" id="btn-create-exam" class="primary-btn">✨ Phân tích & Tạo bài thi thử</button>
+                <button type="button" id="btn-create-exam" class="primary-btn">✨ Tạo bài thi</button>
                 <span class="upload-status hidden" id="upload-status"></span>
               </div>
             </div>
@@ -288,10 +281,7 @@
   <div class="modal-backdrop hidden" id="settings-modal">
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-header">
-        <div>
-          <h2 id="modal-title">Cài đặt MyBK Desktop</h2>
-          <p class="modal-subtitle">Tùy chỉnh giao diện và giữ đăng nhập tự động trên máy của bạn</p>
-        </div>
+        <h2 id="modal-title">Cài đặt</h2>
         <button id="btn-close-modal" class="icon-btn" title="Đóng">
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
@@ -300,44 +290,38 @@
       <div class="modal-body">
         <!-- Theme Picker -->
         <section class="setting-group">
-          <h3>Giao diện chính</h3>
+          <h3>Giao diện</h3>
           <div class="theme-grid" id="theme-grid">
             <button class="theme-option" data-theme-value="dark">
               <span class="theme-preview preview-dark"></span>
-              <span class="theme-name">Tối (VS Code × AGY)</span>
-              <span class="theme-desc">Sang trọng, dịu mắt</span>
+              <span class="theme-name">Tối</span>
             </button>
             <button class="theme-option" data-theme-value="light">
               <span class="theme-preview preview-light"></span>
               <span class="theme-name">Sáng dịu</span>
-              <span class="theme-desc">Dìm màu, không chói</span>
             </button>
             <button class="theme-option" data-theme-value="original">
               <span class="theme-preview preview-original"></span>
               <span class="theme-name">Bản gốc</span>
-              <span class="theme-desc">Giữ CSS web trường</span>
             </button>
           </div>
         </section>
 
         <!-- 3 Default Dark Presets -->
         <section class="setting-group">
-          <h3>3 nền tối mặc định (khi không dùng ảnh nền)</h3>
+          <h3>Nền tối mặc định</h3>
           <div class="theme-grid" id="dark-preset-grid">
             <button type="button" class="preset-option" data-preset-value="vscode-agy">
               <span class="theme-preview preview-preset-vscode"></span>
               <span class="theme-name">VS Code × AGY</span>
-              <span class="theme-desc">Than chì + ánh xanh tinh tế</span>
             </button>
             <button type="button" class="preset-option" data-preset-value="aurora">
               <span class="theme-preview preview-preset-aurora"></span>
               <span class="theme-name">Midnight Aurora</span>
-              <span class="theme-desc">Xanh đêm cực quang</span>
             </button>
             <button type="button" class="preset-option" data-preset-value="carbon">
               <span class="theme-preview preview-preset-carbon"></span>
               <span class="theme-name">Obsidian Carbon</span>
-              <span class="theme-desc">Đen sâu tối giản OLED</span>
             </button>
           </div>
         </section>
@@ -345,57 +329,57 @@
         <!-- Custom Wallpaper & Interactive Crop Studio -->
         <section class="setting-group wallpaper-studio">
           <div class="row-between">
-            <div>
-              <h3>Hình nền tùy chỉnh & Tự căn khung (Crop)</h3>
-              <p class="muted">Dùng ảnh trên máy hoặc dán link ảnh bất kỳ — kéo chuột trong khung để căn góc đẹp nhất</p>
-            </div>
-            <label class="switch" title="Bật / Tắt hình nền tùy chỉnh">
+            <h3>Hình nền (4K)</h3>
+            <label class="switch" title="Bật / Tắt hình nền">
               <input type="checkbox" id="toggle-wallpaper" />
               <span class="slider"></span>
             </label>
           </div>
 
           <div class="wp-source-row">
-            <button type="button" id="btn-pick-wallpaper" class="secondary-btn">🖼️ Chọn ảnh từ máy</button>
-            <input type="url" id="input-wallpaper-url" placeholder="Hoặc dán link ảnh bất kỳ (https://...)" autocomplete="off" />
+            <button type="button" id="btn-pick-wallpaper" class="secondary-btn">🖼️ Chọn ảnh</button>
+            <input type="url" id="input-wallpaper-url" placeholder="Hoặc dán link ảnh (https://...)" autocomplete="off" />
             <button type="button" id="btn-apply-wp-url" class="primary-btn">Áp dụng</button>
           </div>
 
           <div class="wp-crop-wrap hidden" id="wp-crop-wrap">
-            <div class="wp-crop-stage" id="wp-crop-stage" title="Giữ và kéo chuột để di chuyển vị trí crop">
+            <div class="wp-crop-stage" id="wp-crop-stage" title="Kéo ảnh để căn khung">
               <img id="wp-crop-preview-img" alt="Preview" draggable="false" />
               <div class="wp-crop-scrim" id="wp-crop-scrim"></div>
-              <span class="wp-crop-hint">✋ Kéo ảnh để căn khung 16:9</span>
+              <span class="wp-res-badge hidden" id="wp-res-badge"></span>
             </div>
 
             <div class="wp-sliders">
               <label class="wp-slider-item">
-                <span>Phóng to (Crop) <strong id="wp-zoom-val">100%</strong></span>
+                <span>Phóng to <strong id="wp-zoom-val">100%</strong></span>
                 <input type="range" id="wp-zoom" min="100" max="200" step="2" value="100" />
               </label>
               <label class="wp-slider-item">
-                <span>Độ tối phủ <strong id="wp-dim-val">55%</strong></span>
-                <input type="range" id="wp-dim" min="0" max="85" step="1" value="55" />
+                <span>Độ tối <strong id="wp-dim-val">45%</strong></span>
+                <input type="range" id="wp-dim" min="0" max="85" step="1" value="45" />
               </label>
               <label class="wp-slider-item">
-                <span>Độ mờ nền <strong id="wp-blur-val">4px</strong></span>
-                <input type="range" id="wp-blur" min="0" max="20" step="1" value="4" />
+                <span>Độ mờ <strong id="wp-blur-val">0px</strong></span>
+                <input type="range" id="wp-blur" min="0" max="20" step="1" value="0" />
               </label>
             </div>
 
             <div class="wp-actions">
-              <button type="button" id="btn-wp-autofit" class="secondary-btn">✨ Tự căn giữa chuẩn</button>
-              <button type="button" id="btn-wp-clear" class="danger-ghost-btn">Xóa ảnh nền</button>
+              <div class="wp-rotate-group">
+                <button type="button" id="btn-wp-rot-left" class="secondary-btn" title="Xoay trái 90°">↺ -90°</button>
+                <button type="button" id="btn-wp-rot-right" class="secondary-btn" title="Xoay phải 90°">↻ +90°</button>
+              </div>
+              <div class="wp-rotate-group">
+                <button type="button" id="btn-wp-autofit" class="secondary-btn">Tự căn khung</button>
+                <button type="button" id="btn-wp-clear" class="danger-ghost-btn">Xóa</button>
+              </div>
             </div>
           </div>
         </section>
 
         <!-- Zoom & Display -->
         <section class="setting-group row-between">
-          <div>
-            <h3>Độ phóng đại trang web</h3>
-            <p class="muted">Điều chỉnh kích thước chữ hiển thị trên MyBK & LMS</p>
-          </div>
+          <h3>Thu phóng</h3>
           <div class="zoom-controls">
             <button id="btn-zoom-out" class="secondary-btn">−</button>
             <span id="zoom-label" class="zoom-value">100%</span>
@@ -407,46 +391,38 @@
         <!-- Encrypted Auto-Login -->
         <section class="setting-group">
           <div class="row-between">
-            <div>
-              <h3>Tự động đăng nhập HCMUT SSO</h3>
-              <p class="muted">Tự điền tài khoản khi phiên SSO bị trường đăng xuất</p>
-            </div>
+            <h3>Tự động đăng nhập SSO</h3>
             <label class="switch">
               <input type="checkbox" id="toggle-autologin" />
               <span class="slider"></span>
             </label>
           </div>
 
-          <div class="security-note">
-            <span>🔒</span>
-            <span>Tài khoản được mã hóa bằng <strong>Windows DPAPI</strong> và chỉ lưu cục bộ trên máy tính của bạn. Không gửi dữ liệu ra ngoài.</span>
-          </div>
-
           <form id="credentials-form" class="cred-form">
             <div class="field">
-              <label for="input-username">Tên đăng nhập BKNetID</label>
-              <input type="text" id="input-username" placeholder="VD: nguyen.van.a (không cần @hcmut.edu.vn)" autocomplete="off" />
+              <label for="input-username">BKNetID</label>
+              <input type="text" id="input-username" placeholder="nguyen.van.a" autocomplete="off" />
             </div>
             <div class="field">
               <label for="input-password">Mật khẩu</label>
               <div class="password-wrap">
-                <input type="password" id="input-password" placeholder="Nhập mật khẩu SSO của bạn" autocomplete="off" />
+                <input type="password" id="input-password" placeholder="Mật khẩu SSO" autocomplete="off" />
                 <button type="button" id="btn-toggle-pass" class="ghost-btn small">Hiện</button>
               </div>
             </div>
             <div class="cred-actions">
-              <button type="submit" class="primary-btn">Lưu tài khoản mã hóa</button>
-              <button type="button" id="btn-clear-creds" class="danger-ghost-btn">Xóa tài khoản</button>
-              <button type="button" id="btn-clear-session" class="secondary-btn">Đăng xuất phiên</button>
+              <button type="submit" class="primary-btn">Lưu</button>
+              <button type="button" id="btn-clear-creds" class="danger-ghost-btn">Xóa</button>
+              <button type="button" id="btn-clear-session" class="secondary-btn">Đăng xuất</button>
             </div>
           </form>
         </section>
 
         <!-- Shortcuts -->
         <section class="setting-group shortcuts-box">
-          <h3>Phím tắt nhanh</h3>
+          <h3>Phím tắt</h3>
           <div class="shortcut-list">
-            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> Cổng MyBK</span>
+            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> MyBK</span>
             <span><kbd>Ctrl</kbd>+<kbd>6</kbd> Thi thử AI</span>
             <span><kbd>Ctrl</kbd>+<kbd>B</kbd> Ẩn / Hiện thanh bên</span>
             <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại</span>

@@ -389,8 +389,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
       dom.examGrid.innerHTML = `
         <div class="exam-empty">
           <div class="exam-empty-icon">📝</div>
-          <p>Chưa có đề thi nào trong môn này.</p>
-          <p class="muted">Hãy chọn file PDF / Word / Ảnh chụp đề thi ở khung trên để AI biến nó thành bài thi thử ngay!</p>
+          <p>Chưa có đề thi nào</p>
         </div>
       `;
       return;

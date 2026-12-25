@@ -28,8 +28,9 @@ let state = {
       posX: 50,
       posY: 50,
       zoom: 100,
-      dim: 55,
-      blur: 4,
+      dim: 45,
+      blur: 0,
+      rotation: 0,
     },
     autoLogin: true,
     sidebarCollapsed: false,
@@ -46,6 +47,7 @@ let state = {
 };
 
 let examStudio = null;
+let pendingAutoLandscape = false;
 
 const el = {
   wallpaperLayer: document.getElementById('wallpaper-layer'),
@@ -94,12 +96,15 @@ const el = {
   wpCropStage: document.getElementById('wp-crop-stage'),
   wpCropPreviewImg: document.getElementById('wp-crop-preview-img'),
   wpCropScrim: document.getElementById('wp-crop-scrim'),
+  wpResBadge: document.getElementById('wp-res-badge'),
   wpZoom: document.getElementById('wp-zoom'),
   wpZoomVal: document.getElementById('wp-zoom-val'),
   wpDim: document.getElementById('wp-dim'),
   wpDimVal: document.getElementById('wp-dim-val'),
   wpBlur: document.getElementById('wp-blur'),
   wpBlurVal: document.getElementById('wp-blur-val'),
+  btnWpRotLeft: document.getElementById('btn-wp-rot-left'),
+  btnWpRotRight: document.getElementById('btn-wp-rot-right'),
   btnWpAutofit: document.getElementById('btn-wp-autofit'),
   btnWpClear: document.getElementById('btn-wp-clear'),
   toggleAutoLogin: document.getElementById('toggle-autologin'),
@@ -215,7 +220,7 @@ function applyModeUI(mode) {
 
   if (isExam) {
     el.pageTitle.textContent = 'Phòng Thi Thử AI';
-    el.pageUrl.textContent = 'Đọc mọi đề thi · Tự giải chi tiết';
+    el.pageUrl.textContent = '';
     el.loadingBar.classList.remove('active');
   }
 
@@ -251,12 +256,11 @@ function renderPortalsOnce() {
     btn.className = `portal-item${portal.id === state.activePortalId ? ' active' : ''}`;
     btn.dataset.portalId = portal.id;
     btn.style.setProperty('--idx', String(index));
-    btn.title = `${portal.name} — ${portal.description} (${portal.shortcut})`;
+    btn.title = `${portal.name} (${portal.shortcut})`;
     btn.innerHTML = `
       <span class="portal-icon">${PORTAL_ICONS[portal.id] || '🔗'}</span>
       <span class="portal-meta">
         <span class="portal-name">${portal.name}</span>
-        <span class="portal-shortcut">${portal.shortcut}</span>
       </span>
     `;
     btn.addEventListener('click', (event) => {
@@ -294,6 +298,18 @@ function applyDarkPresetUI(preset) {
   }
 }
 
+function updateWallpaperResBadge(imgEl, rotation) {
+  if (!el.wpResBadge || !imgEl || !imgEl.naturalWidth) return;
+  const isSideways = rotation === 90 || rotation === 270;
+  const w = isSideways ? imgEl.naturalHeight : imgEl.naturalWidth;
+  const h = isSideways ? imgEl.naturalWidth : imgEl.naturalHeight;
+  const maxDim = Math.max(w, h);
+  const tier = maxDim >= 3800 ? ' · 4K' : maxDim >= 2500 ? ' · 2K' : maxDim >= 1900 ? ' · FHD' : '';
+  const rotLabel = rotation ? ` · ${rotation}°` : '';
+  el.wpResBadge.textContent = `${w}×${h}${tier}${rotLabel}`;
+  el.wpResBadge.classList.remove('hidden');
+}
+
 function applyWallpaperUI(wp) {
   const safeWp = {
     enabled: false,
@@ -301,13 +317,16 @@ function applyWallpaperUI(wp) {
     posX: 50,
     posY: 50,
     zoom: 100,
-    dim: 55,
-    blur: 4,
+    dim: 45,
+    blur: 0,
+    rotation: 0,
     ...(wp || {}),
   };
+  safeWp.rotation = (((Math.round(Number(safeWp.rotation || 0) / 90) * 90) % 360) + 360) % 360;
   state.settings.wallpaper = safeWp;
 
   const isActive = Boolean(safeWp.enabled && safeWp.source);
+  const isSideways = safeWp.rotation === 90 || safeWp.rotation === 270;
   if (el.wallpaperLayer) {
     el.wallpaperLayer.classList.toggle('hidden', !isActive);
   }
@@ -316,7 +335,7 @@ function applyWallpaperUI(wp) {
   }
 
   const objPos = `${safeWp.posX}% ${safeWp.posY}%`;
-  const scaleTransform = `scale(${(safeWp.zoom / 100).toFixed(2)})`;
+  const transformStr = `translate(-50%, -50%) rotate(${safeWp.rotation}deg) scale(${(safeWp.zoom / 100).toFixed(2)})`;
   const blurFilter = safeWp.blur > 0 ? `blur(${safeWp.blur}px)` : 'none';
   const scrimBg = `rgba(8, 10, 15, ${(safeWp.dim / 100).toFixed(2)})`;
 
@@ -324,8 +343,9 @@ function applyWallpaperUI(wp) {
     if (el.wallpaperImg.src !== safeWp.source) {
       el.wallpaperImg.src = safeWp.source;
     }
+    el.wallpaperImg.classList.toggle('rotated-90', isSideways);
     el.wallpaperImg.style.objectPosition = objPos;
-    el.wallpaperImg.style.transform = scaleTransform;
+    el.wallpaperImg.style.transform = transformStr;
     el.wallpaperImg.style.filter = blurFilter;
     if (el.wallpaperScrim) el.wallpaperScrim.style.background = scrimBg;
   }
@@ -342,10 +362,16 @@ function applyWallpaperUI(wp) {
     if (el.wpCropPreviewImg.src !== safeWp.source) {
       el.wpCropPreviewImg.src = safeWp.source;
     }
+    el.wpCropPreviewImg.classList.toggle('rotated-90', isSideways);
     el.wpCropPreviewImg.style.objectPosition = objPos;
-    el.wpCropPreviewImg.style.transform = scaleTransform;
+    el.wpCropPreviewImg.style.transform = transformStr;
     el.wpCropPreviewImg.style.filter = blurFilter;
     if (el.wpCropScrim) el.wpCropScrim.style.background = scrimBg;
+    if (el.wpCropPreviewImg.complete && el.wpCropPreviewImg.naturalWidth) {
+      updateWallpaperResBadge(el.wpCropPreviewImg, safeWp.rotation);
+    }
+  } else if (el.wpResBadge) {
+    el.wpResBadge.classList.add('hidden');
   }
 
   if (el.wpZoom) el.wpZoom.value = String(safeWp.zoom);
@@ -550,12 +576,30 @@ function bindEvents() {
     });
   }
 
+  if (el.wpCropPreviewImg) {
+    el.wpCropPreviewImg.addEventListener('load', () => {
+      const natW = el.wpCropPreviewImg.naturalWidth;
+      const natH = el.wpCropPreviewImg.naturalHeight;
+      if (!natW || !natH) return;
+      if (pendingAutoLandscape) {
+        pendingAutoLandscape = false;
+        if (natH > natW && state.settings.wallpaper.rotation === 0) {
+          saveWallpaperPatch({ rotation: 270, posX: 50, posY: 50 });
+          showToast('Đã tự động xoay ngang (Landscape) cho ảnh dọc!', 'info');
+          return;
+        }
+      }
+      updateWallpaperResBadge(el.wpCropPreviewImg, state.settings.wallpaper.rotation);
+    });
+  }
+
   if (el.btnPickWallpaper) {
     el.btnPickWallpaper.addEventListener('click', async () => {
       const res = await window.mybk.pickWallpaperFile();
       if (!res.canceled && res.url) {
         if (el.inputWallpaperUrl) el.inputWallpaperUrl.value = '';
-        await saveWallpaperPatch({ enabled: true, source: res.url, posX: 50, posY: 50, zoom: 100 });
+        pendingAutoLandscape = true;
+        await saveWallpaperPatch({ enabled: true, source: res.url, posX: 50, posY: 50, zoom: 100, rotation: 0 });
         showToast(`Đã đặt ảnh nền: ${res.name}`, 'success');
       }
     });
@@ -565,11 +609,26 @@ function bindEvents() {
     el.btnApplyWpUrl.addEventListener('click', async () => {
       const url = (el.inputWallpaperUrl.value || '').trim();
       if (!/^https?:\/\/.+/i.test(url)) {
-        showToast('Vui lòng dán đường dẫn ảnh hợp lệ (bắt đầu bằng https:// hoặc http://).', 'warning');
+        showToast('Đường dẫn ảnh cần bắt đầu bằng https:// hoặc http://', 'warning');
         return;
       }
-      await saveWallpaperPatch({ enabled: true, source: url, posX: 50, posY: 50, zoom: 100 });
-      showToast('Đã áp dụng hình nền từ link mạng!', 'success');
+      pendingAutoLandscape = true;
+      await saveWallpaperPatch({ enabled: true, source: url, posX: 50, posY: 50, zoom: 100, rotation: 0 });
+      showToast('Đã áp dụng hình nền!', 'success');
+    });
+  }
+
+  if (el.btnWpRotLeft) {
+    el.btnWpRotLeft.addEventListener('click', () => {
+      const nextRot = ((state.settings.wallpaper.rotation || 0) + 270) % 360;
+      saveWallpaperPatch({ rotation: nextRot, posX: 50, posY: 50 });
+    });
+  }
+
+  if (el.btnWpRotRight) {
+    el.btnWpRotRight.addEventListener('click', () => {
+      const nextRot = ((state.settings.wallpaper.rotation || 0) + 90) % 360;
+      saveWallpaperPatch({ rotation: nextRot, posX: 50, posY: 50 });
     });
   }
 
@@ -596,20 +655,26 @@ function bindEvents() {
 
   if (el.btnWpAutofit) {
     el.btnWpAutofit.addEventListener('click', () => {
-      saveWallpaperPatch({ posX: 50, posY: 50, zoom: 100 });
-      showToast('Đã tự căn giữa vừa khung hình!', 'info');
+      const img = el.wpCropPreviewImg;
+      const isPortrait = img && img.naturalHeight > img.naturalWidth;
+      saveWallpaperPatch({
+        posX: 50,
+        posY: 50,
+        zoom: 100,
+        rotation: isPortrait ? 270 : 0,
+      });
     });
   }
 
   if (el.btnWpClear) {
     el.btnWpClear.addEventListener('click', async () => {
       if (el.inputWallpaperUrl) el.inputWallpaperUrl.value = '';
-      await saveWallpaperPatch({ enabled: false, source: '', posX: 50, posY: 50, zoom: 100 });
-      showToast('Đã gỡ ảnh nền, quay lại nền tối mặc định.', 'info');
+      pendingAutoLandscape = false;
+      await saveWallpaperPatch({ enabled: false, source: '', posX: 50, posY: 50, zoom: 100, rotation: 0 });
     });
   }
 
-  // Interactive Drag-to-Crop inside preview box
+  // Interactive Drag-to-Crop inside preview box (rotation-aware)
   if (el.wpCropStage) {
     let dragging = false;
     let startX = 0;
@@ -631,10 +696,16 @@ function bindEvents() {
     el.wpCropStage.addEventListener('pointermove', (e) => {
       if (!dragging) return;
       const rect = el.wpCropStage.getBoundingClientRect();
-      const dxPct = ((e.clientX - startX) / Math.max(1, rect.width)) * 100;
-      const dyPct = ((e.clientY - startY) / Math.max(1, rect.height)) * 100;
-      const posX = Math.round(Math.min(100, Math.max(0, originPosX - dxPct)));
-      const posY = Math.round(Math.min(100, Math.max(0, originPosY - dyPct)));
+      const sx = ((e.clientX - startX) / Math.max(1, rect.width)) * 100;
+      const sy = ((e.clientY - startY) / Math.max(1, rect.height)) * 100;
+      const rot = state.settings.wallpaper.rotation || 0;
+      let dx = sx;
+      let dy = sy;
+      if (rot === 90) { dx = sy; dy = -sx; }
+      else if (rot === 180) { dx = -sx; dy = -sy; }
+      else if (rot === 270) { dx = -sy; dy = sx; }
+      const posX = Math.round(Math.min(100, Math.max(0, originPosX - dx)));
+      const posY = Math.round(Math.min(100, Math.max(0, originPosY - dy)));
       applyWallpaperUI({ ...state.settings.wallpaper, posX, posY });
     });
 

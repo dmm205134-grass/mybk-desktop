@@ -71,6 +71,7 @@ test('settings store loads defaults, saves updates, and sanitizes invalid values
       zoom: 350, // clamp to 200
       dim: 120,  // clamp to 85
       blur: 40,  // clamp to 24
+      rotation: -90, // normalize to 270
     },
   });
   assert.equal(presetAndWallpaper.darkPreset, 'carbon');
@@ -81,6 +82,7 @@ test('settings store loads defaults, saves updates, and sanitizes invalid values
   assert.equal(presetAndWallpaper.wallpaper.zoom, 200);
   assert.equal(presetAndWallpaper.wallpaper.dim, 85);
   assert.equal(presetAndWallpaper.wallpaper.blur, 24);
+  assert.equal(presetAndWallpaper.wallpaper.rotation, 270);
 
   const invalidPreset = store.save({ darkPreset: 'unknown-preset' });
   assert.equal(invalidPreset.darkPreset, 'vscode-agy');
