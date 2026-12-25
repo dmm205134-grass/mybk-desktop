@@ -1,34 +1,62 @@
 /**
- * Built-in gentle Lo-Fi Electric Piano & Warm Ambient Study Music
- * Synthesized cleanly via Web Audio API — zero external dependencies,
- * works offline & online, and stays soft and relaxing at low volume.
+ * Built-in gentle Lo-Fi & Ambient Study Music Engine (3 soothing tracks)
+ * Synthesized cleanly via Web Audio API — supports Prev/Next, Seek, and Volume.
  */
 window.createAmbientMusicEngine = function createAmbientMusicEngine() {
+  const TRACKS = [
+    {
+      name: 'Lo-Fi Piano',
+      duration: 180,
+      stepMs: 920,
+      lpfHz: 1450,
+      chords: [
+        [174.61, 220.0, 261.63, 329.63, 392.0],  // Fmaj9
+        [164.81, 196.0, 246.94, 293.66, 392.0],  // Em7
+        [146.83, 174.61, 220.0, 261.63, 329.63], // Dm9
+        [130.81, 164.81, 196.0, 246.94, 293.66], // Cmaj9
+      ],
+      melody: [523.25, 0, 587.33, 659.25, 0, 587.33, 523.25, 0, 440.0, 0, 523.25, 587.33, 659.25, 0, 493.88, 0],
+    },
+    {
+      name: 'Rainy Rhodes',
+      duration: 180,
+      stepMs: 1020,
+      lpfHz: 1200,
+      chords: [
+        [146.83, 220.0, 261.63, 329.63], // Dm9
+        [196.0, 246.94, 293.66, 349.23], // G7
+        [130.81, 196.0, 246.94, 329.63], // Cmaj7
+        [110.0, 164.81, 220.0, 261.63],  // Am7
+      ],
+      melody: [440.0, 0, 493.88, 0, 523.25, 493.88, 440.0, 0, 392.0, 0, 440.0, 0, 523.25, 0, 392.0, 0],
+    },
+    {
+      name: 'Midnight Pad',
+      duration: 180,
+      stepMs: 1120,
+      lpfHz: 1050,
+      chords: [
+        [130.81, 196.0, 261.63, 311.13], // Cm7
+        [174.61, 207.65, 261.63, 311.13], // Fm7
+        [155.56, 196.0, 233.08, 293.66], // Ebmaj7
+        [138.59, 174.61, 207.65, 261.63], // Dbmaj7
+      ],
+      melody: [392.0, 0, 0, 466.16, 0, 523.25, 0, 466.16, 392.0, 0, 349.23, 0, 392.0, 0, 0, 0],
+    },
+  ];
+
   let ctx = null;
   let masterGain = null;
   let lpf = null;
   let stepTimer = null;
+  let clockTimer = null;
   let noiseNode = null;
   let noiseGain = null;
   let playing = false;
-  let volume = 0.18; // Default 18% gentle study volume
+  let volume = 0.18;
+  let trackIdx = 0;
   let stepIndex = 0;
-
-  // Warm jazz-lofi progression: Fmaj9 -> Em7 -> Dm9 -> Cmaj9 (Hz)
-  const CHORDS = [
-    [174.61, 220.0, 261.63, 329.63, 392.0],  // Fmaj9
-    [164.81, 196.0, 246.94, 293.66, 392.0],  // Em7
-    [146.83, 174.61, 220.0, 261.63, 329.63], // Dm9
-    [130.81, 164.81, 196.0, 246.94, 293.66], // Cmaj9
-  ];
-
-  // Gentle sparse melody notes (pentatonic C major / A minor)
-  const MELODY = [
-    523.25, 0, 587.33, 659.25,
-    0, 587.33, 523.25, 0,
-    440.0, 0, 523.25, 587.33,
-    659.25, 0, 493.88, 0,
-  ];
+  let currentTime = 0;
 
   function ensureContext() {
     if (ctx) return;
@@ -37,7 +65,7 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
 
     lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.frequency.value = 1450;
+    lpf.frequency.value = TRACKS[trackIdx].lpfHz;
     lpf.Q.value = 0.6;
 
     masterGain = ctx.createGain();
@@ -46,7 +74,6 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     lpf.connect(masterGain);
     masterGain.connect(ctx.destination);
 
-    // Subtle warm vinyl / rain floor
     const bufferSize = ctx.sampleRate * 2;
     const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = noiseBuffer.getChannelData(0);
@@ -64,7 +91,7 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     noiseNode.loop = true;
 
     noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0.032;
+    noiseGain.gain.value = 0.03;
 
     noiseNode.connect(noiseGain);
     noiseGain.connect(lpf);
@@ -104,25 +131,44 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
 
   function tick() {
     if (!playing || !ctx) return;
+    const track = TRACKS[trackIdx];
     const now = ctx.currentTime + 0.03;
 
-    // Trigger warm chord every 4 steps (~3.6s)
     if (stepIndex % 4 === 0) {
-      const chordIdx = Math.floor(stepIndex / 4) % CHORDS.length;
-      const notes = CHORDS[chordIdx];
+      const chordIdx = Math.floor(stepIndex / 4) % track.chords.length;
+      const notes = track.chords[chordIdx];
       notes.forEach((freq, i) => {
-        // Gentle arpeggiated strum (35ms stagger)
         playRhodesTone(freq, now + i * 0.035, 3.8, i === 0 ? 0.14 : 0.085);
       });
     }
 
-    // Soft sparse melody bell
-    const melFreq = MELODY[stepIndex % MELODY.length];
+    const melFreq = track.melody[stepIndex % track.melody.length];
     if (melFreq > 0) {
       playRhodesTone(melFreq, now + 0.06, 1.45, 0.065);
     }
 
     stepIndex = (stepIndex + 1) % 64;
+  }
+
+  function restartTimers() {
+    if (stepTimer) clearInterval(stepTimer);
+    if (clockTimer) clearInterval(clockTimer);
+    const track = TRACKS[trackIdx];
+    if (lpf && ctx) {
+      lpf.frequency.setTargetAtTime(track.lpfHz, ctx.currentTime, 0.2);
+    }
+    tick();
+    stepTimer = setInterval(tick, track.stepMs);
+    clockTimer = setInterval(() => {
+      if (!playing) return;
+      currentTime += 1;
+      if (currentTime >= track.duration) {
+        currentTime = 0;
+        trackIdx = (trackIdx + 1) % TRACKS.length;
+        stepIndex = 0;
+        restartTimers();
+      }
+    }, 1000);
   }
 
   function start() {
@@ -133,20 +179,37 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     }
     playing = true;
     masterGain.gain.setTargetAtTime(volume * 0.55, ctx.currentTime, 0.15);
-    tick();
-    stepTimer = setInterval(tick, 920);
+    restartTimers();
   }
 
   function stop() {
     if (!playing) return;
     playing = false;
-    if (stepTimer) {
-      clearInterval(stepTimer);
-      stepTimer = null;
-    }
+    if (stepTimer) { clearInterval(stepTimer); stepTimer = null; }
+    if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
     if (ctx && masterGain) {
       masterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.12);
     }
+  }
+
+  function nextTrack() {
+    trackIdx = (trackIdx + 1) % TRACKS.length;
+    stepIndex = 0;
+    currentTime = 0;
+    if (playing) restartTimers();
+  }
+
+  function prevTrack() {
+    trackIdx = (trackIdx - 1 + TRACKS.length) % TRACKS.length;
+    stepIndex = 0;
+    currentTime = 0;
+    if (playing) restartTimers();
+  }
+
+  function seek(seconds) {
+    const track = TRACKS[trackIdx];
+    currentTime = Math.min(track.duration, Math.max(0, Math.floor(Number(seconds) || 0)));
+    stepIndex = Math.floor((currentTime * 1000) / track.stepMs) % 64;
   }
 
   function setVolume(volPercent) {
@@ -156,14 +219,24 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     }
   }
 
-  function isPlaying() {
-    return playing;
+  function getState() {
+    const track = TRACKS[trackIdx];
+    return {
+      title: track.name,
+      currentTime,
+      duration: track.duration,
+      playing,
+    };
   }
 
   return {
     start,
     stop,
+    nextTrack,
+    prevTrack,
+    seek,
     setVolume,
-    isPlaying,
+    getState,
+    isPlaying: () => playing,
   };
 };

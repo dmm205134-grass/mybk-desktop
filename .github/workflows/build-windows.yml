@@ -41,20 +41,19 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.5.0
-          name: MyBK Desktop v2.5.0 — Nền tối BK-LMS siêu rõ nét & Nhạc nền Lo-Fi / Spotify / YouTube Music (Windows)
+          tag_name: v2.5.1
+          name: MyBK Desktop v2.5.1 — Fix triệt để Nền tối mọi trang MyBK & Thanh nhạc Mini gọn trên góc trên (Windows)
           body: |
-            ## MyBK Desktop v2.5.0 cho Windows 10/11
+            ## MyBK Desktop v2.5.1 cho Windows 10/11
 
-            ### Điểm mới ở bản v2.5.0
-            - **Nâng cấp toàn diện Nền tối cho BK-LMS & MyBK**: loại bỏ hoàn toàn các mảng trắng gắt trong trang `My courses` / `Course overview`, nâng độ tương phản chữ & thẻ môn học cho cực kỳ dễ đọc, và sửa triệt để lỗi chuyển sang chế độ `Gốc` còn sót CSS cũ.
-            - **Nhạc nền học tập tùy chỉnh (Lo-Fi mặc định + Spotify / YouTube Music)**:
-              - Mặc định tích hợp sẵn **Lo-Fi Piano nhẹ nhàng** (âm lượng mặc định **18%** êm dịu khi học & làm bài), bật/tắt nhanh ngay trên thanh tiêu đề (`🎵 Nhạc`).
-              - Hỗ trợ dán link playlist **Spotify**, **YouTube Music** hoặc **YouTube** trong **Cài đặt → Nhạc nền** — chạy nền xuyên suốt khi chuyển tab, có trình phát nổi thu gọn/mở rộng và tự động giữ âm lượng thấp theo thanh kéo của bạn.
+            ### Điểm mới ở bản v2.5.1
+            - **Sửa triệt để Nền tối trên TẤT CẢ 5 cổng (Thông tin SV, ĐKMH, MyBK, BK-LMS, BKPay)**: bổ sung bộ quét tương phản thời gian thực tự động chuyển mọi khối trắng/dòng bảng trắng còn sót (như các khung Thông tin cá nhân bị chữ trắng nền trắng, dòng đầu bảng ĐKMH, ô xanh gắt ở MyBK) sang nền tối đồng bộ, chữ sáng rõ nét.
+            - **Thanh điều khiển Nhạc Mini gọn ngay góc trên thanh tiêu đề**: có sẵn nút **⏮ Bài trước · ▶/⏸ Phát · ⏭ Bài tiếp · Thanh tua thời lượng** ngay kế bên nút `● Nhạc` (không còn khối to chiếm màn hình bên phải).
+            - **Trình phát nổi siêu gọn góc trên (không viền trắng)**: khi mở trình phát Spotify/YouTube Music, khung chỉ rộng gọn đúng kích thước thanh phát ngay dưới góc trên bên phải với nền tối liền mạch.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.2.5.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-2.5.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.2.5.1.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-2.5.1.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

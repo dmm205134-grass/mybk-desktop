@@ -393,13 +393,24 @@ test('extractExamWithAi detects matching curriculum subjectId when subjects cata
   assert.equal(extracted.detectedSubjectId, 'EE2081');
 });
 
-test('music URL parser handles Spotify, YouTube Music, YouTube, and volume script', () => {
-  const { parseMusicUrl, buildMusicVolumeScript } = require('../src/main/music-url');
+test('music URL parser handles Spotify, YouTube Music, YouTube, transport & dark guard scripts', () => {
+  const {
+    parseMusicUrl,
+    buildMusicVolumeScript,
+    buildMusicControlScript,
+    buildMusicStateReadScript,
+  } = require('../src/main/music-url');
+  const { buildDarkModeGuardScript } = require('../src/main/themes');
 
   const sp = parseMusicUrl('https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS?si=abc');
   assert.equal(sp.ok, true);
   assert.equal(sp.provider, 'spotify');
+  assert.equal(sp.compactHeight, 156);
   assert.ok(sp.url.startsWith('https://open.spotify.com/embed/playlist/37i9dQZF1DX8Uebhn9wzrS'));
+
+  const spTrack = parseMusicUrl('https://open.spotify.com/track/12345abc');
+  assert.equal(spTrack.ok, true);
+  assert.equal(spTrack.compactHeight, 84);
 
   const ytm = parseMusicUrl('https://music.youtube.com/playlist?list=RDCLAK5uy_test');
   assert.equal(ytm.ok, true);
@@ -415,6 +426,12 @@ test('music URL parser handles Spotify, YouTube Music, YouTube, and volume scrip
   const volScript = buildMusicVolumeScript(18);
   assert.doesNotThrow(() => new vm.Script(volScript));
   assert.ok(volScript.includes('0.180'));
+
+  assert.doesNotThrow(() => new vm.Script(buildMusicControlScript('next')));
+  assert.doesNotThrow(() => new vm.Script(buildMusicControlScript('seek', 42)));
+  assert.doesNotThrow(() => new vm.Script(buildMusicStateReadScript()));
+  assert.doesNotThrow(() => new vm.Script(buildDarkModeGuardScript(true)));
+  assert.doesNotThrow(() => new vm.Script(buildDarkModeGuardScript(false)));
 
   const dir = makeTempDir();
   const store = createSettingsStore(dir);

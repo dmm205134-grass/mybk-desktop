@@ -1,7 +1,16 @@
 /**
  * Normalizes Spotify, YouTube Music, and YouTube links for the background
- * WebContentsView music player and builds a lightweight volume-control script.
+ * WebContentsView music player and builds lightweight volume/transport/state scripts.
  */
+
+const MUSIC_VIEW_DARK_CSS = `
+  html, body {
+    background: #121212 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+`;
 
 function parseMusicUrl(rawUrl) {
   const trimmed = String(rawUrl || '').trim();
@@ -32,6 +41,7 @@ function parseMusicUrl(rawUrl) {
         ok: true,
         provider: 'spotify',
         label: 'Spotify',
+        compactHeight: kind === 'track' || kind === 'episode' ? 84 : 156,
         url: `https://open.spotify.com/embed/${kind}/${id}?utm_source=generator&theme=0`,
       };
     }
@@ -39,6 +49,7 @@ function parseMusicUrl(rawUrl) {
       ok: true,
       provider: 'spotify',
       label: 'Spotify',
+      compactHeight: 156,
       url: trimmed,
     };
   }
@@ -49,6 +60,7 @@ function parseMusicUrl(rawUrl) {
       ok: true,
       provider: 'ytmusic',
       label: 'YouTube Music',
+      compactHeight: 200,
       url: trimmed,
     };
   }
@@ -64,6 +76,7 @@ function parseMusicUrl(rawUrl) {
       ok: true,
       provider: 'youtube',
       label: 'YouTube',
+      compactHeight: 200,
       url: trimmed,
     };
   }
@@ -75,8 +88,7 @@ function parseMusicUrl(rawUrl) {
 }
 
 /**
- * Generates an idempotent JS snippet injected into the music WebContentsView
- * to smoothly enforce the user's low background volume on all <audio>/<video> tags.
+ * Enforces the user's low background volume on all <audio>/<video> tags.
  */
 function buildMusicVolumeScript(volumePercent) {
   const vol = Math.min(1, Math.max(0, Number(volumePercent) / 100));
@@ -97,7 +109,102 @@ function buildMusicVolumeScript(volumePercent) {
   })();`;
 }
 
+/**
+ * Sends play-pause, next, prev, or seek commands to YouTube / YouTube Music / Spotify.
+ */
+function buildMusicControlScript(action, value = 0) {
+  const safeAction = JSON.stringify(String(action || ''));
+  const safeVal = Number.isFinite(Number(value)) ? Number(value) : 0;
+  return `(() => {
+    const action = ${safeAction};
+    const val = ${safeVal};
+    const media = document.querySelector('video, audio');
+    const clickFirst = (selectors) => {
+      for (const sel of selectors) {
+        const btn = document.querySelector(sel);
+        if (btn) { btn.click(); return true; }
+      }
+      return false;
+    };
+
+    if (action === 'play-pause') {
+      if (clickFirst([
+        '[data-testid="play-pause-button"]',
+        '#play-pause-button',
+        '.ytp-play-button',
+        'button[aria-label*="Play" i]',
+        'button[aria-label*="Pause" i]',
+        'button[aria-label*="Phát" i]',
+        'button[aria-label*="Tạm dừng" i]',
+      ])) return true;
+      if (media) {
+        if (media.paused) media.play().catch(() => {});
+        else media.pause();
+        return true;
+      }
+    } else if (action === 'next') {
+      if (clickFirst([
+        '.next-button',
+        '.ytp-next-button',
+        '[data-testid="skip-forward-button"]',
+        'button[aria-label*="Next" i]',
+        'button[aria-label*="Tiếp" i]',
+      ])) return true;
+      if (media && Number.isFinite(media.duration)) {
+        media.currentTime = Math.min(media.duration - 1, media.currentTime + 15);
+        return true;
+      }
+    } else if (action === 'prev') {
+      if (clickFirst([
+        '.previous-button',
+        '.ytp-prev-button',
+        '[data-testid="skip-back-button"]',
+        'button[aria-label*="Previous" i]',
+        'button[aria-label*="Trước" i]',
+      ])) return true;
+      if (media) {
+        media.currentTime = Math.max(0, media.currentTime - 15);
+        return true;
+      }
+    } else if (action === 'seek') {
+      if (media && Number.isFinite(media.duration) && media.duration > 0) {
+        media.currentTime = Math.min(media.duration, Math.max(0, val));
+        return true;
+      }
+    }
+    return false;
+  })();`;
+}
+
+/**
+ * Reads current playback progress and title from the background music view.
+ */
+function buildMusicStateReadScript() {
+  return `(() => {
+    const media = document.querySelector('video, audio');
+    const titleEl =
+      document.querySelector('yt-formatted-string.title.ytmusic-player-bar') ||
+      document.querySelector('[data-testid="entityTitle"]') ||
+      document.querySelector('h1.ytd-watch-metadata');
+    const rawTitle = (titleEl && titleEl.textContent) || document.title || '';
+    const title = rawTitle.replace(/\\s*-\\s*(YouTube Music|YouTube|Spotify)\\s*$/i, '').trim();
+    if (!media) {
+      return { hasMedia: false, playing: false, currentTime: 0, duration: 0, title };
+    }
+    return {
+      hasMedia: true,
+      playing: !media.paused && !media.ended,
+      currentTime: Number.isFinite(media.currentTime) ? media.currentTime : 0,
+      duration: Number.isFinite(media.duration) ? media.duration : 0,
+      title,
+    };
+  })();`;
+}
+
 module.exports = {
+  MUSIC_VIEW_DARK_CSS,
   parseMusicUrl,
   buildMusicVolumeScript,
+  buildMusicControlScript,
+  buildMusicStateReadScript,
 };

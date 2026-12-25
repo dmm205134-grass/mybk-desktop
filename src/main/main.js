@@ -27,14 +27,20 @@ const {
   isLmsLoginUrl,
   matchPortalIdForUrl,
 } = require('./portals');
-const { getThemeCss } = require('./themes');
+const { getThemeCss, buildDarkModeGuardScript } = require('./themes');
 const {
   buildSsoAutofillScript,
   buildLmsSsoRedirectScript,
   buildMyBkLoginClickScript,
 } = require('./sso-autofill');
 const { buildWebInteractionsScript } = require('./interactions');
-const { parseMusicUrl, buildMusicVolumeScript } = require('./music-url');
+const {
+  MUSIC_VIEW_DARK_CSS,
+  parseMusicUrl,
+  buildMusicVolumeScript,
+  buildMusicControlScript,
+  buildMusicStateReadScript,
+} = require('./music-url');
 
 const SESSION_PARTITION = 'persist:mybk-session';
 const TITLEBAR_HEIGHT = 46; // 44px titlebar + 2px loading bar
@@ -60,6 +66,8 @@ let portalRevealTimer = null;
 /** @type {WebContentsView | null} */
 let musicView = null;
 let musicLoadedUrl = '';
+let musicCompactHeight = 156;
+let musicPollTimer = null;
 let isMusicDrawerOpen = false;
 
 let animatedSidebarWidth = SIDEBAR_EXPANDED_WIDTH;
@@ -107,26 +115,25 @@ function layoutMusicView() {
     musicView = null;
     return;
   }
-  const [winW, winH] = mainWindow.getContentSize();
-  const w = Math.min(390, Math.max(300, winW - 40));
-  const h = Math.min(430, Math.max(280, winH - TITLEBAR_HEIGHT - 40));
+  const [winW] = mainWindow.getContentSize();
+  const w = Math.min(344, Math.max(280, winW - 40));
+  const h = musicCompactHeight || 156;
   if (isMusicDrawerOpen && !isModalOpen) {
-    // Re-add on top so it floats above portal views
     try {
       mainWindow.contentView.removeChildView(musicView);
       mainWindow.contentView.addChildView(musicView);
     } catch {
       // Ignore if already top-most
     }
+    // Compact top-right micro-drawer directly below the Titlebar Music button
     musicView.setBounds({
       x: Math.max(12, winW - w - 16),
-      y: Math.max(TITLEBAR_HEIGHT + 12, winH - h - 16),
+      y: TITLEBAR_HEIGHT + 6,
       width: w,
       height: h,
     });
     musicView.setVisible(true);
   } else {
-    // Keep off-screen while hidden so background music keeps playing seamlessly
     musicView.setBounds({ x: -2000, y: -2000, width: w, height: h });
     musicView.setVisible(false);
   }
@@ -143,7 +150,33 @@ async function applyMusicVolume(volumePercent) {
   }
 }
 
+function stopMusicPolling() {
+  if (musicPollTimer) {
+    clearInterval(musicPollTimer);
+    musicPollTimer = null;
+  }
+}
+
+function startMusicPolling() {
+  stopMusicPolling();
+  musicPollTimer = setInterval(async () => {
+    if (!musicView || musicView.webContents.isDestroyed()) {
+      stopMusicPolling();
+      return;
+    }
+    try {
+      const st = await musicView.webContents.executeJavaScript(buildMusicStateReadScript(), true);
+      if (st) {
+        sendToShell('music:state', st);
+      }
+    } catch {
+      // Ignore transient navigation errors
+    }
+  }, 1000);
+}
+
 function destroyMusicView() {
+  stopMusicPolling();
   if (!musicView) return;
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -160,8 +193,9 @@ function destroyMusicView() {
   isMusicDrawerOpen = false;
 }
 
-function ensureMusicView(targetUrl, volumePercent) {
+function ensureMusicView(targetUrl, volumePercent, compactHeight = 156) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  musicCompactHeight = compactHeight || 156;
   if (!musicView || musicView.webContents.isDestroyed()) {
     musicView = new WebContentsView({
       webPreferences: {
@@ -171,13 +205,15 @@ function ensureMusicView(targetUrl, volumePercent) {
         sandbox: true,
       },
     });
+    musicView.setBackgroundColor('#121212');
     mainWindow.contentView.addChildView(musicView);
-    musicView.webContents.on('did-finish-load', () => {
+    const applyDarkAndVol = () => {
+      if (!musicView || musicView.webContents.isDestroyed()) return;
+      musicView.webContents.insertCSS(MUSIC_VIEW_DARK_CSS).catch(() => {});
       applyMusicVolume(currentSettings.music ? currentSettings.music.volume : 18);
-    });
-    musicView.webContents.on('dom-ready', () => {
-      applyMusicVolume(currentSettings.music ? currentSettings.music.volume : 18);
-    });
+    };
+    musicView.webContents.on('did-finish-load', applyDarkAndVol);
+    musicView.webContents.on('dom-ready', applyDarkAndVol);
     musicView.webContents.setWindowOpenHandler(({ url }) => {
       shell.openExternal(url);
       return { action: 'deny' };
@@ -188,6 +224,7 @@ function ensureMusicView(targetUrl, volumePercent) {
     musicView.webContents.loadURL(targetUrl);
   }
   applyMusicVolume(volumePercent);
+  startMusicPolling();
   layoutMusicView();
 }
 
@@ -279,6 +316,15 @@ async function applyThemeToEntry(entry) {
     } catch {
       // Page might still be initializing
     }
+  }
+
+  try {
+    await wc.executeJavaScript(
+      buildDarkModeGuardScript(currentSettings.theme === 'dark'),
+      true
+    );
+  } catch {
+    // Ignore if page is not ready for JS injection yet
   }
 
   try {
@@ -743,7 +789,7 @@ function registerIpcHandlers() {
           volume: nextMusic.volume,
         },
       });
-      ensureMusicView(parsed.url, currentSettings.music.volume);
+      ensureMusicView(parsed.url, currentSettings.music.volume, parsed.compactHeight);
       return { ok: true, settings: currentSettings, provider: parsed.label };
     }
 
@@ -770,7 +816,7 @@ function registerIpcHandlers() {
     if (isMusicDrawerOpen && currentSettings.music && currentSettings.music.mode === 'custom' && currentSettings.music.customUrl) {
       const parsed = parseMusicUrl(currentSettings.music.customUrl);
       if (parsed.ok) {
-        ensureMusicView(parsed.url, currentSettings.music.volume);
+        ensureMusicView(parsed.url, currentSettings.music.volume, parsed.compactHeight);
       }
     }
     layoutMusicView();
@@ -782,6 +828,21 @@ function registerIpcHandlers() {
       musicView.webContents.setAudioMuted(Boolean(muted));
     }
     return { muted: Boolean(muted) };
+  });
+
+  ipcMain.handle('music:control', async (_event, { action, value }) => {
+    if (!musicView || musicView.webContents.isDestroyed()) {
+      return { ok: false };
+    }
+    try {
+      const ok = await musicView.webContents.executeJavaScript(
+        buildMusicControlScript(action, value),
+        true
+      );
+      return { ok: Boolean(ok) };
+    } catch {
+      return { ok: false };
+    }
   });
 
   ipcMain.handle('settings:set-sidebar-collapsed', (_event, collapsed) => {

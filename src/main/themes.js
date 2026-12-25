@@ -258,7 +258,7 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
     color: var(--mybk-accent-hover) !important;
   }
 
-  /* Tables */
+  /* Tables (ĐKMH, Điểm, Học phí — no white rows ever!) */
   table, .table, .generaltable {
     background-color: var(--mybk-surface) !important;
     color: var(--mybk-text) !important;
@@ -266,21 +266,54 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
     border-radius: 10px !important;
     overflow: hidden;
   }
-  table th, .table th, .generaltable th {
+  table th, .table th, .generaltable th, thead tr, thead th {
     background-color: var(--mybk-elevated) !important;
     border-color: var(--mybk-border) !important;
     color: var(--mybk-text-strong) !important;
+  }
+  table tr, .table tr, tbody tr {
+    background-color: var(--mybk-surface) !important;
+    color: var(--mybk-text) !important;
   }
   table td, .table td, .generaltable td {
     background-color: transparent !important;
     border-color: var(--mybk-border) !important;
     color: var(--mybk-text) !important;
   }
-  table tr:nth-child(even) td, .table-striped tbody tr:nth-of-type(odd) {
-    background-color: rgba(255, 255, 255, 0.03) !important;
+  table tr:nth-child(even), .table-striped tbody tr:nth-of-type(odd) {
+    background-color: #1c2029 !important;
   }
-  table tr:hover td {
-    background-color: rgba(124, 192, 255, 0.09) !important;
+  table tr.active, table tr.info, table tr.selected, table tr.highlight,
+  table tr.table-active, table tr.table-light {
+    background-color: #242b3a !important;
+    color: var(--mybk-text-strong) !important;
+  }
+  table tr:hover, table tr:hover td {
+    background-color: rgba(124, 192, 255, 0.1) !important;
+    color: var(--mybk-text-strong) !important;
+  }
+
+  /* MyBK Home Tiles & Angular/SPA Panels (Thông tin SV, MyBK) */
+  [data-mybk-dark-bg="surface"] {
+    background-color: var(--mybk-surface) !important;
+    color: var(--mybk-text) !important;
+    border-color: var(--mybk-border) !important;
+  }
+  [data-mybk-dark-bg="card"] {
+    background-color: var(--mybk-card) !important;
+    color: var(--mybk-text) !important;
+    border-color: var(--mybk-border-strong) !important;
+  }
+  [data-mybk-dark-bg="tile"] {
+    background: linear-gradient(145deg, #1b2436, #161d2c) !important;
+    border: 1px solid rgba(124, 192, 255, 0.28) !important;
+    color: #f1f5f9 !important;
+  }
+  [data-mybk-dark-bg="tile"] * {
+    color: #e2e8f0 !important;
+  }
+  [data-mybk-dark-fg="1"] {
+    color: var(--mybk-text-strong) !important;
   }
 
   /* Forms & inputs */
@@ -459,6 +492,96 @@ function getThemeCss(theme, rawUrl = '') {
   return isSso ? `${DARK_THEME_CSS}\n${SSO_EXTRA_DARK_CSS}` : DARK_THEME_CSS;
 }
 
+/**
+ * Runtime DOM guard for Dark Mode on dynamic HCMUT portals (Angular Thông tin SV,
+ * ĐKMH tables, MyBK tiles, BK-LMS Moodle 4). Automatically darkens any leftover
+ * bright/white container backgrounds and brightens dark-on-dark text, while
+ * cleaning up completely when switching back to Light or Original mode.
+ */
+function buildDarkModeGuardScript(enabled) {
+  return `(() => {
+    const ACTIVE = ${Boolean(enabled)};
+    if (window.__mybkDarkObserver) {
+      try { window.__mybkDarkObserver.disconnect(); } catch {}
+      window.__mybkDarkObserver = null;
+    }
+    if (window.__mybkDarkTimer) {
+      clearTimeout(window.__mybkDarkTimer);
+      window.__mybkDarkTimer = null;
+    }
+
+    if (!ACTIVE) {
+      document.querySelectorAll('[data-mybk-dark-bg]').forEach((n) => n.removeAttribute('data-mybk-dark-bg'));
+      document.querySelectorAll('[data-mybk-dark-fg]').forEach((n) => n.removeAttribute('data-mybk-dark-fg'));
+      return;
+    }
+
+    const parseRgb = (str) => {
+      if (!str || str === 'transparent') return null;
+      const m = str.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/i);
+      if (!m) return null;
+      const a = m[4] === undefined ? 1 : parseFloat(m[4]);
+      if (a < 0.25) return null;
+      return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a };
+    };
+
+    const luminance = ({ r, g, b }) => (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+
+    const SKIP_TAGS = new Set(['IMG', 'SVG', 'CANVAS', 'VIDEO', 'IFRAME', 'SCRIPT', 'STYLE', 'LINK', 'META', 'BR', 'HR', 'PATH']);
+
+    const sweep = () => {
+      const nodes = document.querySelectorAll(
+        'div, section, main, article, aside, header, footer, nav, form, fieldset, ul, li, table, thead, tbody, tr, td, th, p, span, a, label, small, strong, b'
+      );
+      for (const el of nodes) {
+        if (SKIP_TAGS.has(el.tagName)) continue;
+        const cls = typeof el.className === 'string' ? el.className : '';
+        if (cls.includes('course-image') || cls.includes('summaryimage')) continue;
+
+        const cs = window.getComputedStyle(el);
+        const bgImg = cs.backgroundImage;
+        const hasPhotoBg = bgImg && bgImg !== 'none' && bgImg.includes('url(');
+
+        const bg = parseRgb(cs.backgroundColor);
+        if (bg && !hasPhotoBg) {
+          const lum = luminance(bg);
+          // Bright cyan/sky MyBK portal tiles (e.g. rgb(0, 168, 232))
+          const isBrightCyanTile = bg.b > 180 && bg.g > 130 && bg.r < 60 && el.offsetHeight >= 60 && el.offsetWidth >= 120;
+          if (isBrightCyanTile) {
+            el.setAttribute('data-mybk-dark-bg', 'tile');
+          } else if (lum > 0.55) {
+            const isRowOrCard = el.tagName === 'TR' || el.tagName === 'TD' || el.offsetWidth < window.innerWidth * 0.85;
+            el.setAttribute('data-mybk-dark-bg', isRowOrCard ? 'card' : 'surface');
+          }
+        }
+
+        const fg = parseRgb(cs.color);
+        if (fg && luminance(fg) < 0.34) {
+          el.setAttribute('data-mybk-dark-fg', '1');
+        }
+      }
+    };
+
+    sweep();
+    setTimeout(sweep, 350);
+    setTimeout(sweep, 1100);
+
+    const scheduleSweep = () => {
+      if (window.__mybkDarkTimer) return;
+      window.__mybkDarkTimer = setTimeout(() => {
+        window.__mybkDarkTimer = null;
+        sweep();
+      }, 180);
+    };
+
+    if (document.body) {
+      window.__mybkDarkObserver = new MutationObserver(scheduleSweep);
+      window.__mybkDarkObserver.observe(document.body, { childList: true, subtree: true });
+    }
+  })();`;
+}
+
 module.exports = {
   getThemeCss,
+  buildDarkModeGuardScript,
 };

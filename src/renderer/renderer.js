@@ -80,8 +80,12 @@ const el = {
   btnForward: document.getElementById('btn-forward'),
   btnReload: document.getElementById('btn-reload'),
   btnHome: document.getElementById('btn-home'),
+  btnMusicPrev: document.getElementById('btn-music-prev'),
   btnMusicToggle: document.getElementById('btn-music-toggle'),
   musicBtnLabel: document.getElementById('music-btn-label'),
+  btnMusicNext: document.getElementById('btn-music-next'),
+  miniMusicSeek: document.getElementById('mini-music-seek'),
+  miniMusicTime: document.getElementById('mini-music-time'),
   btnMusicDrawer: document.getElementById('btn-music-drawer'),
   btnTheme: document.getElementById('btn-theme'),
   themeIcon: document.getElementById('theme-icon'),
@@ -454,6 +458,7 @@ async function toggleMusicPlayback() {
     state.musicPlaying = false;
     if (ambientEngine) ambientEngine.stop();
     if (isCustom) {
+      await window.mybk.controlMusic('play-pause');
       await window.mybk.setMusicMuted(true);
     }
     applyMusicUI(music);
@@ -466,6 +471,7 @@ async function toggleMusicPlayback() {
     await window.mybk.setMusicConfig(music);
     await window.mybk.setMusicMuted(false);
     await window.mybk.setMusicVolume(music.volume);
+    await window.mybk.controlMusic('play-pause');
   } else {
     if (ambientEngine) {
       ambientEngine.setVolume(music.volume);
@@ -815,6 +821,38 @@ function bindEvents() {
     el.wpCropStage.addEventListener('pointercancel', endDrag);
   }
 
+  const formatMusicTime = (sec) => {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, '0')}`;
+  };
+
+  let isSeekingMini = false;
+  const syncMiniSeekUI = (currentTime, duration, title) => {
+    const dur = Math.max(1, Math.floor(Number(duration) || 180));
+    const cur = Math.min(dur, Math.max(0, Math.floor(Number(currentTime) || 0)));
+    if (el.miniMusicSeek && !isSeekingMini) {
+      el.miniMusicSeek.max = String(dur);
+      el.miniMusicSeek.value = String(cur);
+    }
+    if (el.miniMusicTime) {
+      el.miniMusicTime.textContent = formatMusicTime(cur);
+    }
+    if (title && state.musicPlaying && el.musicBtnLabel) {
+      const shortTitle = title.length > 14 ? `${title.slice(0, 13)}…` : title;
+      el.musicBtnLabel.textContent = shortTitle;
+    }
+  };
+
+  setInterval(() => {
+    const isCustom = state.settings.music && state.settings.music.mode === 'custom' && state.settings.music.customUrl;
+    if (!isCustom && ambientEngine) {
+      const st = ambientEngine.getState();
+      syncMiniSeekUI(st.currentTime, st.duration, st.playing ? st.title : '');
+    }
+  }, 500);
+
   // Background Music Controls (Ambient Lo-Fi + Spotify / YouTube Music)
   if (el.btnMusicToggle) {
     el.btnMusicToggle.addEventListener('click', () => toggleMusicPlayback());
@@ -822,6 +860,59 @@ function bindEvents() {
   if (el.btnMusicPlayModal) {
     el.btnMusicPlayModal.addEventListener('click', () => toggleMusicPlayback());
   }
+  if (el.btnMusicPrev) {
+    el.btnMusicPrev.addEventListener('click', async () => {
+      const isCustom = state.settings.music && state.settings.music.mode === 'custom' && state.settings.music.customUrl;
+      if (isCustom) {
+        await window.mybk.controlMusic('prev');
+      } else if (ambientEngine) {
+        ambientEngine.prevTrack();
+        const st = ambientEngine.getState();
+        syncMiniSeekUI(st.currentTime, st.duration, st.playing ? st.title : '');
+        if (el.musicSourceBadge) el.musicSourceBadge.textContent = st.title;
+      }
+    });
+  }
+  if (el.btnMusicNext) {
+    el.btnMusicNext.addEventListener('click', async () => {
+      const isCustom = state.settings.music && state.settings.music.mode === 'custom' && state.settings.music.customUrl;
+      if (isCustom) {
+        await window.mybk.controlMusic('next');
+      } else if (ambientEngine) {
+        ambientEngine.nextTrack();
+        const st = ambientEngine.getState();
+        syncMiniSeekUI(st.currentTime, st.duration, st.playing ? st.title : '');
+        if (el.musicSourceBadge) el.musicSourceBadge.textContent = st.title;
+      }
+    });
+  }
+  if (el.miniMusicSeek) {
+    el.miniMusicSeek.addEventListener('pointerdown', () => { isSeekingMini = true; });
+    el.miniMusicSeek.addEventListener('input', () => {
+      if (el.miniMusicTime) el.miniMusicTime.textContent = formatMusicTime(el.miniMusicSeek.value);
+    });
+    el.miniMusicSeek.addEventListener('change', async () => {
+      isSeekingMini = false;
+      const sec = Number(el.miniMusicSeek.value);
+      const isCustom = state.settings.music && state.settings.music.mode === 'custom' && state.settings.music.customUrl;
+      if (isCustom) {
+        await window.mybk.controlMusic('seek', sec);
+      } else if (ambientEngine) {
+        ambientEngine.seek(sec);
+      }
+    });
+    el.miniMusicSeek.addEventListener('pointerup', () => { isSeekingMini = false; });
+  }
+
+  window.mybk.onMusicState((st) => {
+    const isCustom = state.settings.music && state.settings.music.mode === 'custom' && state.settings.music.customUrl;
+    if (!isCustom || !st) return;
+    if (st.hasMedia) {
+      state.musicPlaying = Boolean(st.playing);
+      if (el.btnMusicToggle) el.btnMusicToggle.classList.toggle('playing', state.musicPlaying);
+      syncMiniSeekUI(st.currentTime, st.duration, st.title);
+    }
+  });
 
   const toggleMusicDrawer = async (forceState = null) => {
     const nextOpen = forceState !== null ? Boolean(forceState) : !state.musicDrawerOpen;

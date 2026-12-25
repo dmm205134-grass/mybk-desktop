@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('mybk', {
   setMusicVolume: (volume) => ipcRenderer.invoke('music:set-volume', volume),
   setMusicDrawer: (open) => ipcRenderer.invoke('music:set-drawer', open),
   setMusicMuted: (muted) => ipcRenderer.invoke('music:set-muted', muted),
+  controlMusic: (action, value) => ipcRenderer.invoke('music:control', { action, value }),
   setSidebarCollapsed: (collapsed) => ipcRenderer.invoke('settings:set-sidebar-collapsed', collapsed),
   setSidebarHidden: (hidden) => ipcRenderer.invoke('settings:set-sidebar-hidden', hidden),
   setSidebarPeek: (peeking) => ipcRenderer.invoke('settings:set-sidebar-peek', peeking),
@@ -76,5 +77,10 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('app:mode-changed', handler);
     return () => ipcRenderer.removeListener('app:mode-changed', handler);
+  },
+  onMusicState: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('music:state', handler);
+    return () => ipcRenderer.removeListener('music:state', handler);
   },
 });

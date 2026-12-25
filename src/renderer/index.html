@@ -65,13 +65,23 @@
       </div>
 
       <div class="titlebar-right">
-        <div class="music-bar-controls">
+        <div class="music-bar-controls" id="music-bar-controls">
+          <button id="btn-music-prev" class="mini-music-btn" title="Bài trước">
+            <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" /><line x1="5" y1="19" x2="5" y2="5" /></svg>
+          </button>
           <button id="btn-music-toggle" class="pill-btn music-pill" title="Bật / Tắt nhạc nền">
             <span class="music-dot" id="music-dot"></span>
             <span id="music-btn-label">Nhạc</span>
           </button>
-          <button id="btn-music-drawer" class="icon-btn hidden" title="Mở / Ẩn trình phát Spotify / YouTube Music">
-            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><polygon points="10 9 16 12 10 15 10 9" /></svg>
+          <button id="btn-music-next" class="mini-music-btn" title="Bài tiếp theo">
+            <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" y1="5" x2="19" y2="19" /></svg>
+          </button>
+          <div class="mini-seek-wrap" id="mini-seek-wrap" title="Kéo để tua thời lượng">
+            <input type="range" id="mini-music-seek" min="0" max="180" step="1" value="0" />
+            <span class="mini-seek-time" id="mini-music-time">0:00</span>
+          </div>
+          <button id="btn-music-drawer" class="mini-music-btn hidden" title="Mở / Ẩn trình phát nhỏ góc trên">
+            <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" /></svg>
           </button>
         </div>
 
