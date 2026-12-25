@@ -14,6 +14,11 @@ const DEFAULT_SETTINGS = Object.freeze({
     blur: 0,    // 0..24 (px) — 0 keeps 4K images razor-sharp
     rotation: 0, // 0 | 90 | 180 | 270 (degrees)
   },
+  music: {
+    mode: 'ambient', // 'ambient' | 'custom'
+    customUrl: '',   // Spotify or YouTube / YouTube Music URL
+    volume: 18,      // 0..100 (%) — gentle low volume for studying
+  },
   autoLogin: true,
   sidebarCollapsed: false,
   sidebarHidden: false,
@@ -36,6 +41,7 @@ function createSettingsStore(baseDir) {
     return {
       ...DEFAULT_SETTINGS,
       wallpaper: { ...DEFAULT_SETTINGS.wallpaper },
+      music: { ...DEFAULT_SETTINGS.music },
       windowBounds: { ...DEFAULT_SETTINGS.windowBounds },
     };
   }
@@ -89,6 +95,16 @@ function createSettingsStore(baseDir) {
       rotation: normalizedRot,
     };
 
+    const mus = merged.music && typeof merged.music === 'object'
+      ? merged.music
+      : DEFAULT_SETTINGS.music;
+    const cleanUrl = typeof mus.customUrl === 'string' ? mus.customUrl.trim() : '';
+    merged.music = {
+      mode: mus.mode === 'custom' && cleanUrl ? 'custom' : 'ambient',
+      customUrl: cleanUrl,
+      volume: clamp(mus.volume, 0, 100, 18),
+    };
+
     merged.autoLogin = Boolean(merged.autoLogin);
     merged.sidebarCollapsed = Boolean(merged.sidebarCollapsed);
     merged.sidebarHidden = Boolean(merged.sidebarHidden);
@@ -118,6 +134,9 @@ function createSettingsStore(baseDir) {
       wallpaper: partial && partial.wallpaper
         ? { ...current.wallpaper, ...partial.wallpaper }
         : current.wallpaper,
+      music: partial && partial.music
+        ? { ...current.music, ...partial.music }
+        : current.music,
       windowBounds: partial && partial.windowBounds
         ? { ...current.windowBounds, ...partial.windowBounds }
         : current.windowBounds,

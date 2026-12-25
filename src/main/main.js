@@ -34,6 +34,7 @@ const {
   buildMyBkLoginClickScript,
 } = require('./sso-autofill');
 const { buildWebInteractionsScript } = require('./interactions');
+const { parseMusicUrl, buildMusicVolumeScript } = require('./music-url');
 
 const SESSION_PARTITION = 'persist:mybk-session';
 const TITLEBAR_HEIGHT = 46; // 44px titlebar + 2px loading bar
@@ -56,10 +57,15 @@ let isTransitioning = false;
 let isSidebarPeeking = false;
 let portalRevealTimer = null;
 
+/** @type {WebContentsView | null} */
+let musicView = null;
+let musicLoadedUrl = '';
+let isMusicDrawerOpen = false;
+
 let animatedSidebarWidth = SIDEBAR_EXPANDED_WIDTH;
 let sidebarAnimTimer = null;
 
-/** @type {Map<string, { view: WebContentsView, cssKey: string | null, lastSsoSubmitAt: number, lastLmsRedirectAt: number, lastMyBkLoginAt: number }>} */
+/** @type {Map<string, { view: WebContentsView, cssKeys: string[], lastSsoSubmitAt: number, lastLmsRedirectAt: number, lastMyBkLoginAt: number }>} */
 const portalViews = new Map();
 
 function sendToShell(channel, payload) {
@@ -95,15 +101,107 @@ function getContentBounds(sidebarWidthOverride = null) {
   };
 }
 
-function layoutActiveView(sidebarWidthOverride = null) {
-  const entry = portalViews.get(activePortalId);
-  if (!entry) return;
-  if (activeMode !== 'portal' || isModalOpen || isTransitioning) {
-    entry.view.setVisible(false);
+function layoutMusicView() {
+  if (!musicView || !mainWindow || mainWindow.isDestroyed()) return;
+  if (musicView.webContents.isDestroyed()) {
+    musicView = null;
     return;
   }
-  entry.view.setBounds(getContentBounds(sidebarWidthOverride));
-  entry.view.setVisible(true);
+  const [winW, winH] = mainWindow.getContentSize();
+  const w = Math.min(390, Math.max(300, winW - 40));
+  const h = Math.min(430, Math.max(280, winH - TITLEBAR_HEIGHT - 40));
+  if (isMusicDrawerOpen && !isModalOpen) {
+    // Re-add on top so it floats above portal views
+    try {
+      mainWindow.contentView.removeChildView(musicView);
+      mainWindow.contentView.addChildView(musicView);
+    } catch {
+      // Ignore if already top-most
+    }
+    musicView.setBounds({
+      x: Math.max(12, winW - w - 16),
+      y: Math.max(TITLEBAR_HEIGHT + 12, winH - h - 16),
+      width: w,
+      height: h,
+    });
+    musicView.setVisible(true);
+  } else {
+    // Keep off-screen while hidden so background music keeps playing seamlessly
+    musicView.setBounds({ x: -2000, y: -2000, width: w, height: h });
+    musicView.setVisible(false);
+  }
+}
+
+async function applyMusicVolume(volumePercent) {
+  if (!musicView || musicView.webContents.isDestroyed()) return;
+  const vol = Math.min(100, Math.max(0, Number(volumePercent) || 0));
+  musicView.webContents.setAudioMuted(vol <= 0);
+  try {
+    await musicView.webContents.executeJavaScript(buildMusicVolumeScript(vol), true);
+  } catch {
+    // Page might still be loading
+  }
+}
+
+function destroyMusicView() {
+  if (!musicView) return;
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.contentView.removeChildView(musicView);
+    }
+    if (!musicView.webContents.isDestroyed()) {
+      musicView.webContents.close();
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+  musicView = null;
+  musicLoadedUrl = '';
+  isMusicDrawerOpen = false;
+}
+
+function ensureMusicView(targetUrl, volumePercent) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!musicView || musicView.webContents.isDestroyed()) {
+    musicView = new WebContentsView({
+      webPreferences: {
+        partition: SESSION_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    mainWindow.contentView.addChildView(musicView);
+    musicView.webContents.on('did-finish-load', () => {
+      applyMusicVolume(currentSettings.music ? currentSettings.music.volume : 18);
+    });
+    musicView.webContents.on('dom-ready', () => {
+      applyMusicVolume(currentSettings.music ? currentSettings.music.volume : 18);
+    });
+    musicView.webContents.setWindowOpenHandler(({ url }) => {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    });
+  }
+  if (musicLoadedUrl !== targetUrl) {
+    musicLoadedUrl = targetUrl;
+    musicView.webContents.loadURL(targetUrl);
+  }
+  applyMusicVolume(volumePercent);
+  layoutMusicView();
+}
+
+function layoutActiveView(sidebarWidthOverride = null) {
+  const entry = portalViews.get(activePortalId);
+  if (entry) {
+    if (activeMode !== 'portal' || isModalOpen || isTransitioning) {
+      entry.view.setVisible(false);
+    } else {
+      entry.view.setBounds(getContentBounds(sidebarWidthOverride));
+      entry.view.setVisible(true);
+    }
+  }
+  layoutMusicView();
 }
 
 /**
@@ -162,19 +260,22 @@ async function applyThemeToEntry(entry) {
   const wc = entry.view.webContents;
   if (wc.isDestroyed()) return;
 
-  if (entry.cssKey) {
-    try {
-      await wc.removeInsertedCSS(entry.cssKey);
-    } catch {
-      // Ignore if page navigated away
+  if (Array.isArray(entry.cssKeys) && entry.cssKeys.length > 0) {
+    const keysToRemove = entry.cssKeys.splice(0, entry.cssKeys.length);
+    for (const key of keysToRemove) {
+      try {
+        await wc.removeInsertedCSS(key);
+      } catch {
+        // Ignore if page navigated away
+      }
     }
-    entry.cssKey = null;
   }
 
   const css = getThemeCss(currentSettings.theme, wc.getURL());
   if (css) {
     try {
-      entry.cssKey = await wc.insertCSS(css);
+      const insertedKey = await wc.insertCSS(css);
+      if (insertedKey) entry.cssKeys.push(insertedKey);
     } catch {
       // Page might still be initializing
     }
@@ -385,7 +486,7 @@ function getOrCreatePortalView(portalId) {
 
   const entry = {
     view,
-    cssKey: null,
+    cssKeys: [],
     lastSsoSubmitAt: 0,
     lastLmsRedirectAt: 0,
     lastMyBkLoginAt: 0,
@@ -626,6 +727,61 @@ function registerIpcHandlers() {
   ipcMain.handle('settings:set-wallpaper', (_event, wallpaper) => {
     currentSettings = settingsStore.save({ wallpaper });
     return currentSettings;
+  });
+
+  ipcMain.handle('music:set-config', (_event, musicInput) => {
+    const nextMusic = { ...(currentSettings.music || {}), ...(musicInput || {}) };
+    if (nextMusic.mode === 'custom' && nextMusic.customUrl) {
+      const parsed = parseMusicUrl(nextMusic.customUrl);
+      if (!parsed.ok) {
+        return { ok: false, error: parsed.error };
+      }
+      currentSettings = settingsStore.save({
+        music: {
+          mode: 'custom',
+          customUrl: nextMusic.customUrl,
+          volume: nextMusic.volume,
+        },
+      });
+      ensureMusicView(parsed.url, currentSettings.music.volume);
+      return { ok: true, settings: currentSettings, provider: parsed.label };
+    }
+
+    // Switch back to built-in ambient Lo-Fi mode
+    destroyMusicView();
+    currentSettings = settingsStore.save({
+      music: {
+        mode: 'ambient',
+        customUrl: nextMusic.customUrl || '',
+        volume: nextMusic.volume,
+      },
+    });
+    return { ok: true, settings: currentSettings, provider: 'Lo-Fi Piano' };
+  });
+
+  ipcMain.handle('music:set-volume', async (_event, volume) => {
+    currentSettings = settingsStore.save({ music: { volume } });
+    await applyMusicVolume(currentSettings.music.volume);
+    return currentSettings;
+  });
+
+  ipcMain.handle('music:set-drawer', (_event, open) => {
+    isMusicDrawerOpen = Boolean(open);
+    if (isMusicDrawerOpen && currentSettings.music && currentSettings.music.mode === 'custom' && currentSettings.music.customUrl) {
+      const parsed = parseMusicUrl(currentSettings.music.customUrl);
+      if (parsed.ok) {
+        ensureMusicView(parsed.url, currentSettings.music.volume);
+      }
+    }
+    layoutMusicView();
+    return { open: isMusicDrawerOpen };
+  });
+
+  ipcMain.handle('music:set-muted', (_event, muted) => {
+    if (musicView && !musicView.webContents.isDestroyed()) {
+      musicView.webContents.setAudioMuted(Boolean(muted));
+    }
+    return { muted: Boolean(muted) };
   });
 
   ipcMain.handle('settings:set-sidebar-collapsed', (_event, collapsed) => {

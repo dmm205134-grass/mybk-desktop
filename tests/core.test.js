@@ -392,3 +392,33 @@ test('extractExamWithAi detects matching curriculum subjectId when subjects cata
 
   assert.equal(extracted.detectedSubjectId, 'EE2081');
 });
+
+test('music URL parser handles Spotify, YouTube Music, YouTube, and volume script', () => {
+  const { parseMusicUrl, buildMusicVolumeScript } = require('../src/main/music-url');
+
+  const sp = parseMusicUrl('https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS?si=abc');
+  assert.equal(sp.ok, true);
+  assert.equal(sp.provider, 'spotify');
+  assert.ok(sp.url.startsWith('https://open.spotify.com/embed/playlist/37i9dQZF1DX8Uebhn9wzrS'));
+
+  const ytm = parseMusicUrl('https://music.youtube.com/playlist?list=RDCLAK5uy_test');
+  assert.equal(ytm.ok, true);
+  assert.equal(ytm.provider, 'ytmusic');
+
+  const yt = parseMusicUrl('https://youtu.be/jfKfPfyJRdk');
+  assert.equal(yt.ok, true);
+  assert.equal(yt.provider, 'youtube');
+
+  const bad = parseMusicUrl('https://example.com/song');
+  assert.equal(bad.ok, false);
+
+  const volScript = buildMusicVolumeScript(18);
+  assert.doesNotThrow(() => new vm.Script(volScript));
+  assert.ok(volScript.includes('0.180'));
+
+  const dir = makeTempDir();
+  const store = createSettingsStore(dir);
+  const saved = store.save({ music: { mode: 'custom', customUrl: 'https://open.spotify.com/playlist/123', volume: 150 } });
+  assert.equal(saved.music.mode, 'custom');
+  assert.equal(saved.music.volume, 100);
+});

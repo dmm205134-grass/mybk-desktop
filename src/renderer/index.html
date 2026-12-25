@@ -65,6 +65,16 @@
       </div>
 
       <div class="titlebar-right">
+        <div class="music-bar-controls">
+          <button id="btn-music-toggle" class="pill-btn music-pill" title="Bật / Tắt nhạc nền">
+            <span class="music-dot" id="music-dot"></span>
+            <span id="music-btn-label">Nhạc</span>
+          </button>
+          <button id="btn-music-drawer" class="icon-btn hidden" title="Mở / Ẩn trình phát Spotify / YouTube Music">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><polygon points="10 9 16 12 10 15 10 9" /></svg>
+          </button>
+        </div>
+
         <button id="btn-theme" class="pill-btn" title="Đổi giao diện (Ctrl+Shift+T)">
           <span id="theme-icon">🌙</span>
           <span id="theme-label">Tối</span>
@@ -377,6 +387,31 @@
           </div>
         </section>
 
+        <!-- Background Music Studio (Lo-Fi Default + Spotify / YouTube Music) -->
+        <section class="setting-group music-studio">
+          <div class="row-between">
+            <h3>Nhạc nền</h3>
+            <span class="music-source-badge" id="music-source-badge">Lo-Fi Piano</span>
+          </div>
+
+          <div class="music-row">
+            <button type="button" id="btn-music-play-modal" class="primary-btn">▶ Phát nhạc</button>
+            <button type="button" id="btn-music-open-drawer" class="secondary-btn hidden">Mở trình phát</button>
+            <button type="button" id="btn-music-default" class="ghost-btn">Nhạc mặc định</button>
+          </div>
+
+          <div class="music-vol-wrap">
+            <span>Âm lượng</span>
+            <input type="range" id="music-volume" min="0" max="100" step="1" value="18" />
+            <strong id="music-volume-val">18%</strong>
+          </div>
+
+          <div class="music-row">
+            <input type="url" id="input-music-url" placeholder="Link playlist Spotify / YouTube Music..." autocomplete="off" />
+            <button type="button" id="btn-apply-music-url" class="primary-btn">Áp dụng</button>
+          </div>
+        </section>
+
         <!-- Zoom & Display -->
         <section class="setting-group row-between">
           <h3>Thu phóng</h3>
@@ -436,6 +471,7 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toast-container"></div>
 
+  <script src="ambient-music.js"></script>
   <script src="exam-studio.js"></script>
   <script src="renderer.js"></script>
 </body>

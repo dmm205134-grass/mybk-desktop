@@ -91,48 +91,99 @@ const COMMON_POLISH_CSS = `
 const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   :root {
     color-scheme: dark;
-    --mybk-bg: #121317;
-    --mybk-surface: #181a20;
-    --mybk-elevated: #22252e;
-    --mybk-border: rgba(255, 255, 255, 0.1);
-    --mybk-text: #d4d8e2;
-    --mybk-text-strong: #f1f5f9;
-    --mybk-muted: #8b94a6;
-    --mybk-accent: #58a6ff;
-    --mybk-accent-hover: #79c0ff;
+    --mybk-bg: #111318;
+    --mybk-surface: #181b22;
+    --mybk-elevated: #222631;
+    --mybk-card: #1d212b;
+    --mybk-border: rgba(255, 255, 255, 0.11);
+    --mybk-border-strong: rgba(255, 255, 255, 0.18);
+    --mybk-text: #dde3ee;
+    --mybk-text-strong: #f8fafc;
+    --mybk-muted: #a3afc2;
+    --mybk-accent: #7cc0ff;
+    --mybk-accent-hover: #bae0ff;
     --mybk-accent-bg: #1f6feb;
+
+    /* Override Bootstrap 4 / 5 & Moodle 4 light tokens */
+    --bs-body-bg: #111318 !important;
+    --bs-body-color: #dde3ee !important;
+    --bs-card-bg: #1d212b !important;
+    --bs-card-cap-bg: #222631 !important;
+    --bs-secondary-bg: #181b22 !important;
+    --bs-tertiary-bg: #222631 !important;
+    --bs-border-color: rgba(255, 255, 255, 0.11) !important;
+    --bs-link-color: #7cc0ff !important;
+    --bs-link-hover-color: #bae0ff !important;
+    --white: #1d212b !important;
+    --light: #181b22 !important;
+    --gray-100: #181b22 !important;
+    --gray-200: #222631 !important;
   }
 
   ${COMMON_POLISH_CSS}
 
   ::-webkit-scrollbar-thumb {
-    background-color: rgba(148, 163, 184, 0.28);
+    background-color: rgba(148, 163, 184, 0.3);
   }
   ::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(148, 163, 184, 0.45);
+    background-color: rgba(148, 163, 184, 0.48);
   }
 
-  html, body, #page, #page-wrapper, #region-main, #region-main-box,
-  .main-inner, .container-fluid, .wrapper, .content-wrapper {
+  html, body, #page, #page-wrapper, #page-content, #region-main, #region-main-box,
+  .main-inner, .container, .container-fluid, .wrapper, .content-wrapper,
+  [role="main"], .pagelayout-mydashboard #page, .pagelayout-mycourses #page {
     background-color: var(--mybk-bg) !important;
     color: var(--mybk-text) !important;
   }
 
   /* Navigation bars & headers */
   header, nav, .navbar, .navbar-default, .navbar-inverse,
-  .main-header, .header, #header, .secondary-navigation, .moremenu {
+  .main-header, .header, #header, .secondary-navigation, .moremenu,
+  .secondary-navigation .navigation {
     background: var(--mybk-surface) !important;
     border-color: var(--mybk-border) !important;
     color: var(--mybk-text-strong) !important;
     box-shadow: 0 1px 0 var(--mybk-border) !important;
   }
 
-  .navbar a, .nav-link, .dropdown-item {
+  .navbar a, .nav-link, .dropdown-item, .moremenu .nav-link {
     color: var(--mybk-text) !important;
   }
   .navbar a:hover, .nav-link:hover, .nav-link.active, .dropdown-item:hover {
     color: var(--mybk-accent) !important;
-    background-color: rgba(56, 189, 248, 0.1) !important;
+    background-color: rgba(124, 192, 255, 0.12) !important;
+  }
+
+  /* Moodle 4 Course Overview & Block Containers (eliminate all white boxes) */
+  .block_myoverview,
+  [data-region="myoverview"],
+  [data-region="courses-view"],
+  [data-region="paged-content-container"],
+  [data-region="paged-content-page"],
+  [data-region="filter"],
+  .block-cards,
+  .dashboard-card-deck,
+  .card-deck,
+  .card-grid,
+  .course-summaryitem,
+  .courseindex,
+  .maincalendar,
+  .calendarwrapper,
+  .block .content,
+  .block .card-text,
+  .bg-white,
+  .bg-light,
+  .bg-body,
+  .p-3.bg-white,
+  [style*="background-color: rgb(255, 255, 255)"],
+  [style*="background-color: #fff"],
+  [style*="background-color:#fff"],
+  [style*="background: #fff"],
+  [style*="background:#fff"] {
+    background-color: var(--mybk-surface) !important;
+    background-image: none !important;
+    color: var(--mybk-text) !important;
+    border-color: var(--mybk-border) !important;
   }
 
   /* Surfaces, cards, blocks, drawers, modals */
@@ -141,11 +192,45 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   .box, .well, .block, .drawer, .drawercontent,
   .dropdown-menu, .popover, .modal-content, .list-group-item,
   .course-content ul.topics li.section, .course-content ul.weeks li.section,
-  .activity-item, .dashboard-card, .bg-white, .bg-light,
+  .activity-item, .course-info-container, .dashboard-card-footer,
   .main-sidebar, .left-side, .sidebar, aside, footer, #page-footer {
     background-color: var(--mybk-surface) !important;
     color: var(--mybk-text) !important;
     border-color: var(--mybk-border) !important;
+  }
+
+  /* Course cards: elevated card surface + crisp high-contrast titles */
+  .dashboard-card,
+  .block-cards .card {
+    background-color: var(--mybk-card) !important;
+    border: 1px solid var(--mybk-border-strong) !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28) !important;
+  }
+
+  .dashboard-card .card-body,
+  .dashboard-card .course-info-container,
+  .dashboard-card .dashboard-card-footer {
+    background-color: var(--mybk-card) !important;
+  }
+
+  .dashboard-card .coursename,
+  .dashboard-card .coursename span,
+  .dashboard-card a.aalink,
+  .dashboard-card .multiline {
+    color: #f1f5f9 !important;
+    font-weight: 600 !important;
+  }
+
+  .dashboard-card a:hover,
+  .dashboard-card .coursename:hover,
+  .dashboard-card .coursename:hover span {
+    color: var(--mybk-accent) !important;
+  }
+
+  .dashboard-card .text-muted,
+  .dashboard-card .categoryname,
+  .dashboard-card small {
+    color: #a3afc2 !important;
   }
 
   .card-header, .panel-heading, .modal-header, .modal-footer,
@@ -163,7 +248,7 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   .text-muted, .muted, .dimmed_text {
     color: var(--mybk-muted) !important;
   }
-  .text-dark, .text-black {
+  .text-dark, .text-black, .text-body {
     color: var(--mybk-text-strong) !important;
   }
   a {
@@ -184,6 +269,7 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   table th, .table th, .generaltable th {
     background-color: var(--mybk-elevated) !important;
     border-color: var(--mybk-border) !important;
+    color: var(--mybk-text-strong) !important;
   }
   table td, .table td, .generaltable td {
     background-color: transparent !important;
@@ -191,42 +277,45 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
     color: var(--mybk-text) !important;
   }
   table tr:nth-child(even) td, .table-striped tbody tr:nth-of-type(odd) {
-    background-color: rgba(30, 41, 59, 0.45) !important;
+    background-color: rgba(255, 255, 255, 0.03) !important;
   }
   table tr:hover td {
-    background-color: rgba(56, 189, 248, 0.08) !important;
+    background-color: rgba(124, 192, 255, 0.09) !important;
   }
 
   /* Forms & inputs */
-  input, select, textarea, .form-control, .custom-select {
+  input, select, textarea, .form-control, .custom-select, .searchinput {
     background-color: var(--mybk-elevated) !important;
     color: var(--mybk-text-strong) !important;
-    border: 1px solid var(--mybk-border) !important;
+    border: 1px solid var(--mybk-border-strong) !important;
+  }
+  input::placeholder, textarea::placeholder {
+    color: var(--mybk-muted) !important;
   }
   input:focus, select:focus, textarea:focus, .form-control:focus {
     border-color: var(--mybk-accent) !important;
-    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2) !important;
+    box-shadow: 0 0 0 3px rgba(124, 192, 255, 0.22) !important;
     outline: none !important;
   }
 
   /* Buttons */
   .btn-primary, input[type="submit"], button[type="submit"] {
-    background: linear-gradient(135deg, #0284c7, #0369a1) !important;
-    border-color: #0284c7 !important;
+    background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+    border-color: #3b82f6 !important;
     color: #ffffff !important;
   }
   .btn-primary:hover, input[type="submit"]:hover, button[type="submit"]:hover {
-    background: linear-gradient(135deg, #38bdf8, #0284c7) !important;
-    color: #082f49 !important;
+    background: linear-gradient(135deg, #3b82f6, #2563eb) !important;
+    color: #ffffff !important;
   }
-  .btn-secondary, .btn-default, .btn-light, .btn-outline-secondary {
+  .btn-secondary, .btn-default, .btn-light, .btn-outline-secondary, .dropdown-toggle {
     background-color: var(--mybk-elevated) !important;
-    border-color: var(--mybk-border) !important;
-    color: var(--mybk-text) !important;
-  }
-  .btn-secondary:hover, .btn-default:hover, .btn-light:hover {
-    border-color: var(--mybk-accent) !important;
+    border-color: var(--mybk-border-strong) !important;
     color: var(--mybk-text-strong) !important;
+  }
+  .btn-secondary:hover, .btn-default:hover, .btn-light:hover, .dropdown-toggle:hover {
+    border-color: var(--mybk-accent) !important;
+    color: #ffffff !important;
   }
 
   /* Alerts & badges */
@@ -235,19 +324,19 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
     border: 1px solid var(--mybk-border) !important;
   }
   .alert-info {
-    background-color: rgba(14, 165, 233, 0.14) !important;
+    background-color: rgba(14, 165, 233, 0.16) !important;
     color: #bae6fd !important;
   }
   .alert-warning {
-    background-color: rgba(245, 158, 11, 0.14) !important;
+    background-color: rgba(245, 158, 11, 0.16) !important;
     color: #fde68a !important;
   }
   .alert-danger {
-    background-color: rgba(239, 68, 68, 0.15) !important;
+    background-color: rgba(239, 68, 68, 0.18) !important;
     color: #fecaca !important;
   }
   .alert-success {
-    background-color: rgba(34, 197, 94, 0.14) !important;
+    background-color: rgba(34, 197, 94, 0.16) !important;
     color: #bbf7d0 !important;
   }
 

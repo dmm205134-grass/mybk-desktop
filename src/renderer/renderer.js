@@ -32,6 +32,11 @@ let state = {
       blur: 0,
       rotation: 0,
     },
+    music: {
+      mode: 'ambient',
+      customUrl: '',
+      volume: 18,
+    },
     autoLogin: true,
     sidebarCollapsed: false,
     sidebarHidden: false,
@@ -44,9 +49,12 @@ let state = {
     encryptionAvailable: true,
   },
   modalOpen: false,
+  musicPlaying: false,
+  musicDrawerOpen: false,
 };
 
 let examStudio = null;
+let ambientEngine = null;
 let pendingAutoLandscape = false;
 
 const el = {
@@ -72,6 +80,9 @@ const el = {
   btnForward: document.getElementById('btn-forward'),
   btnReload: document.getElementById('btn-reload'),
   btnHome: document.getElementById('btn-home'),
+  btnMusicToggle: document.getElementById('btn-music-toggle'),
+  musicBtnLabel: document.getElementById('music-btn-label'),
+  btnMusicDrawer: document.getElementById('btn-music-drawer'),
   btnTheme: document.getElementById('btn-theme'),
   themeIcon: document.getElementById('theme-icon'),
   themeLabel: document.getElementById('theme-label'),
@@ -107,6 +118,14 @@ const el = {
   btnWpRotRight: document.getElementById('btn-wp-rot-right'),
   btnWpAutofit: document.getElementById('btn-wp-autofit'),
   btnWpClear: document.getElementById('btn-wp-clear'),
+  musicSourceBadge: document.getElementById('music-source-badge'),
+  btnMusicPlayModal: document.getElementById('btn-music-play-modal'),
+  btnMusicOpenDrawer: document.getElementById('btn-music-open-drawer'),
+  btnMusicDefault: document.getElementById('btn-music-default'),
+  musicVolume: document.getElementById('music-volume'),
+  musicVolumeVal: document.getElementById('music-volume-val'),
+  inputMusicUrl: document.getElementById('input-music-url'),
+  btnApplyMusicUrl: document.getElementById('btn-apply-music-url'),
   toggleAutoLogin: document.getElementById('toggle-autologin'),
   credentialsForm: document.getElementById('credentials-form'),
   inputUsername: document.getElementById('input-username'),
@@ -380,6 +399,80 @@ function applyWallpaperUI(wp) {
   if (el.wpDimVal) el.wpDimVal.textContent = `${safeWp.dim}%`;
   if (el.wpBlur) el.wpBlur.value = String(safeWp.blur);
   if (el.wpBlurVal) el.wpBlurVal.textContent = `${safeWp.blur}px`;
+}
+
+function getMusicSourceLabel(music) {
+  if (!music || music.mode !== 'custom' || !music.customUrl) return 'Lo-Fi Piano';
+  const u = music.customUrl.toLowerCase();
+  if (u.includes('spotify.com')) return 'Spotify';
+  if (u.includes('music.youtube.com')) return 'YouTube Music';
+  return 'YouTube';
+}
+
+function applyMusicUI(music) {
+  const safe = {
+    mode: 'ambient',
+    customUrl: '',
+    volume: 18,
+    ...(music || {}),
+  };
+  state.settings.music = safe;
+
+  const isCustom = safe.mode === 'custom' && Boolean(safe.customUrl);
+  const label = getMusicSourceLabel(safe);
+
+  if (el.musicSourceBadge) el.musicSourceBadge.textContent = label;
+  if (el.musicVolume) el.musicVolume.value = String(safe.volume);
+  if (el.musicVolumeVal) el.musicVolumeVal.textContent = `${safe.volume}%`;
+  if (el.inputMusicUrl && document.activeElement !== el.inputMusicUrl) {
+    el.inputMusicUrl.value = safe.customUrl || '';
+  }
+  if (el.btnMusicDrawer) {
+    el.btnMusicDrawer.classList.toggle('hidden', !isCustom);
+    el.btnMusicDrawer.classList.toggle('active', state.musicDrawerOpen);
+  }
+  if (el.btnMusicOpenDrawer) {
+    el.btnMusicOpenDrawer.classList.toggle('hidden', !isCustom);
+    el.btnMusicOpenDrawer.textContent = state.musicDrawerOpen ? 'Ẩn trình phát' : 'Mở trình phát';
+  }
+  if (el.btnMusicToggle) {
+    el.btnMusicToggle.classList.toggle('playing', state.musicPlaying);
+  }
+  if (el.musicBtnLabel) {
+    el.musicBtnLabel.textContent = state.musicPlaying ? label : 'Nhạc';
+  }
+  if (el.btnMusicPlayModal) {
+    el.btnMusicPlayModal.textContent = state.musicPlaying ? '⏸ Tạm dừng' : '▶ Phát nhạc';
+  }
+}
+
+async function toggleMusicPlayback() {
+  const music = state.settings.music || { mode: 'ambient', customUrl: '', volume: 18 };
+  const isCustom = music.mode === 'custom' && Boolean(music.customUrl);
+
+  if (state.musicPlaying) {
+    state.musicPlaying = false;
+    if (ambientEngine) ambientEngine.stop();
+    if (isCustom) {
+      await window.mybk.setMusicMuted(true);
+    }
+    applyMusicUI(music);
+    return;
+  }
+
+  state.musicPlaying = true;
+  if (isCustom) {
+    if (ambientEngine) ambientEngine.stop();
+    await window.mybk.setMusicConfig(music);
+    await window.mybk.setMusicMuted(false);
+    await window.mybk.setMusicVolume(music.volume);
+  } else {
+    if (ambientEngine) {
+      ambientEngine.setVolume(music.volume);
+      ambientEngine.start();
+    }
+  }
+  applyMusicUI(music);
 }
 
 function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
@@ -722,6 +815,88 @@ function bindEvents() {
     el.wpCropStage.addEventListener('pointercancel', endDrag);
   }
 
+  // Background Music Controls (Ambient Lo-Fi + Spotify / YouTube Music)
+  if (el.btnMusicToggle) {
+    el.btnMusicToggle.addEventListener('click', () => toggleMusicPlayback());
+  }
+  if (el.btnMusicPlayModal) {
+    el.btnMusicPlayModal.addEventListener('click', () => toggleMusicPlayback());
+  }
+
+  const toggleMusicDrawer = async (forceState = null) => {
+    const nextOpen = forceState !== null ? Boolean(forceState) : !state.musicDrawerOpen;
+    state.musicDrawerOpen = nextOpen;
+    if (nextOpen && state.modalOpen) {
+      await closeSettingsModal();
+    }
+    await window.mybk.setMusicDrawer(nextOpen);
+    applyMusicUI(state.settings.music);
+  };
+
+  if (el.btnMusicDrawer) {
+    el.btnMusicDrawer.addEventListener('click', () => toggleMusicDrawer());
+  }
+  if (el.btnMusicOpenDrawer) {
+    el.btnMusicOpenDrawer.addEventListener('click', () => toggleMusicDrawer());
+  }
+
+  if (el.musicVolume) {
+    el.musicVolume.addEventListener('input', () => {
+      const vol = Number(el.musicVolume.value);
+      state.settings.music = { ...state.settings.music, volume: vol };
+      if (el.musicVolumeVal) el.musicVolumeVal.textContent = `${vol}%`;
+      if (ambientEngine) ambientEngine.setVolume(vol);
+    });
+    el.musicVolume.addEventListener('change', async () => {
+      const vol = Number(el.musicVolume.value);
+      const updated = await window.mybk.setMusicVolume(vol);
+      applyMusicUI(updated.music);
+    });
+  }
+
+  if (el.btnApplyMusicUrl) {
+    el.btnApplyMusicUrl.addEventListener('click', async () => {
+      const url = (el.inputMusicUrl.value || '').trim();
+      if (!url) {
+        showToast('Hãy dán link Spotify hoặc YouTube Music.', 'warning');
+        return;
+      }
+      if (ambientEngine) ambientEngine.stop();
+      const res = await window.mybk.setMusicConfig({
+        mode: 'custom',
+        customUrl: url,
+        volume: state.settings.music ? state.settings.music.volume : 18,
+      });
+      if (!res.ok) {
+        showToast(res.error || 'Link nhạc không hợp lệ.', 'error');
+        return;
+      }
+      state.musicPlaying = true;
+      applyMusicUI(res.settings.music);
+      showToast(`Đã tải ${res.provider} (âm lượng ${res.settings.music.volume}%)`, 'success');
+      await toggleMusicDrawer(true);
+    });
+  }
+
+  if (el.btnMusicDefault) {
+    el.btnMusicDefault.addEventListener('click', async () => {
+      state.musicDrawerOpen = false;
+      const res = await window.mybk.setMusicConfig({
+        mode: 'ambient',
+        customUrl: '',
+        volume: state.settings.music ? state.settings.music.volume : 18,
+      });
+      if (res.ok) {
+        applyMusicUI(res.settings.music);
+        if (state.musicPlaying && ambientEngine) {
+          ambientEngine.setVolume(res.settings.music.volume);
+          ambientEngine.start();
+        }
+        showToast('Đã chuyển về nhạc nền Lo-Fi mặc định.', 'info');
+      }
+    });
+  }
+
   el.toggleAutoLogin.addEventListener('change', async () => {
     const updated = await window.mybk.setAutoLogin(el.toggleAutoLogin.checked);
     state.settings.autoLogin = updated.autoLogin;
@@ -817,6 +992,9 @@ function bindEvents() {
 
 async function init() {
   examStudio = window.createExamStudio({ showToast });
+  if (typeof window.createAmbientMusicEngine === 'function') {
+    ambientEngine = window.createAmbientMusicEngine();
+  }
   bindEvents();
 
   const initial = await window.mybk.getInitialState();
@@ -829,6 +1007,10 @@ async function init() {
   applyThemeUI(state.settings.theme);
   applyDarkPresetUI(state.settings.darkPreset);
   applyWallpaperUI(state.settings.wallpaper);
+  applyMusicUI(state.settings.music);
+  if (ambientEngine && state.settings.music) {
+    ambientEngine.setVolume(state.settings.music.volume);
+  }
   applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
   applyMyBkExpandedUI(state.settings.mybkExpanded);
   applyZoomUI(state.settings.zoomFactor);
