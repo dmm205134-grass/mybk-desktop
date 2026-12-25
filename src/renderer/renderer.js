@@ -21,6 +21,16 @@ let state = {
   activeMode: 'portal', // 'portal' | 'exam'
   settings: {
     theme: 'dark',
+    darkPreset: 'vscode-agy',
+    wallpaper: {
+      enabled: false,
+      source: '',
+      posX: 50,
+      posY: 50,
+      zoom: 100,
+      dim: 55,
+      blur: 4,
+    },
     autoLogin: true,
     sidebarCollapsed: false,
     sidebarHidden: false,
@@ -38,6 +48,10 @@ let state = {
 let examStudio = null;
 
 const el = {
+  wallpaperLayer: document.getElementById('wallpaper-layer'),
+  wallpaperImg: document.getElementById('wallpaper-img'),
+  wallpaperScrim: document.getElementById('wallpaper-scrim'),
+  auroraBg: document.getElementById('aurora-bg'),
   sidebar: document.getElementById('sidebar'),
   sidebarEdgeTrigger: document.getElementById('sidebar-edge-trigger'),
   btnToggleSidebar: document.getElementById('btn-toggle-sidebar'),
@@ -71,6 +85,23 @@ const el = {
   modal: document.getElementById('settings-modal'),
   btnCloseModal: document.getElementById('btn-close-modal'),
   themeGrid: document.getElementById('theme-grid'),
+  darkPresetGrid: document.getElementById('dark-preset-grid'),
+  toggleWallpaper: document.getElementById('toggle-wallpaper'),
+  btnPickWallpaper: document.getElementById('btn-pick-wallpaper'),
+  inputWallpaperUrl: document.getElementById('input-wallpaper-url'),
+  btnApplyWpUrl: document.getElementById('btn-apply-wp-url'),
+  wpCropWrap: document.getElementById('wp-crop-wrap'),
+  wpCropStage: document.getElementById('wp-crop-stage'),
+  wpCropPreviewImg: document.getElementById('wp-crop-preview-img'),
+  wpCropScrim: document.getElementById('wp-crop-scrim'),
+  wpZoom: document.getElementById('wp-zoom'),
+  wpZoomVal: document.getElementById('wp-zoom-val'),
+  wpDim: document.getElementById('wp-dim'),
+  wpDimVal: document.getElementById('wp-dim-val'),
+  wpBlur: document.getElementById('wp-blur'),
+  wpBlurVal: document.getElementById('wp-blur-val'),
+  btnWpAutofit: document.getElementById('btn-wp-autofit'),
+  btnWpClear: document.getElementById('btn-wp-clear'),
   toggleAutoLogin: document.getElementById('toggle-autologin'),
   credentialsForm: document.getElementById('credentials-form'),
   inputUsername: document.getElementById('input-username'),
@@ -253,6 +284,78 @@ function applyThemeUI(theme) {
   }
 }
 
+function applyDarkPresetUI(preset) {
+  state.settings.darkPreset = preset || 'vscode-agy';
+  document.documentElement.setAttribute('data-dark-preset', state.settings.darkPreset);
+  if (el.darkPresetGrid) {
+    for (const btn of el.darkPresetGrid.querySelectorAll('.preset-option')) {
+      btn.classList.toggle('active', btn.dataset.presetValue === state.settings.darkPreset);
+    }
+  }
+}
+
+function applyWallpaperUI(wp) {
+  const safeWp = {
+    enabled: false,
+    source: '',
+    posX: 50,
+    posY: 50,
+    zoom: 100,
+    dim: 55,
+    blur: 4,
+    ...(wp || {}),
+  };
+  state.settings.wallpaper = safeWp;
+
+  const isActive = Boolean(safeWp.enabled && safeWp.source);
+  if (el.wallpaperLayer) {
+    el.wallpaperLayer.classList.toggle('hidden', !isActive);
+  }
+  if (el.auroraBg) {
+    el.auroraBg.classList.toggle('hidden', isActive);
+  }
+
+  const objPos = `${safeWp.posX}% ${safeWp.posY}%`;
+  const scaleTransform = `scale(${(safeWp.zoom / 100).toFixed(2)})`;
+  const blurFilter = safeWp.blur > 0 ? `blur(${safeWp.blur}px)` : 'none';
+  const scrimBg = `rgba(8, 10, 15, ${(safeWp.dim / 100).toFixed(2)})`;
+
+  if (isActive && el.wallpaperImg) {
+    if (el.wallpaperImg.src !== safeWp.source) {
+      el.wallpaperImg.src = safeWp.source;
+    }
+    el.wallpaperImg.style.objectPosition = objPos;
+    el.wallpaperImg.style.transform = scaleTransform;
+    el.wallpaperImg.style.filter = blurFilter;
+    if (el.wallpaperScrim) el.wallpaperScrim.style.background = scrimBg;
+  }
+
+  // Sync Settings modal controls
+  if (el.toggleWallpaper) el.toggleWallpaper.checked = isActive;
+  if (el.inputWallpaperUrl && /^https?:\/\//i.test(safeWp.source)) {
+    el.inputWallpaperUrl.value = safeWp.source;
+  }
+  if (el.wpCropWrap) {
+    el.wpCropWrap.classList.toggle('hidden', !safeWp.source);
+  }
+  if (safeWp.source && el.wpCropPreviewImg) {
+    if (el.wpCropPreviewImg.src !== safeWp.source) {
+      el.wpCropPreviewImg.src = safeWp.source;
+    }
+    el.wpCropPreviewImg.style.objectPosition = objPos;
+    el.wpCropPreviewImg.style.transform = scaleTransform;
+    el.wpCropPreviewImg.style.filter = blurFilter;
+    if (el.wpCropScrim) el.wpCropScrim.style.background = scrimBg;
+  }
+
+  if (el.wpZoom) el.wpZoom.value = String(safeWp.zoom);
+  if (el.wpZoomVal) el.wpZoomVal.textContent = `${safeWp.zoom}%`;
+  if (el.wpDim) el.wpDim.value = String(safeWp.dim);
+  if (el.wpDimVal) el.wpDimVal.textContent = `${safeWp.dim}%`;
+  if (el.wpBlur) el.wpBlur.value = String(safeWp.blur);
+  if (el.wpBlurVal) el.wpBlurVal.textContent = `${safeWp.blur}px`;
+}
+
 function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
   state.settings.sidebarCollapsed = Boolean(collapsed);
   state.settings.sidebarHidden = Boolean(hidden);
@@ -413,6 +516,141 @@ function bindEvents() {
     });
   }
 
+  // 3 Default Dark Presets
+  if (el.darkPresetGrid) {
+    for (const btn of el.darkPresetGrid.querySelectorAll('.preset-option')) {
+      btn.addEventListener('click', async () => {
+        const updated = await window.mybk.setDarkPreset(btn.dataset.presetValue);
+        applyDarkPresetUI(updated.darkPreset);
+        if (state.settings.wallpaper && state.settings.wallpaper.enabled) {
+          const wpOff = await window.mybk.setWallpaper({ enabled: false });
+          applyWallpaperUI(wpOff.wallpaper);
+        }
+        showToast('Đã đổi nền tối mặc định!', 'info');
+      });
+    }
+  }
+
+  // Custom Wallpaper & Interactive Crop Studio
+  const saveWallpaperPatch = async (patch) => {
+    const next = { ...state.settings.wallpaper, ...patch };
+    applyWallpaperUI(next);
+    const updated = await window.mybk.setWallpaper(next);
+    applyWallpaperUI(updated.wallpaper);
+  };
+
+  if (el.toggleWallpaper) {
+    el.toggleWallpaper.addEventListener('change', async () => {
+      if (el.toggleWallpaper.checked && !state.settings.wallpaper.source) {
+        el.toggleWallpaper.checked = false;
+        showToast('Hãy chọn ảnh từ máy hoặc dán link ảnh trước nhé!', 'warning');
+        return;
+      }
+      await saveWallpaperPatch({ enabled: el.toggleWallpaper.checked });
+    });
+  }
+
+  if (el.btnPickWallpaper) {
+    el.btnPickWallpaper.addEventListener('click', async () => {
+      const res = await window.mybk.pickWallpaperFile();
+      if (!res.canceled && res.url) {
+        if (el.inputWallpaperUrl) el.inputWallpaperUrl.value = '';
+        await saveWallpaperPatch({ enabled: true, source: res.url, posX: 50, posY: 50, zoom: 100 });
+        showToast(`Đã đặt ảnh nền: ${res.name}`, 'success');
+      }
+    });
+  }
+
+  if (el.btnApplyWpUrl) {
+    el.btnApplyWpUrl.addEventListener('click', async () => {
+      const url = (el.inputWallpaperUrl.value || '').trim();
+      if (!/^https?:\/\/.+/i.test(url)) {
+        showToast('Vui lòng dán đường dẫn ảnh hợp lệ (bắt đầu bằng https:// hoặc http://).', 'warning');
+        return;
+      }
+      await saveWallpaperPatch({ enabled: true, source: url, posX: 50, posY: 50, zoom: 100 });
+      showToast('Đã áp dụng hình nền từ link mạng!', 'success');
+    });
+  }
+
+  if (el.wpZoom) {
+    el.wpZoom.addEventListener('input', () => {
+      applyWallpaperUI({ ...state.settings.wallpaper, zoom: Number(el.wpZoom.value) });
+    });
+    el.wpZoom.addEventListener('change', () => saveWallpaperPatch({ zoom: Number(el.wpZoom.value) }));
+  }
+
+  if (el.wpDim) {
+    el.wpDim.addEventListener('input', () => {
+      applyWallpaperUI({ ...state.settings.wallpaper, dim: Number(el.wpDim.value) });
+    });
+    el.wpDim.addEventListener('change', () => saveWallpaperPatch({ dim: Number(el.wpDim.value) }));
+  }
+
+  if (el.wpBlur) {
+    el.wpBlur.addEventListener('input', () => {
+      applyWallpaperUI({ ...state.settings.wallpaper, blur: Number(el.wpBlur.value) });
+    });
+    el.wpBlur.addEventListener('change', () => saveWallpaperPatch({ blur: Number(el.wpBlur.value) }));
+  }
+
+  if (el.btnWpAutofit) {
+    el.btnWpAutofit.addEventListener('click', () => {
+      saveWallpaperPatch({ posX: 50, posY: 50, zoom: 100 });
+      showToast('Đã tự căn giữa vừa khung hình!', 'info');
+    });
+  }
+
+  if (el.btnWpClear) {
+    el.btnWpClear.addEventListener('click', async () => {
+      if (el.inputWallpaperUrl) el.inputWallpaperUrl.value = '';
+      await saveWallpaperPatch({ enabled: false, source: '', posX: 50, posY: 50, zoom: 100 });
+      showToast('Đã gỡ ảnh nền, quay lại nền tối mặc định.', 'info');
+    });
+  }
+
+  // Interactive Drag-to-Crop inside preview box
+  if (el.wpCropStage) {
+    let dragging = false;
+    let startX = 0;
+    let startY = 0;
+    let originPosX = 50;
+    let originPosY = 50;
+
+    el.wpCropStage.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !state.settings.wallpaper.source) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      originPosX = state.settings.wallpaper.posX;
+      originPosY = state.settings.wallpaper.posY;
+      el.wpCropStage.setPointerCapture(e.pointerId);
+      el.wpCropStage.classList.add('dragging');
+    });
+
+    el.wpCropStage.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = el.wpCropStage.getBoundingClientRect();
+      const dxPct = ((e.clientX - startX) / Math.max(1, rect.width)) * 100;
+      const dyPct = ((e.clientY - startY) / Math.max(1, rect.height)) * 100;
+      const posX = Math.round(Math.min(100, Math.max(0, originPosX - dxPct)));
+      const posY = Math.round(Math.min(100, Math.max(0, originPosY - dyPct)));
+      applyWallpaperUI({ ...state.settings.wallpaper, posX, posY });
+    });
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      el.wpCropStage.classList.remove('dragging');
+      saveWallpaperPatch({
+        posX: state.settings.wallpaper.posX,
+        posY: state.settings.wallpaper.posY,
+      });
+    };
+    el.wpCropStage.addEventListener('pointerup', endDrag);
+    el.wpCropStage.addEventListener('pointercancel', endDrag);
+  }
+
   el.toggleAutoLogin.addEventListener('change', async () => {
     const updated = await window.mybk.setAutoLogin(el.toggleAutoLogin.checked);
     state.settings.autoLogin = updated.autoLogin;
@@ -518,6 +756,8 @@ async function init() {
 
   renderPortalsOnce();
   applyThemeUI(state.settings.theme);
+  applyDarkPresetUI(state.settings.darkPreset);
+  applyWallpaperUI(state.settings.wallpaper);
   applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
   applyMyBkExpandedUI(state.settings.mybkExpanded);
   applyZoomUI(state.settings.zoomFactor);

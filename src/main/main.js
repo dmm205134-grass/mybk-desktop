@@ -597,6 +597,37 @@ function registerIpcHandlers() {
     return currentSettings;
   });
 
+  ipcMain.handle('settings:set-dark-preset', async (_event, darkPreset) => {
+    currentSettings = settingsStore.save({ darkPreset });
+    await applyThemeToAllViews();
+    return currentSettings;
+  });
+
+  ipcMain.handle('settings:pick-wallpaper', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn ảnh nền (JPG, PNG, WEBP, GIF...)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Hình ảnh', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
+      ],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return { canceled: true };
+    }
+    const srcPath = res.filePaths[0];
+    const fs = require('fs');
+    const ext = path.extname(srcPath).toLowerCase() || '.png';
+    const destPath = path.join(app.getPath('userData'), `custom-wallpaper${ext}`);
+    fs.copyFileSync(srcPath, destPath);
+    const fileUrl = `file:///${destPath.replace(/\\/g, '/')}?t=${Date.now()}`;
+    return { canceled: false, url: fileUrl, name: path.basename(srcPath) };
+  });
+
+  ipcMain.handle('settings:set-wallpaper', (_event, wallpaper) => {
+    currentSettings = settingsStore.save({ wallpaper });
+    return currentSettings;
+  });
+
   ipcMain.handle('settings:set-sidebar-collapsed', (_event, collapsed) => {
     currentSettings = settingsStore.save({ sidebarCollapsed: Boolean(collapsed) });
     animateSidebarBounds();

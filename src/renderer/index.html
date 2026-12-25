@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="vi" data-theme="dark">
+<html lang="vi" data-theme="dark" data-dark-preset="vscode-agy">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; script-src 'self' https://cdn.jsdelivr.net; img-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; script-src 'self' https://cdn.jsdelivr.net; img-src 'self' data: https: http: file:;" />
   <title>MyBK Desktop</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,7 +15,12 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="aurora-bg" aria-hidden="true">
+  <div class="wallpaper-layer hidden" id="wallpaper-layer" aria-hidden="true">
+    <img id="wallpaper-img" alt="" />
+    <div class="wallpaper-scrim" id="wallpaper-scrim"></div>
+  </div>
+
+  <div class="aurora-bg" id="aurora-bg" aria-hidden="true">
     <span class="aurora-orb orb-1"></span>
     <span class="aurora-orb orb-2"></span>
     <span class="aurora-orb orb-3"></span>
@@ -295,23 +300,93 @@
       <div class="modal-body">
         <!-- Theme Picker -->
         <section class="setting-group">
-          <h3>Giao diện trang web</h3>
+          <h3>Giao diện chính</h3>
           <div class="theme-grid" id="theme-grid">
             <button class="theme-option" data-theme-value="dark">
               <span class="theme-preview preview-dark"></span>
-              <span class="theme-name">Tối hiện đại</span>
-              <span class="theme-desc">Dịu mắt ban đêm</span>
+              <span class="theme-name">Tối (VS Code × AGY)</span>
+              <span class="theme-desc">Sang trọng, dịu mắt</span>
             </button>
             <button class="theme-option" data-theme-value="light">
               <span class="theme-preview preview-light"></span>
-              <span class="theme-name">Sáng tối giản</span>
-              <span class="theme-desc">Gọn gàng, tinh tế</span>
+              <span class="theme-name">Sáng dịu</span>
+              <span class="theme-desc">Dìm màu, không chói</span>
             </button>
             <button class="theme-option" data-theme-value="original">
               <span class="theme-preview preview-original"></span>
               <span class="theme-name">Bản gốc</span>
-              <span class="theme-desc">Không đổi CSS</span>
+              <span class="theme-desc">Giữ CSS web trường</span>
             </button>
+          </div>
+        </section>
+
+        <!-- 3 Default Dark Presets -->
+        <section class="setting-group">
+          <h3>3 nền tối mặc định (khi không dùng ảnh nền)</h3>
+          <div class="theme-grid" id="dark-preset-grid">
+            <button type="button" class="preset-option" data-preset-value="vscode-agy">
+              <span class="theme-preview preview-preset-vscode"></span>
+              <span class="theme-name">VS Code × AGY</span>
+              <span class="theme-desc">Than chì + ánh xanh tinh tế</span>
+            </button>
+            <button type="button" class="preset-option" data-preset-value="aurora">
+              <span class="theme-preview preview-preset-aurora"></span>
+              <span class="theme-name">Midnight Aurora</span>
+              <span class="theme-desc">Xanh đêm cực quang</span>
+            </button>
+            <button type="button" class="preset-option" data-preset-value="carbon">
+              <span class="theme-preview preview-preset-carbon"></span>
+              <span class="theme-name">Obsidian Carbon</span>
+              <span class="theme-desc">Đen sâu tối giản OLED</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Custom Wallpaper & Interactive Crop Studio -->
+        <section class="setting-group wallpaper-studio">
+          <div class="row-between">
+            <div>
+              <h3>Hình nền tùy chỉnh & Tự căn khung (Crop)</h3>
+              <p class="muted">Dùng ảnh trên máy hoặc dán link ảnh bất kỳ — kéo chuột trong khung để căn góc đẹp nhất</p>
+            </div>
+            <label class="switch" title="Bật / Tắt hình nền tùy chỉnh">
+              <input type="checkbox" id="toggle-wallpaper" />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="wp-source-row">
+            <button type="button" id="btn-pick-wallpaper" class="secondary-btn">🖼️ Chọn ảnh từ máy</button>
+            <input type="url" id="input-wallpaper-url" placeholder="Hoặc dán link ảnh bất kỳ (https://...)" autocomplete="off" />
+            <button type="button" id="btn-apply-wp-url" class="primary-btn">Áp dụng</button>
+          </div>
+
+          <div class="wp-crop-wrap hidden" id="wp-crop-wrap">
+            <div class="wp-crop-stage" id="wp-crop-stage" title="Giữ và kéo chuột để di chuyển vị trí crop">
+              <img id="wp-crop-preview-img" alt="Preview" draggable="false" />
+              <div class="wp-crop-scrim" id="wp-crop-scrim"></div>
+              <span class="wp-crop-hint">✋ Kéo ảnh để căn khung 16:9</span>
+            </div>
+
+            <div class="wp-sliders">
+              <label class="wp-slider-item">
+                <span>Phóng to (Crop) <strong id="wp-zoom-val">100%</strong></span>
+                <input type="range" id="wp-zoom" min="100" max="200" step="2" value="100" />
+              </label>
+              <label class="wp-slider-item">
+                <span>Độ tối phủ <strong id="wp-dim-val">55%</strong></span>
+                <input type="range" id="wp-dim" min="0" max="85" step="1" value="55" />
+              </label>
+              <label class="wp-slider-item">
+                <span>Độ mờ nền <strong id="wp-blur-val">4px</strong></span>
+                <input type="range" id="wp-blur" min="0" max="20" step="1" value="4" />
+              </label>
+            </div>
+
+            <div class="wp-actions">
+              <button type="button" id="btn-wp-autofit" class="secondary-btn">✨ Tự căn giữa chuẩn</button>
+              <button type="button" id="btn-wp-clear" class="danger-ghost-btn">Xóa ảnh nền</button>
+            </div>
           </div>
         </section>
 

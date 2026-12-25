@@ -8,6 +8,9 @@ contextBridge.exposeInMainWorld('mybk', {
   openExternal: () => ipcRenderer.invoke('nav:open-external'),
 
   setTheme: (theme) => ipcRenderer.invoke('settings:set-theme', theme),
+  setDarkPreset: (preset) => ipcRenderer.invoke('settings:set-dark-preset', preset),
+  pickWallpaperFile: () => ipcRenderer.invoke('settings:pick-wallpaper'),
+  setWallpaper: (wallpaper) => ipcRenderer.invoke('settings:set-wallpaper', wallpaper),
   setSidebarCollapsed: (collapsed) => ipcRenderer.invoke('settings:set-sidebar-collapsed', collapsed),
   setSidebarHidden: (hidden) => ipcRenderer.invoke('settings:set-sidebar-hidden', hidden),
   setSidebarPeek: (peeking) => ipcRenderer.invoke('settings:set-sidebar-peek', peeking),

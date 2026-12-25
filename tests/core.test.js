@@ -60,6 +60,30 @@ test('settings store loads defaults, saves updates, and sanitizes invalid values
   const sanitized = store.save({ theme: 'invalid-theme', zoomFactor: 0.1 });
   assert.equal(sanitized.theme, DEFAULT_SETTINGS.theme);
   assert.equal(sanitized.zoomFactor, 0.7);
+
+  const presetAndWallpaper = store.save({
+    darkPreset: 'carbon',
+    wallpaper: {
+      enabled: true,
+      source: 'https://example.com/wall.jpg',
+      posX: 150, // clamp to 100
+      posY: -20, // clamp to 0
+      zoom: 350, // clamp to 200
+      dim: 120,  // clamp to 85
+      blur: 40,  // clamp to 24
+    },
+  });
+  assert.equal(presetAndWallpaper.darkPreset, 'carbon');
+  assert.equal(presetAndWallpaper.wallpaper.enabled, true);
+  assert.equal(presetAndWallpaper.wallpaper.source, 'https://example.com/wall.jpg');
+  assert.equal(presetAndWallpaper.wallpaper.posX, 100);
+  assert.equal(presetAndWallpaper.wallpaper.posY, 0);
+  assert.equal(presetAndWallpaper.wallpaper.zoom, 200);
+  assert.equal(presetAndWallpaper.wallpaper.dim, 85);
+  assert.equal(presetAndWallpaper.wallpaper.blur, 24);
+
+  const invalidPreset = store.save({ darkPreset: 'unknown-preset' });
+  assert.equal(invalidPreset.darkPreset, 'vscode-agy');
 });
 
 test('credential vault encrypts via safeStorage and never writes plaintext to disk', () => {

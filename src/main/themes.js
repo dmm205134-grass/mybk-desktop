@@ -91,16 +91,16 @@ const COMMON_POLISH_CSS = `
 const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   :root {
     color-scheme: dark;
-    --mybk-bg: #0b1120;
-    --mybk-surface: #111827;
-    --mybk-elevated: #1e293b;
-    --mybk-border: rgba(148, 163, 184, 0.18);
-    --mybk-text: #e2e8f0;
-    --mybk-text-strong: #f8fafc;
-    --mybk-muted: #94a3b8;
-    --mybk-accent: #38bdf8;
-    --mybk-accent-hover: #7dd3fc;
-    --mybk-accent-bg: #0284c7;
+    --mybk-bg: #121317;
+    --mybk-surface: #181a20;
+    --mybk-elevated: #22252e;
+    --mybk-border: rgba(255, 255, 255, 0.1);
+    --mybk-text: #d4d8e2;
+    --mybk-text-strong: #f1f5f9;
+    --mybk-muted: #8b94a6;
+    --mybk-accent: #58a6ff;
+    --mybk-accent-hover: #79c0ff;
+    --mybk-accent-bg: #1f6feb;
   }
 
   ${COMMON_POLISH_CSS}
@@ -260,14 +260,14 @@ const DARK_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
 const LIGHT_THEME_CSS = `${GOOGLE_FONTS_IMPORT}
   :root {
     color-scheme: light;
-    --mybk-bg: #f4f7fb;
-    --mybk-surface: #ffffff;
-    --mybk-elevated: #f8fafc;
-    --mybk-border: rgba(15, 23, 42, 0.09);
-    --mybk-text: #1e293b;
-    --mybk-text-strong: #0f172a;
-    --mybk-muted: #64748b;
-    --mybk-accent: #0284c7;
+    --mybk-bg: #dfe5ec;
+    --mybk-surface: #e9eef4;
+    --mybk-elevated: #eff3f8;
+    --mybk-border: rgba(15, 23, 42, 0.11);
+    --mybk-text: #273244;
+    --mybk-text-strong: #131c2b;
+    --mybk-muted: #5c6a7e;
+    --mybk-accent: #0369a1;
   }
 
   ${COMMON_POLISH_CSS}

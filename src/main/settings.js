@@ -3,6 +3,16 @@ const path = require('path');
 
 const DEFAULT_SETTINGS = Object.freeze({
   theme: 'dark', // 'dark' | 'light' | 'original'
+  darkPreset: 'vscode-agy', // 'vscode-agy' | 'aurora' | 'carbon'
+  wallpaper: {
+    enabled: false,
+    source: '', // local file data/path or https:// URL
+    posX: 50,   // 0..100 (%)
+    posY: 50,   // 0..100 (%)
+    zoom: 100,  // 100..200 (%)
+    dim: 55,    // 0..85 (%) dark overlay for readability
+    blur: 4,    // 0..24 (px)
+  },
   autoLogin: true,
   sidebarCollapsed: false,
   sidebarHidden: false,
@@ -16,21 +26,35 @@ const DEFAULT_SETTINGS = Object.freeze({
 });
 
 const VALID_THEMES = new Set(['dark', 'light', 'original']);
+const VALID_DARK_PRESETS = new Set(['vscode-agy', 'aurora', 'carbon']);
 
 function createSettingsStore(baseDir) {
   const filePath = path.join(baseDir, 'settings.json');
 
+  function makeDefaults() {
+    return {
+      ...DEFAULT_SETTINGS,
+      wallpaper: { ...DEFAULT_SETTINGS.wallpaper },
+      windowBounds: { ...DEFAULT_SETTINGS.windowBounds },
+    };
+  }
+
   function load() {
     try {
       if (!fs.existsSync(filePath)) {
-        return { ...DEFAULT_SETTINGS, windowBounds: { ...DEFAULT_SETTINGS.windowBounds } };
+        return makeDefaults();
       }
       const raw = fs.readFileSync(filePath, 'utf8');
       const parsed = JSON.parse(raw);
       return sanitize(parsed);
     } catch {
-      return { ...DEFAULT_SETTINGS, windowBounds: { ...DEFAULT_SETTINGS.windowBounds } };
+      return makeDefaults();
     }
+  }
+
+  function clamp(val, min, max, fallback) {
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
   }
 
   function sanitize(input) {
@@ -42,6 +66,23 @@ function createSettingsStore(baseDir) {
     if (!VALID_THEMES.has(merged.theme)) {
       merged.theme = DEFAULT_SETTINGS.theme;
     }
+    if (!VALID_DARK_PRESETS.has(merged.darkPreset)) {
+      merged.darkPreset = DEFAULT_SETTINGS.darkPreset;
+    }
+
+    const wp = merged.wallpaper && typeof merged.wallpaper === 'object'
+      ? merged.wallpaper
+      : DEFAULT_SETTINGS.wallpaper;
+    merged.wallpaper = {
+      enabled: Boolean(wp.enabled && wp.source),
+      source: typeof wp.source === 'string' ? wp.source.trim() : '',
+      posX: clamp(wp.posX, 0, 100, 50),
+      posY: clamp(wp.posY, 0, 100, 50),
+      zoom: clamp(wp.zoom, 100, 200, 100),
+      dim: clamp(wp.dim, 0, 85, 55),
+      blur: clamp(wp.blur, 0, 24, 4),
+    };
+
     merged.autoLogin = Boolean(merged.autoLogin);
     merged.sidebarCollapsed = Boolean(merged.sidebarCollapsed);
     merged.sidebarHidden = Boolean(merged.sidebarHidden);
@@ -50,15 +91,14 @@ function createSettingsStore(baseDir) {
       merged.lastTab = DEFAULT_SETTINGS.lastTab;
     }
 
-    const zoom = Number(merged.zoomFactor);
-    merged.zoomFactor = Number.isFinite(zoom) ? Math.min(1.5, Math.max(0.7, zoom)) : 1.0;
+    merged.zoomFactor = clamp(merged.zoomFactor, 0.7, 1.5, 1.0);
 
     const bounds = merged.windowBounds && typeof merged.windowBounds === 'object'
       ? merged.windowBounds
       : DEFAULT_SETTINGS.windowBounds;
     merged.windowBounds = {
-      width: Math.max(900, Math.min(3840, Number(bounds.width) || DEFAULT_SETTINGS.windowBounds.width)),
-      height: Math.max(620, Math.min(2160, Number(bounds.height) || DEFAULT_SETTINGS.windowBounds.height)),
+      width: clamp(bounds.width, 900, 3840, DEFAULT_SETTINGS.windowBounds.width),
+      height: clamp(bounds.height, 620, 2160, DEFAULT_SETTINGS.windowBounds.height),
     };
 
     return merged;
@@ -69,6 +109,9 @@ function createSettingsStore(baseDir) {
     const next = sanitize({
       ...current,
       ...partial,
+      wallpaper: partial && partial.wallpaper
+        ? { ...current.wallpaper, ...partial.wallpaper }
+        : current.wallpaper,
       windowBounds: partial && partial.windowBounds
         ? { ...current.windowBounds, ...partial.windowBounds }
         : current.windowBounds,

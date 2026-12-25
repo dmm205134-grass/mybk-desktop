@@ -41,19 +41,23 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.3.0
-          name: MyBK Desktop v2.3.0 — Tách Trắc nghiệm / Tự luận, Chép code đầy đủ & Ghim đồng hồ (Windows)
+          tag_name: v2.4.0
+          name: MyBK Desktop v2.4.0 — Hình nền tùy chỉnh & Crop, 3 nền tối VS Code × Antigravity, Nền sáng dịu mắt & Sửa cuộn Thi thử (Windows)
           body: |
-            ## MyBK Desktop v2.3.0 cho Windows 10/11
+            ## MyBK Desktop v2.4.0 cho Windows 10/11
 
-            ### Điểm mới ở bản v2.3.0
-            - **Chép đầy đủ 100% code trong câu hỏi tự luận**: tăng `maxOutputTokens: 65536` và bắt buộc AI giữ nguyên văn từng dòng chương trình C/C++/Verilog/Python (không còn bị tóm tắt mất code ở câu phân tích lỗi).
-            - **Tách riêng Trắc nghiệm (MCQ) và Tự luận (Written)**: có tab lọc `Tất cả · Trắc nghiệm · Tự luận`, tiêu đề phân khu Phần I / Phần II rõ ràng, và chia 2 mục riêng ngay trong bảng danh sách câu hỏi bên phải.
-            - **Cố định đồng hồ đếm ngược & nút Nộp bài 100%**: sửa triệt để lỗi cuộn mất thanh đồng hồ/nút nộp bài khi bấm chọn câu hỏi trong danh sách.
+            ### Điểm mới ở bản v2.4.0
+            - **Sửa triệt để lỗi không cuộn xuống được trong Thi thử AI**: thu gọn thanh chọn môn (57 môn khi bấm `Tất cả`) vào vùng cuộn riêng gọn gàng để phần nhập đề và danh sách đề thi luôn hiển thị rộng rãi, cuộn mượt.
+            - **Hình nền tùy chỉnh + Studio tự Crop trong Cài đặt**: chọn ảnh trực tiếp từ máy tính **hoặc dán bất kỳ link ảnh (URL) nào trên mạng**, kéo chuột trực tiếp trên khung 16:9 để căn vị trí, phóng to/thu nhỏ, làm tối, làm mờ, và nút **Tự căn khung (Auto-Fit)**.
+            - **3 giao diện Nền tối mặc định**:
+              - **VS Code × Antigravity** *(Mặc định)*: than chì trung tính pha ánh xanh slate-indigo hiện đại, cực dịu mắt.
+              - **Midnight Aurora**: xanh đêm sâu cùng quầng sáng cực quang.
+              - **Obsidian Carbon**: đen tuyền tối giản chuẩn màn hình OLED.
+            - **Nền sáng dịu mắt (dìm màu)**: giảm độ chói trắng gắt sang tông xám-xanh slate êm mắt hơn khi học lâu.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.2.3.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-2.3.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.2.4.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-2.4.0.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe
