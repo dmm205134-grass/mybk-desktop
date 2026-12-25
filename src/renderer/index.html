@@ -65,6 +65,20 @@
       </div>
 
       <div class="titlebar-right">
+        <button id="btn-update-pill" class="pill-btn update-pill hidden" title="Tải và cài đặt phiên bản mới">
+          <span id="update-pill-text">Cập nhật</span>
+        </button>
+
+        <div class="pomo-controls">
+          <button id="btn-pomo-toggle" class="pill-btn pomo-pill" title="Pomodoro 25p — Bấm để chạy/dừng, chuột phải để đổi Nghỉ/Học">
+            <span>🍅</span>
+            <span id="pomo-label">25:00</span>
+          </button>
+          <button id="btn-pomo-reset" class="mini-music-btn" title="Đặt lại Pomodoro">
+            <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><polyline points="3 3 3 8 8 8" /></svg>
+          </button>
+        </div>
+
         <div class="music-bar-controls" id="music-bar-controls">
           <button id="btn-music-prev" class="mini-music-btn" title="Bài trước">
             <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" /><line x1="5" y1="19" x2="5" y2="5" /></svg>
@@ -84,6 +98,15 @@
             <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" /></svg>
           </button>
         </div>
+
+        <button id="btn-split-toggle" class="icon-btn" title="Chia đôi màn hình (Ghi chú / Cổng thứ 2)">
+          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="12" y1="4" x2="12" y2="20" /></svg>
+        </button>
+
+        <button id="btn-downloads" class="icon-btn dl-icon-btn" title="Tệp đã tải xuống">
+          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+          <span class="dl-badge-dot hidden" id="downloads-dot"></span>
+        </button>
 
         <button id="btn-theme" class="pill-btn" title="Đổi giao diện (Ctrl+Shift+T)">
           <span id="theme-icon">🌙</span>
@@ -224,7 +247,7 @@
 
           <!-- View 1: Subject Library & Upload -->
           <div class="exam-view" id="exam-library-view">
-            <div class="exam-upload-card">
+            <div class="exam-upload-card" id="exam-upload-card">
               <div class="upload-header">
                 <h3>Tạo đề thi mới</h3>
                 <select id="select-upload-subject" class="upload-subject-select" title="Chọn môn">
@@ -234,7 +257,7 @@
 
               <div class="upload-controls">
                 <input type="text" id="input-exam-title" placeholder="Tên đề thi (tùy chọn)" />
-                <button type="button" id="btn-pick-files" class="secondary-btn">📎 Chọn file</button>
+                <button type="button" id="btn-pick-files" class="secondary-btn">📎 Chọn / Kéo thả file</button>
               </div>
 
               <div class="selected-files-list" id="selected-files-list"></div>
@@ -249,7 +272,10 @@
 
             <div class="exam-list-header">
               <h3 id="exam-list-heading">Đề thi đã lưu</h3>
-              <span class="muted" id="exam-list-count">0 đề</span>
+              <div class="exam-list-header-right">
+                <button type="button" id="btn-review-mistakes" class="secondary-btn small-btn hidden">🧠 Ôn câu sai</button>
+                <span class="muted" id="exam-list-count">0 đề</span>
+              </div>
             </div>
             <div class="exam-grid" id="exam-grid"></div>
           </div>
@@ -263,6 +289,7 @@
               </div>
               <div class="runner-category-tabs" id="runner-category-tabs"></div>
               <div class="runner-actions">
+                <button type="button" id="btn-toggle-calc" class="secondary-btn small-btn" title="Mở Nháp & Máy tính khoa học">🧮 Nháp & Tính</button>
                 <div class="timer-pill" id="runner-timer">60:00</div>
                 <button type="button" id="btn-submit-exam" class="primary-btn">✨ Nộp bài & AI Tự Giải</button>
                 <button type="button" id="btn-exit-runner" class="ghost-btn">Thoát</button>
@@ -288,12 +315,101 @@
             <div class="result-banner" id="result-banner"></div>
             <div class="result-actions-bar">
               <button type="button" id="btn-retake-exam" class="primary-btn">🔄 Làm lại đề này</button>
+              <button type="button" id="btn-export-pdf" class="secondary-btn">📄 Xuất PDF</button>
               <button type="button" id="btn-back-library" class="secondary-btn">← Quay lại danh sách môn</button>
             </div>
             <div class="solutions-list" id="solutions-list"></div>
           </div>
         </section>
+
+        <!-- Split View Draggable Divider & Right Pane (Notes or 2nd MyBK Portal) -->
+        <div class="split-resizer hidden" id="split-resizer" title="Kéo để đổi tỷ lệ chia đôi"></div>
+        <aside class="split-pane hidden" id="split-pane">
+          <div class="split-header">
+            <div class="split-header-left">
+              <select id="split-type-select" class="split-select" title="Chế độ khung phải">
+                <option value="notes">📝 Ghi chú</option>
+                <option value="portal">🏛️ Cổng MyBK</option>
+              </select>
+              <select id="split-subject-select" class="split-select" title="Chọn môn ghi chú"></select>
+              <select id="split-portal-select" class="split-select hidden" title="Chọn cổng thứ 2"></select>
+            </div>
+            <div class="split-header-right">
+              <span class="notes-saved-status" id="notes-saved-status"></span>
+              <button type="button" id="btn-note-mode-toggle" class="ghost-btn small-btn">👁️ Xem</button>
+              <button type="button" id="btn-close-split" class="icon-btn" title="Đóng chia đôi">
+                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="notes-editor-wrap" id="notes-editor-wrap">
+            <textarea id="notes-textarea" class="notes-textarea" placeholder="Ghi chú bài giảng, công thức Toán ($E=mc^2$), hoặc code (```c ... ```)..."></textarea>
+            <div id="notes-preview" class="notes-preview hidden"></div>
+          </div>
+        </aside>
+
+        <!-- Floating Scientific Calculator & Scratchpad (for Exam Runner) -->
+        <aside class="exam-calc-panel hidden" id="exam-calc-panel">
+          <div class="calc-header">
+            <strong>🧮 Máy tính & Nháp</strong>
+            <button type="button" id="btn-close-calc" class="icon-btn" title="Đóng">
+              <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+            </button>
+          </div>
+          <div class="calc-display">
+            <input type="text" id="calc-expr-input" placeholder="VD: sqrt(2^2 + 3^2) * sin(pi/6)" autocomplete="off" />
+            <div class="calc-result" id="calc-result-out"></div>
+          </div>
+          <div class="calc-btn-grid" id="calc-btn-grid">
+            <button type="button" data-calc="sin(">sin</button>
+            <button type="button" data-calc="cos(">cos</button>
+            <button type="button" data-calc="tan(">tan</button>
+            <button type="button" data-calc="sqrt(">√</button>
+            <button type="button" data-calc="log(">log</button>
+            <button type="button" data-calc="ln(">ln</button>
+            <button type="button" data-calc="pi">π</button>
+            <button type="button" data-calc="^">^</button>
+            <button type="button" data-calc="(">(</button>
+            <button type="button" data-calc=")">)</button>
+            <button type="button" data-calc="BACK">⌫</button>
+            <button type="button" data-calc="C" class="calc-clear">C</button>
+            <button type="button" data-calc="7">7</button>
+            <button type="button" data-calc="8">8</button>
+            <button type="button" data-calc="9">9</button>
+            <button type="button" data-calc="/">÷</button>
+            <button type="button" data-calc="4">4</button>
+            <button type="button" data-calc="5">5</button>
+            <button type="button" data-calc="6">6</button>
+            <button type="button" data-calc="*">×</button>
+            <button type="button" data-calc="1">1</button>
+            <button type="button" data-calc="2">2</button>
+            <button type="button" data-calc="3">3</button>
+            <button type="button" data-calc="-">−</button>
+            <button type="button" data-calc="0">0</button>
+            <button type="button" data-calc=".">.</button>
+            <button type="button" data-calc="=" class="calc-eq">=</button>
+            <button type="button" data-calc="+">+</button>
+          </div>
+          <textarea id="exam-scratchpad-input" class="scratchpad-input" rows="4" placeholder="Giấy nháp tính toán..."></textarea>
+        </aside>
       </main>
+    </div>
+  </div>
+
+  <!-- Downloads Manager Popover -->
+  <div class="downloads-popover hidden" id="downloads-popover">
+    <div class="dl-header">
+      <strong>Tệp đã tải xuống</strong>
+      <div class="dl-header-actions">
+        <button type="button" id="btn-clear-downloads" class="ghost-btn small-btn">Xóa</button>
+        <button type="button" id="btn-close-downloads" class="icon-btn" title="Đóng">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+    </div>
+    <div class="downloads-list" id="downloads-list">
+      <div class="dl-empty">Chưa có file tải xuống nào</div>
     </div>
   </div>
 
@@ -408,6 +524,10 @@
             <button type="button" id="btn-music-play-modal" class="primary-btn">▶ Phát nhạc</button>
             <button type="button" id="btn-music-open-drawer" class="secondary-btn hidden">Mở trình phát</button>
             <button type="button" id="btn-music-default" class="ghost-btn">Nhạc mặc định</button>
+            <select id="select-spotify-mode" class="split-select" title="Chế độ phát Spotify">
+              <option value="embed">Spotify: Embed gọn</option>
+              <option value="web">Spotify: Web Full bài</option>
+            </select>
           </div>
 
           <div class="music-vol-wrap">
@@ -419,6 +539,21 @@
           <div class="music-row">
             <input type="url" id="input-music-url" placeholder="Link playlist Spotify / YouTube Music..." autocomplete="off" />
             <button type="button" id="btn-apply-music-url" class="primary-btn">Áp dụng</button>
+          </div>
+        </section>
+
+        <!-- System Tray & Auto-Update -->
+        <section class="setting-group">
+          <div class="row-between">
+            <h3>Thu gọn xuống khay hệ thống khi bấm ×</h3>
+            <label class="switch">
+              <input type="checkbox" id="toggle-tray" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="music-row" style="margin-top: 10px;">
+            <button type="button" id="btn-check-updates" class="secondary-btn">🔄 Kiểm tra cập nhật</button>
+            <button type="button" id="btn-quit-app" class="danger-ghost-btn">Thoát hẳn app</button>
           </div>
         </section>
 
@@ -482,6 +617,7 @@
   <div class="toast-container" id="toast-container"></div>
 
   <script src="ambient-music.js"></script>
+  <script src="study-tools.js"></script>
   <script src="exam-studio.js"></script>
   <script src="renderer.js"></script>
 </body>

@@ -18,7 +18,14 @@ const DEFAULT_SETTINGS = Object.freeze({
     mode: 'ambient', // 'ambient' | 'custom'
     customUrl: '',   // Spotify or YouTube / YouTube Music URL
     volume: 18,      // 0..100 (%) — gentle low volume for studying
+    spotifyMode: 'embed', // 'embed' | 'web' (Full Web Player)
   },
+  pomodoro: {
+    focusMin: 25,
+    breakMin: 5,
+  },
+  minimizeToTray: true,
+  splitRatio: 0.52,
   autoLogin: true,
   sidebarCollapsed: false,
   sidebarHidden: false,
@@ -42,6 +49,7 @@ function createSettingsStore(baseDir) {
       ...DEFAULT_SETTINGS,
       wallpaper: { ...DEFAULT_SETTINGS.wallpaper },
       music: { ...DEFAULT_SETTINGS.music },
+      pomodoro: { ...DEFAULT_SETTINGS.pomodoro },
       windowBounds: { ...DEFAULT_SETTINGS.windowBounds },
     };
   }
@@ -103,7 +111,19 @@ function createSettingsStore(baseDir) {
       mode: mus.mode === 'custom' && cleanUrl ? 'custom' : 'ambient',
       customUrl: cleanUrl,
       volume: clamp(mus.volume, 0, 100, 18),
+      spotifyMode: mus.spotifyMode === 'web' ? 'web' : 'embed',
     };
+
+    const pomo = merged.pomodoro && typeof merged.pomodoro === 'object'
+      ? merged.pomodoro
+      : DEFAULT_SETTINGS.pomodoro;
+    merged.pomodoro = {
+      focusMin: Math.round(clamp(pomo.focusMin, 5, 120, 25)),
+      breakMin: Math.round(clamp(pomo.breakMin, 1, 60, 5)),
+    };
+
+    merged.minimizeToTray = merged.minimizeToTray !== false;
+    merged.splitRatio = Math.round(clamp(merged.splitRatio, 0.3, 0.7, 0.52) * 100) / 100;
 
     merged.autoLogin = Boolean(merged.autoLogin);
     merged.sidebarCollapsed = Boolean(merged.sidebarCollapsed);
@@ -137,6 +157,9 @@ function createSettingsStore(baseDir) {
       music: partial && partial.music
         ? { ...current.music, ...partial.music }
         : current.music,
+      pomodoro: partial && partial.pomodoro
+        ? { ...current.pomodoro, ...partial.pomodoro }
+        : current.pomodoro,
       windowBounds: partial && partial.windowBounds
         ? { ...current.windowBounds, ...partial.windowBounds }
         : current.windowBounds,

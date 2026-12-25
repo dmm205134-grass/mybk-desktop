@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const {
   app,
@@ -8,12 +9,16 @@ const {
   session,
   shell,
   Menu,
+  Tray,
+  nativeImage,
   dialog,
 } = require('electron');
 
 const { createSettingsStore } = require('./settings');
 const { createCredentialVault } = require('./credentials');
 const { createExamsStore } = require('./exams-store');
+const { createNotesStore } = require('./notes-store');
+const { checkForUpdates, downloadUpdateInstaller } = require('./updater');
 const {
   createAiKeyVault,
   extractExamWithAi,
@@ -44,6 +49,7 @@ const {
 
 const SESSION_PARTITION = 'persist:mybk-session';
 const TITLEBAR_HEIGHT = 46; // 44px titlebar + 2px loading bar
+const SPLIT_HEADER_HEIGHT = 38;
 const SIDEBAR_EXPANDED_WIDTH = 212;
 const SIDEBAR_COLLAPSED_WIDTH = 64;
 const SIDEBAR_EDGE_WIDTH = 6;
@@ -51,9 +57,12 @@ const SIDEBAR_ANIM_MS = 320;
 const SSO_COOLDOWN_MS = 15000;
 
 let mainWindow = null;
+let tray = null;
+let isQuitting = false;
 let settingsStore = null;
 let credentialVault = null;
 let examsStore = null;
+let notesStore = null;
 let aiKeyVault = null;
 let currentSettings = null;
 let activePortalId = 'lms';
@@ -62,6 +71,15 @@ let isModalOpen = false;
 let isTransitioning = false;
 let isSidebarPeeking = false;
 let portalRevealTimer = null;
+
+/** @type {{ active: boolean, type: 'notes' | 'portal', portalId: string, ratio: number }} */
+let splitState = { active: false, type: 'notes', portalId: 'stinfo', ratio: 0.52 };
+/** @type {{ view: WebContentsView, portalId: string, cssKeys: string[], lastSsoSubmitAt: number, lastLmsRedirectAt: number, lastMyBkLoginAt: number } | null} */
+let secondaryEntry = null;
+
+/** @type {Array<{ id: string, filename: string, savePath: string, receivedBytes: number, totalBytes: number, state: string, startedAt: string }>} */
+let downloadsHistory = [];
+let latestUpdateInfo = null;
 
 /** @type {WebContentsView | null} */
 let musicView = null;
@@ -228,16 +246,102 @@ function ensureMusicView(targetUrl, volumePercent, compactHeight = 156) {
   layoutMusicView();
 }
 
+function ensureSecondaryPortalView(portalId) {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  const portal = getPortalById(portalId);
+  if (secondaryEntry && !secondaryEntry.view.webContents.isDestroyed()) {
+    if (secondaryEntry.portalId !== portal.id) {
+      secondaryEntry.portalId = portal.id;
+      secondaryEntry.view.webContents.loadURL(portal.url);
+    }
+    return secondaryEntry;
+  }
+
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: SESSION_PARTITION,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+  secondaryEntry = {
+    view,
+    portalId: portal.id,
+    cssKeys: [],
+    lastSsoSubmitAt: 0,
+    lastLmsRedirectAt: 0,
+    lastMyBkLoginAt: 0,
+  };
+  mainWindow.contentView.addChildView(view);
+  view.setVisible(false);
+
+  const wc = view.webContents;
+  wc.setZoomFactor(currentSettings ? currentSettings.zoomFactor : 1.0);
+  wc.on('before-input-event', handleKeyboardShortcut);
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isHcmutUrl(url)) {
+      wc.loadURL(url);
+      return { action: 'deny' };
+    }
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  wc.on('dom-ready', async () => {
+    if (secondaryEntry) await applyThemeToEntry(secondaryEntry);
+  });
+  wc.on('did-finish-load', async () => {
+    if (secondaryEntry) {
+      await applyThemeToEntry(secondaryEntry);
+      await maybeHandleSso(secondaryEntry.portalId, secondaryEntry);
+    }
+  });
+
+  wc.loadURL(portal.url);
+  return secondaryEntry;
+}
+
 function layoutActiveView(sidebarWidthOverride = null) {
   const entry = portalViews.get(activePortalId);
+  const content = getContentBounds(sidebarWidthOverride);
+  const showPrimary = activeMode === 'portal' && !isModalOpen && !isTransitioning;
+
   if (entry) {
-    if (activeMode !== 'portal' || isModalOpen || isTransitioning) {
+    if (!showPrimary) {
       entry.view.setVisible(false);
+    } else if (splitState.active) {
+      const leftW = Math.max(260, Math.round(content.width * splitState.ratio) - 3);
+      entry.view.setBounds({
+        x: content.x,
+        y: content.y,
+        width: leftW,
+        height: content.height,
+      });
+      entry.view.setVisible(true);
     } else {
-      entry.view.setBounds(getContentBounds(sidebarWidthOverride));
+      entry.view.setBounds(content);
       entry.view.setVisible(true);
     }
   }
+
+  if (secondaryEntry && !secondaryEntry.view.webContents.isDestroyed()) {
+    if (showPrimary && splitState.active && splitState.type === 'portal') {
+      const leftW = Math.max(260, Math.round(content.width * splitState.ratio));
+      const rightX = content.x + leftW + 3;
+      const rightW = Math.max(220, content.width - leftW - 3);
+      secondaryEntry.view.setBounds({
+        x: rightX,
+        y: content.y + SPLIT_HEADER_HEIGHT,
+        width: rightW,
+        height: Math.max(0, content.height - SPLIT_HEADER_HEIGHT),
+      });
+      secondaryEntry.view.setVisible(true);
+    } else {
+      secondaryEntry.view.setVisible(false);
+    }
+  }
+
   layoutMusicView();
 }
 
@@ -341,6 +445,9 @@ async function applyThemeToAllViews() {
   for (const entry of portalViews.values()) {
     await applyThemeToEntry(entry);
   }
+  if (secondaryEntry && !secondaryEntry.view.webContents.isDestroyed()) {
+    await applyThemeToEntry(secondaryEntry);
+  }
 }
 
 function applyZoomToAllViews() {
@@ -348,6 +455,9 @@ function applyZoomToAllViews() {
     if (!entry.view.webContents.isDestroyed()) {
       entry.view.webContents.setZoomFactor(currentSettings.zoomFactor);
     }
+  }
+  if (secondaryEntry && !secondaryEntry.view.webContents.isDestroyed()) {
+    secondaryEntry.view.webContents.setZoomFactor(currentSettings.zoomFactor);
   }
 }
 
@@ -632,15 +742,49 @@ function updateZoom(delta) {
   return currentSettings;
 }
 
+function broadcastDownloads() {
+  sendToShell('downloads:updated', downloadsHistory.slice(0, 30));
+}
+
 function configureSessionDownloads() {
   const ses = session.fromPartition(SESSION_PARTITION);
   ses.on('will-download', (_event, item) => {
+    const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const filename = item.getFilename();
+    const record = {
+      id,
+      filename,
+      savePath: '',
+      receivedBytes: 0,
+      totalBytes: item.getTotalBytes() || 0,
+      state: 'progressing',
+      startedAt: new Date().toISOString(),
+    };
+    downloadsHistory.unshift(record);
+    if (downloadsHistory.length > 30) {
+      downloadsHistory = downloadsHistory.slice(0, 30);
+    }
+    broadcastDownloads();
+
     sendToShell('app:toast', {
       message: `Đang tải xuống: ${filename}`,
       type: 'info',
     });
+
+    item.on('updated', (_e, state) => {
+      record.receivedBytes = item.getReceivedBytes();
+      record.totalBytes = item.getTotalBytes() || record.totalBytes;
+      record.savePath = item.getSavePath() || record.savePath;
+      record.state = state;
+      broadcastDownloads();
+    });
+
     item.once('done', (_e, state) => {
+      record.receivedBytes = item.getReceivedBytes();
+      record.totalBytes = item.getTotalBytes() || record.totalBytes;
+      record.savePath = item.getSavePath() || record.savePath;
+      record.state = state;
+      broadcastDownloads();
       if (state === 'completed') {
         sendToShell('app:toast', {
           message: `Đã tải xong: ${filename}`,
@@ -649,6 +793,53 @@ function configureSessionDownloads() {
       }
     });
   });
+}
+
+function createSystemTray() {
+  if (tray) return;
+  try {
+    const iconPath = path.join(__dirname, '../../build/icon.png');
+    const icon = nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
+    tray = new Tray(icon);
+    tray.setToolTip('MyBK Desktop');
+
+    const showMain = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    };
+
+    const menu = Menu.buildFromTemplate([
+      { label: 'Mở MyBK Desktop', click: showMain },
+      {
+        label: 'Phòng Thi Thử AI',
+        click: () => {
+          showMain();
+          activeMode = 'exam';
+          layoutActiveView();
+          sendToShell('app:mode-changed', { mode: 'exam' });
+        },
+      },
+      {
+        label: 'Bật / Tắt nhạc nền',
+        click: () => sendToShell('tray:toggle-music', {}),
+      },
+      { type: 'separator' },
+      {
+        label: 'Thoát hẳn',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(menu);
+    tray.on('click', showMain);
+    tray.on('double-click', showMain);
+  } catch {
+    // Graceful fallback if tray unavailable
+  }
 }
 
 function createMainWindow() {
@@ -661,7 +852,7 @@ function createMainWindow() {
     minWidth: 920,
     minHeight: 640,
     frame: false,
-    backgroundColor: currentSettings.theme === 'light' ? '#eaf2fb' : '#060b16',
+    backgroundColor: currentSettings.theme === 'light' ? '#d5dce5' : '#131418',
     icon: path.join(__dirname, '../../build/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -675,6 +866,13 @@ function createMainWindow() {
   mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 
   mainWindow.webContents.on('before-input-event', handleKeyboardShortcut);
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && currentSettings && currentSettings.minimizeToTray && tray) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
 
   mainWindow.on('resize', () => {
     animatedSidebarWidth = getTargetSidebarWidth();
@@ -777,8 +975,9 @@ function registerIpcHandlers() {
 
   ipcMain.handle('music:set-config', (_event, musicInput) => {
     const nextMusic = { ...(currentSettings.music || {}), ...(musicInput || {}) };
+    const spotifyMode = nextMusic.spotifyMode === 'web' ? 'web' : 'embed';
     if (nextMusic.mode === 'custom' && nextMusic.customUrl) {
-      const parsed = parseMusicUrl(nextMusic.customUrl);
+      const parsed = parseMusicUrl(nextMusic.customUrl, { spotifyMode });
       if (!parsed.ok) {
         return { ok: false, error: parsed.error };
       }
@@ -787,6 +986,7 @@ function registerIpcHandlers() {
           mode: 'custom',
           customUrl: nextMusic.customUrl,
           volume: nextMusic.volume,
+          spotifyMode,
         },
       });
       ensureMusicView(parsed.url, currentSettings.music.volume, parsed.compactHeight);
@@ -800,6 +1000,7 @@ function registerIpcHandlers() {
         mode: 'ambient',
         customUrl: nextMusic.customUrl || '',
         volume: nextMusic.volume,
+        spotifyMode,
       },
     });
     return { ok: true, settings: currentSettings, provider: 'Lo-Fi Piano' };
@@ -814,7 +1015,9 @@ function registerIpcHandlers() {
   ipcMain.handle('music:set-drawer', (_event, open) => {
     isMusicDrawerOpen = Boolean(open);
     if (isMusicDrawerOpen && currentSettings.music && currentSettings.music.mode === 'custom' && currentSettings.music.customUrl) {
-      const parsed = parseMusicUrl(currentSettings.music.customUrl);
+      const parsed = parseMusicUrl(currentSettings.music.customUrl, {
+        spotifyMode: currentSettings.music.spotifyMode,
+      });
       if (parsed.ok) {
         ensureMusicView(parsed.url, currentSettings.music.volume, parsed.compactHeight);
       }
@@ -1055,6 +1258,185 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('exam:get-mistakes', (_event, subjectId) => ({
+    ok: true,
+    mistakes: examsStore.getMistakes(subjectId || null),
+  }));
+
+  ipcMain.handle('exam:create-mistake-exam', (_event, subjectId) => {
+    try {
+      const result = examsStore.buildMistakeExam(subjectId);
+      return { ok: true, exam: result.exam, db: result.db };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('exam:export-pdf', async (_event, { title, html }) => {
+    try {
+      const safeName = String(title || 'Loi-giai-AI')
+        .replace(/[<>:"/\\|?*]+/g, '')
+        .trim()
+        .slice(0, 60) || 'Loi-giai-AI';
+      const saveRes = await dialog.showSaveDialog(mainWindow, {
+        title: 'Xuất bài giải ra PDF',
+        defaultPath: `${safeName}.pdf`,
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { canceled: true };
+      }
+
+      const printWin = new BrowserWindow({
+        show: false,
+        width: 900,
+        height: 1200,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+
+      const docHtml = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>${safeName}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <style>
+    body { font-family: "Segoe UI", system-ui, sans-serif; color: #111827; padding: 28px 34px; line-height: 1.6; font-size: 13.5px; }
+    h1, h2, h3, h4 { color: #0f172a; margin-top: 14px; }
+    .solution-card { border: 1px solid #d1d5db; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; page-break-inside: avoid; }
+    .solution-header { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 8px; }
+    .vscode-block { background: #1e1e1e; color: #d4d4d4; border-radius: 8px; padding: 10px 12px; font-family: Consolas, monospace; font-size: 12px; margin: 8px 0; overflow: hidden; }
+    .vscode-header { display: none; }
+    .vscode-body { display: flex; }
+    .vscode-gutter { color: #858585; padding-right: 10px; border-right: 1px solid #333; margin-right: 10px; text-align: right; }
+    .vscode-pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+    .inline-code { background: #f1f5f9; padding: 1px 5px; border-radius: 4px; font-family: Consolas, monospace; font-size: 0.9em; }
+    .sol-answer-row { background: #f8fafc; padding: 8px 10px; border-radius: 6px; margin: 8px 0; }
+    .sol-explanation { border-top: 1px dashed #cbd5e1; padding-top: 8px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>${safeName}</h1>
+  ${html || ''}
+</body>
+</html>`;
+
+      await printWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(docHtml)}`);
+      await new Promise((r) => setTimeout(r, 450));
+      const pdfBuf = await printWin.webContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
+      });
+      fs.writeFileSync(saveRes.filePath, pdfBuf);
+      printWin.close();
+      shell.showItemInFolder(saveRes.filePath);
+      return { ok: true, filePath: saveRes.filePath };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể xuất PDF.' };
+    }
+  });
+
+  // Split View & Notes IPC
+  ipcMain.handle('app:set-split', (_event, next) => {
+    const ratio = Number(next && next.ratio);
+    splitState = {
+      active: Boolean(next && next.active),
+      type: next && next.type === 'portal' ? 'portal' : 'notes',
+      portalId: (next && next.portalId) || splitState.portalId || 'stinfo',
+      ratio: Number.isFinite(ratio) ? Math.min(0.7, Math.max(0.3, ratio)) : splitState.ratio,
+    };
+    currentSettings = settingsStore.save({ splitRatio: splitState.ratio });
+    if (splitState.active && splitState.type === 'portal') {
+      ensureSecondaryPortalView(splitState.portalId);
+    }
+    layoutActiveView();
+    return splitState;
+  });
+
+  ipcMain.handle('notes:get-all', () => notesStore.getAll());
+  ipcMain.handle('notes:save', (_event, { subjectId, content }) => ({
+    ok: true,
+    notes: notesStore.saveNote(subjectId, content),
+  }));
+  ipcMain.handle('notes:delete', (_event, subjectId) => ({
+    ok: true,
+    notes: notesStore.deleteNote(subjectId),
+  }));
+
+  // Downloads Manager IPC
+  ipcMain.handle('downloads:list', () => downloadsHistory.slice(0, 30));
+  ipcMain.handle('downloads:open', async (_event, savePath) => {
+    if (!savePath || !fs.existsSync(savePath)) return { ok: false, error: 'File không còn tồn tại.' };
+    await shell.openPath(savePath);
+    return { ok: true };
+  });
+  ipcMain.handle('downloads:show-folder', (_event, savePath) => {
+    if (!savePath || !fs.existsSync(savePath)) return { ok: false, error: 'File không còn tồn tại.' };
+    shell.showItemInFolder(savePath);
+    return { ok: true };
+  });
+  ipcMain.handle('downloads:clear', () => {
+    downloadsHistory = downloadsHistory.filter((d) => d.state === 'progressing');
+    broadcastDownloads();
+    return downloadsHistory;
+  });
+
+  // Tray & Quit IPC
+  ipcMain.handle('settings:set-minimize-to-tray', (_event, enabled) => {
+    currentSettings = settingsStore.save({ minimizeToTray: Boolean(enabled) });
+    return currentSettings;
+  });
+
+  ipcMain.handle('app:quit', () => {
+    isQuitting = true;
+    app.quit();
+  });
+
+  // Auto-Updater IPC
+  ipcMain.handle('updater:check', async () => {
+    const res = await checkForUpdates({ currentVersion: app.getVersion() });
+    if (res.ok && res.hasUpdate) {
+      latestUpdateInfo = res;
+      sendToShell('updater:status', { state: 'available', info: res });
+    }
+    return res;
+  });
+
+  ipcMain.handle('updater:download-install', async () => {
+    try {
+      if (!latestUpdateInfo || !latestUpdateInfo.downloadUrl) {
+        const check = await checkForUpdates({ currentVersion: app.getVersion() });
+        if (!check.ok || !check.hasUpdate || !check.downloadUrl) {
+          return { ok: false, error: check.error || 'Bạn đang dùng phiên bản mới nhất.' };
+        }
+        latestUpdateInfo = check;
+      }
+      sendToShell('updater:status', { state: 'downloading', percent: 0, info: latestUpdateInfo });
+      const installerPath = await downloadUpdateInstaller({
+        downloadUrl: latestUpdateInfo.downloadUrl,
+        assetName: latestUpdateInfo.assetName || `MyBK.Desktop.Setup.${latestUpdateInfo.latestVersion}.exe`,
+        onProgress: ({ percent }) => {
+          sendToShell('updater:status', { state: 'downloading', percent, info: latestUpdateInfo });
+        },
+      });
+      sendToShell('updater:status', { state: 'ready', installerPath, info: latestUpdateInfo });
+      await shell.openPath(installerPath);
+      setTimeout(() => {
+        isQuitting = true;
+        app.quit();
+      }, 1200);
+      return { ok: true, installerPath };
+    } catch (err) {
+      sendToShell('updater:status', { state: 'error', error: err.message });
+      return { ok: false, error: err.message || 'Tải bản cập nhật thất bại.' };
+    }
+  });
+
   ipcMain.handle('ui:set-modal-open', (_event, open) => {
     isModalOpen = Boolean(open);
     layoutActiveView();
@@ -1079,8 +1461,13 @@ if (!gotLock) {
   app.on('second-instance', () => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
       mainWindow.focus();
     }
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
   });
 
   app.whenReady().then(() => {
@@ -1088,24 +1475,38 @@ if (!gotLock) {
     settingsStore = createSettingsStore(userDataDir);
     credentialVault = createCredentialVault(userDataDir, safeStorage);
     examsStore = createExamsStore(userDataDir);
+    notesStore = createNotesStore(userDataDir);
     aiKeyVault = createAiKeyVault(userDataDir, safeStorage);
 
     currentSettings = settingsStore.load();
     activePortalId = currentSettings.lastTab || 'lms';
+    splitState.ratio = currentSettings.splitRatio || 0.52;
 
     configureSessionDownloads();
     registerIpcHandlers();
+    createSystemTray();
     createMainWindow();
+
+    // Background update check 5s after launch
+    setTimeout(async () => {
+      const res = await checkForUpdates({ currentVersion: app.getVersion() });
+      if (res.ok && res.hasUpdate) {
+        latestUpdateInfo = res;
+        sendToShell('updater:status', { state: 'available', info: res });
+      }
+    }, 5000);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createMainWindow();
+      } else if (mainWindow) {
+        mainWindow.show();
       }
     });
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
+    if (process.platform !== 'darwin' && isQuitting) {
       app.quit();
     }
   });

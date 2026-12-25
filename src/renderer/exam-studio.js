@@ -7,7 +7,7 @@
  * - AI auto-solve & grading with step-by-step KaTeX math explanations
  */
 
-window.createExamStudio = function createExamStudio({ showToast }) {
+window.createExamStudio = function createExamStudio({ showToast, onToggleCalc }) {
   const studio = {
     semesters: [],
     subjects: [],
@@ -46,6 +46,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     inputNewSubject: document.getElementById('input-new-subject'),
 
     libraryView: document.getElementById('exam-library-view'),
+    uploadCard: document.getElementById('exam-upload-card'),
     selectUploadSubject: document.getElementById('select-upload-subject'),
     inputExamTitle: document.getElementById('input-exam-title'),
     btnPickFiles: document.getElementById('btn-pick-files'),
@@ -55,6 +56,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     uploadStatus: document.getElementById('upload-status'),
     examListHeading: document.getElementById('exam-list-heading'),
     examListCount: document.getElementById('exam-list-count'),
+    btnReviewMistakes: document.getElementById('btn-review-mistakes'),
     examGrid: document.getElementById('exam-grid'),
 
     runnerView: document.getElementById('exam-runner-view'),
@@ -62,6 +64,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     runnerMeta: document.getElementById('runner-meta'),
     runnerCategoryTabs: document.getElementById('runner-category-tabs'),
     runnerTimer: document.getElementById('runner-timer'),
+    btnToggleCalc: document.getElementById('btn-toggle-calc'),
     btnSubmitExam: document.getElementById('btn-submit-exam'),
     btnExitRunner: document.getElementById('btn-exit-runner'),
     questionsColumn: document.getElementById('questions-column'),
@@ -70,6 +73,7 @@ window.createExamStudio = function createExamStudio({ showToast }) {
     resultView: document.getElementById('exam-result-view'),
     resultBanner: document.getElementById('result-banner'),
     btnRetakeExam: document.getElementById('btn-retake-exam'),
+    btnExportPdf: document.getElementById('btn-export-pdf'),
     btnBackLibrary: document.getElementById('btn-back-library'),
     solutionsList: document.getElementById('solutions-list'),
   };
@@ -384,6 +388,18 @@ window.createExamStudio = function createExamStudio({ showToast }) {
   function renderExamLibrary() {
     const filtered = studio.exams.filter((e) => e.subjectId === studio.activeSubjectId);
     dom.examListCount.textContent = `${filtered.length} đề thi`;
+
+    if (dom.btnReviewMistakes) {
+      let mistakeCount = 0;
+      for (const exam of filtered) {
+        const latest = Array.isArray(exam.attempts) && exam.attempts.length > 0 ? exam.attempts[0] : null;
+        if (latest && Array.isArray(latest.results)) {
+          mistakeCount += latest.results.filter((r) => r.status === 'wrong' || r.status === 'partial').length;
+        }
+      }
+      dom.btnReviewMistakes.classList.toggle('hidden', mistakeCount === 0);
+      dom.btnReviewMistakes.textContent = `🧠 Ôn câu sai (${mistakeCount})`;
+    }
 
     if (filtered.length === 0) {
       dom.examGrid.innerHTML = `
@@ -960,6 +976,89 @@ window.createExamStudio = function createExamStudio({ showToast }) {
         showToast(res.error || 'AI không thể chấm bài lúc này.', 'error');
       }
     });
+
+    // Drag & Drop exam files directly into upload card
+    if (dom.uploadCard) {
+      const stop = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+      dom.uploadCard.addEventListener('dragenter', (e) => {
+        stop(e);
+        dom.uploadCard.classList.add('drag-over');
+      });
+      dom.uploadCard.addEventListener('dragover', (e) => {
+        stop(e);
+        dom.uploadCard.classList.add('drag-over');
+      });
+      dom.uploadCard.addEventListener('dragleave', (e) => {
+        stop(e);
+        if (!dom.uploadCard.contains(e.relatedTarget)) {
+          dom.uploadCard.classList.remove('drag-over');
+        }
+      });
+      dom.uploadCard.addEventListener('drop', (e) => {
+        stop(e);
+        dom.uploadCard.classList.remove('drag-over');
+        const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        let added = 0;
+        for (const f of files) {
+          const p = f.path;
+          if (p && !studio.selectedFiles.includes(p)) {
+            studio.selectedFiles.push(p);
+            added += 1;
+          }
+        }
+        if (added > 0) {
+          renderSelectedFiles();
+          showToast(`Đã thêm ${added} file đề thi!`, 'info');
+        }
+      });
+    }
+
+    // Wrong-Answer Review Exam
+    if (dom.btnReviewMistakes) {
+      dom.btnReviewMistakes.addEventListener('click', async () => {
+        const res = await window.mybk.createMistakeExam(studio.activeSubjectId);
+        if (!res.ok) {
+          showToast(res.error || 'Chưa có câu sai để ôn lại.', 'warning');
+          return;
+        }
+        studio.subjects = res.db.subjects;
+        studio.exams = res.db.exams;
+        renderSubjects();
+        renderExamLibrary();
+        showToast(`Đã tạo bài ôn ${res.exam.questions.length} câu làm sai!`, 'success');
+        startExam(res.exam);
+      });
+    }
+
+    if (dom.btnToggleCalc) {
+      dom.btnToggleCalc.addEventListener('click', () => {
+        if (typeof onToggleCalc === 'function') onToggleCalc();
+      });
+    }
+
+    if (dom.btnExportPdf) {
+      dom.btnExportPdf.addEventListener('click', async () => {
+        if (!studio.activeExam) return;
+        dom.btnExportPdf.disabled = true;
+        const origText = dom.btnExportPdf.textContent;
+        dom.btnExportPdf.textContent = 'Đang xuất PDF...';
+        const html = `${dom.resultBanner ? dom.resultBanner.innerHTML : ''}\n${dom.solutionsList ? dom.solutionsList.innerHTML : ''}`;
+        const res = await window.mybk.exportExamPdf({
+          title: studio.activeExam.title,
+          html,
+        });
+        dom.btnExportPdf.disabled = false;
+        dom.btnExportPdf.textContent = origText;
+        if (res && res.ok) {
+          showToast('Đã xuất bài giải ra file PDF!', 'success');
+        } else if (res && !res.canceled) {
+          showToast(res.error || 'Xuất PDF thất bại.', 'error');
+        }
+      });
+    }
 
     dom.btnRetakeExam.addEventListener('click', () => {
       if (studio.activeExam) startExam(studio.activeExam);

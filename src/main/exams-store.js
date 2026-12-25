@@ -278,6 +278,55 @@ function createExamsStore(baseDir) {
     return { attempt: record, exam, db };
   }
 
+  function getMistakes(subjectId = null) {
+    const db = loadDb();
+    const mistakes = [];
+    for (const exam of db.exams) {
+      if (subjectId && exam.subjectId !== subjectId) continue;
+      const latest = Array.isArray(exam.attempts) && exam.attempts.length > 0 ? exam.attempts[0] : null;
+      if (!latest || !Array.isArray(latest.results)) continue;
+      for (const res of latest.results) {
+        if (res.status === 'wrong' || res.status === 'partial') {
+          const q = (exam.questions || []).find((item) => item.id === res.id);
+          if (q) {
+            mistakes.push({
+              examId: exam.id,
+              examTitle: exam.title,
+              subjectId: exam.subjectId,
+              question: q,
+              status: res.status,
+              correctAnswer: res.correctAnswer || '',
+              explanation: res.explanation || '',
+            });
+          }
+        }
+      }
+    }
+    return mistakes;
+  }
+
+  function buildMistakeExam(subjectId) {
+    const db = loadDb();
+    const subj = db.subjects.find((s) => s.id === subjectId);
+    const mistakes = getMistakes(subjectId);
+    if (mistakes.length === 0) {
+      throw new Error('Chưa có câu làm sai nào trong môn này để ôn lại!');
+    }
+    const questions = mistakes.map((m, idx) => ({
+      ...m.question,
+      id: `q-${idx + 1}`,
+      number: idx + 1,
+    }));
+    const subjLabel = subj ? (subj.code ? `${subj.code} · ${subj.name}` : subj.name) : 'Tổng hợp';
+    return addExam({
+      subjectId: subj ? subj.id : db.subjects[0].id,
+      title: `Ôn câu sai — ${subjLabel} (${questions.length} câu)`,
+      sourceFiles: ['Sổ câu làm sai'],
+      durationMinutes: Math.max(10, Math.min(90, questions.length * 3)),
+      questions,
+    });
+  }
+
   return {
     filePath,
     getState,
@@ -287,6 +336,8 @@ function createExamsStore(baseDir) {
     moveExam,
     deleteExam,
     saveAttempt,
+    getMistakes,
+    buildMistakeExam,
   };
 }
 

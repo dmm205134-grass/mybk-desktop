@@ -1082,11 +1082,52 @@ function bindEvents() {
 }
 
 async function init() {
-  examStudio = window.createExamStudio({ showToast });
+  const studyTools = typeof window.createStudyTools === 'function'
+    ? window.createStudyTools({ showToast, getPortals: () => state.portals })
+    : null;
+
+  examStudio = window.createExamStudio({
+    showToast,
+    onToggleCalc: () => {
+      if (studyTools) studyTools.toggleCalcPanel();
+    },
+  });
   if (typeof window.createAmbientMusicEngine === 'function') {
     ambientEngine = window.createAmbientMusicEngine();
   }
   bindEvents();
+
+  const selectSpotifyMode = document.getElementById('select-spotify-mode');
+  const toggleTray = document.getElementById('toggle-tray');
+  const btnQuitApp = document.getElementById('btn-quit-app');
+
+  if (selectSpotifyMode) {
+    selectSpotifyMode.addEventListener('change', async () => {
+      const spotifyMode = selectSpotifyMode.value === 'web' ? 'web' : 'embed';
+      const music = { ...(state.settings.music || {}), spotifyMode };
+      const res = await window.mybk.setMusicConfig(music);
+      if (res && res.ok) {
+        applyMusicUI(res.settings.music);
+        showToast(
+          spotifyMode === 'web'
+            ? 'Đã bật Spotify Web (Full bài) — mở trình phát ▾ để đăng nhập 1 lần.'
+            : 'Đã chuyển về Spotify Embed gọn.',
+          'info'
+        );
+      }
+    });
+  }
+
+  if (toggleTray) {
+    toggleTray.addEventListener('change', async () => {
+      const updated = await window.mybk.setMinimizeToTray(toggleTray.checked);
+      state.settings.minimizeToTray = updated.minimizeToTray;
+    });
+  }
+
+  if (btnQuitApp) {
+    btnQuitApp.addEventListener('click', () => window.mybk.quitApp());
+  }
 
   const initial = await window.mybk.getInitialState();
   state.portals = initial.portals;
@@ -1099,8 +1140,17 @@ async function init() {
   applyDarkPresetUI(state.settings.darkPreset);
   applyWallpaperUI(state.settings.wallpaper);
   applyMusicUI(state.settings.music);
+  if (selectSpotifyMode && state.settings.music) {
+    selectSpotifyMode.value = state.settings.music.spotifyMode === 'web' ? 'web' : 'embed';
+  }
+  if (toggleTray) {
+    toggleTray.checked = state.settings.minimizeToTray !== false;
+  }
   if (ambientEngine && state.settings.music) {
     ambientEngine.setVolume(state.settings.music.volume);
+  }
+  if (studyTools) {
+    studyTools.init(state.settings);
   }
   applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
   applyMyBkExpandedUI(state.settings.mybkExpanded);
@@ -1164,6 +1214,10 @@ async function init() {
 
   window.mybk.onSidebarChanged(({ sidebarCollapsed, sidebarHidden }) => {
     applySidebarUI(sidebarCollapsed, sidebarHidden);
+  });
+
+  window.mybk.onTrayMusicToggle(() => {
+    toggleMusicPlayback();
   });
 }
 

@@ -3099,3 +3099,407 @@ html[data-theme="light"] .upload-subject-select option {
   font-family: "Google Sans Code", "Google Sans Flex", Consolas, monospace;
   line-height: 1.55;
 }
+
+
+/* =====================================================================
+   MYBK DESKTOP v3.0 — POMODORO, UPDATE PILL, DOWNLOADS, SPLIT VIEW, CALC
+   ===================================================================== */
+.update-pill {
+  background: linear-gradient(135deg, #2563eb, #0ea5e9) !important;
+  color: #ffffff !important;
+  border-color: rgba(125, 211, 252, 0.5) !important;
+  font-weight: 600 !important;
+  font-size: 11.5px !important;
+}
+
+.update-pill.hidden,
+.dl-badge-dot.hidden,
+.downloads-popover.hidden,
+.split-pane.hidden,
+.split-resizer.hidden,
+.split-select.hidden,
+.notes-editor-wrap.hidden,
+.notes-textarea.hidden,
+.notes-preview.hidden,
+.exam-calc-panel.hidden,
+#btn-review-mistakes.hidden,
+#btn-note-mode-toggle.hidden {
+  display: none !important;
+}
+
+.pomo-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+  -webkit-app-region: no-drag;
+}
+
+.pomo-pill {
+  height: 24px !important;
+  padding: 0 7px !important;
+  gap: 4px;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font-size: 11.5px !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.pomo-pill.running {
+  color: #fb923c !important;
+}
+
+.pomo-pill.break-mode {
+  color: #3fb950 !important;
+}
+
+.dl-icon-btn {
+  position: relative;
+}
+
+.dl-badge-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.dl-badge-dot.active {
+  background: #3fb950;
+  box-shadow: 0 0 8px rgba(63, 185, 80, 0.9);
+}
+
+/* Downloads Manager Popover */
+.downloads-popover {
+  position: fixed;
+  top: 52px;
+  right: 16px;
+  width: 340px;
+  max-height: 400px;
+  display: flex;
+  flex-direction: column;
+  background: var(--glass-card-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-pill-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  z-index: 150;
+  overflow: hidden;
+}
+
+.dl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--glass-border);
+  font-size: 13px;
+}
+
+.dl-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.downloads-list {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.dl-empty {
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+  padding: 20px 10px;
+}
+
+.dl-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--glass-border);
+}
+
+.dl-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.dl-name {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dl-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.dl-bar {
+  margin-top: 5px;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.dl-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.dl-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Split View Resizer & Right Pane */
+.split-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  margin-left: -3px;
+  cursor: col-resize;
+  z-index: 35;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+
+.split-resizer:hover,
+.split-resizer.dragging {
+  background: rgba(88, 166, 255, 0.45);
+}
+
+.split-pane {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 48%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  backdrop-filter: blur(26px) saturate(170%);
+  border-left: 1px solid var(--glass-border);
+  z-index: 30;
+}
+
+.split-header {
+  height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+
+.split-header-left,
+.split-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.split-select {
+  height: 28px;
+  max-width: 190px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  outline: none;
+}
+
+.notes-saved-status {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.notes-editor-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+}
+
+.notes-textarea {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-family: "Google Sans Flex", "Google Sans Code", sans-serif;
+  outline: none;
+  user-select: text;
+}
+
+.notes-textarea:focus {
+  border-color: var(--accent);
+}
+
+.notes-preview {
+  flex: 1;
+  overflow-y: auto;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  padding: 14px 16px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  user-select: text;
+}
+
+.note-code-block {
+  background: #1e1e1e;
+  color: #d4d4d4;
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 8px 0;
+  font-family: "Google Sans Code", Consolas, monospace;
+  font-size: 12.5px;
+}
+
+/* Exam Studio Pro: Drag-Drop + Review Mistakes + Calc/Scratchpad */
+.exam-upload-card.drag-over {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(88, 166, 255, 0.25), inset 0 1px 0 var(--glass-specular) !important;
+}
+
+.exam-list-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.exam-calc-panel {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: 310px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--glass-card-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-pill-border);
+  box-shadow: var(--shadow);
+  z-index: 60;
+}
+
+.calc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.calc-display input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: "Google Sans Code", Consolas, monospace;
+  font-size: 12.5px;
+  outline: none;
+  user-select: text;
+}
+
+.calc-result {
+  min-height: 20px;
+  text-align: right;
+  font-family: "Google Sans Code", Consolas, monospace;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-top: 4px;
+  user-select: text;
+}
+
+.calc-result.error {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.calc-btn-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.calc-btn-grid button {
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.calc-btn-grid button:hover {
+  border-color: var(--accent);
+}
+
+.calc-btn-grid .calc-eq {
+  background: var(--accent-strong);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.calc-btn-grid .calc-clear {
+  color: var(--danger);
+}
+
+.scratchpad-input {
+  width: 100%;
+  resize: vertical;
+  border-radius: 10px;
+  border: 1px solid var(--glass-border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  outline: none;
+  user-select: text;
+}

@@ -12,7 +12,7 @@ const MUSIC_VIEW_DARK_CSS = `
   }
 `;
 
-function parseMusicUrl(rawUrl) {
+function parseMusicUrl(rawUrl, options = {}) {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) {
     return { ok: false, error: 'Empty URL' };
@@ -30,11 +30,22 @@ function parseMusicUrl(rawUrl) {
   }
 
   const host = parsed.hostname.toLowerCase();
+  const spotifyMode = options && options.spotifyMode === 'web' ? 'web' : 'embed';
 
   // Spotify (open.spotify.com/playlist/..., /album/..., /track/..., /embed/...)
   if (host === 'open.spotify.com' || host === 'play.spotify.com') {
     const cleanPath = parsed.pathname.replace(/^\/intl-[a-z-]+/i, '');
     const match = cleanPath.match(/^\/(?:embed\/)?(playlist|album|track|artist|episode|show)\/([a-zA-Z0-9]+)/);
+    if (spotifyMode === 'web') {
+      const fullUrl = match ? `https://open.spotify.com/${match[1]}/${match[2]}` : trimmed;
+      return {
+        ok: true,
+        provider: 'spotify',
+        label: 'Spotify Web',
+        compactHeight: 360,
+        url: fullUrl,
+      };
+    }
     if (match) {
       const [, kind, id] = match;
       return {

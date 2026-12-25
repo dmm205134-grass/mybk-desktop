@@ -435,7 +435,87 @@ test('music URL parser handles Spotify, YouTube Music, YouTube, transport & dark
 
   const dir = makeTempDir();
   const store = createSettingsStore(dir);
-  const saved = store.save({ music: { mode: 'custom', customUrl: 'https://open.spotify.com/playlist/123', volume: 150 } });
+  const saved = store.save({
+    minimizeToTray: false,
+    splitRatio: 0.9, // clamp to 0.7
+    music: { mode: 'custom', customUrl: 'https://open.spotify.com/playlist/123', volume: 150, spotifyMode: 'web' },
+    pomodoro: { focusMin: 30, breakMin: 10 },
+  });
+  assert.equal(saved.minimizeToTray, false);
+  assert.equal(saved.splitRatio, 0.7);
   assert.equal(saved.music.mode, 'custom');
   assert.equal(saved.music.volume, 100);
+  assert.equal(saved.music.spotifyMode, 'web');
+  assert.equal(saved.pomodoro.focusMin, 30);
+
+  const spWeb = parseMusicUrl('https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS', { spotifyMode: 'web' });
+  assert.equal(spWeb.ok, true);
+  assert.equal(spWeb.url, 'https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS');
+  assert.equal(spWeb.compactHeight, 360);
+});
+
+test('updater compares semver and picks Windows Setup .exe asset from GitHub Release', async () => {
+  const { compareSemver, pickSetupAsset, checkForUpdates } = require('../src/main/updater');
+
+  assert.equal(compareSemver('3.0.0', '2.5.1'), 1);
+  assert.equal(compareSemver('2.5.1', '2.5.1'), 0);
+  assert.equal(compareSemver('2.4.9', '2.5.0'), -1);
+
+  const asset = pickSetupAsset([
+    { name: 'MyBK-Desktop-Portable-3.0.0.exe', browser_download_url: 'https://example.com/portable.exe', size: 100 },
+    { name: 'MyBK.Desktop.Setup.3.0.0.exe', browser_download_url: 'https://example.com/setup.exe', size: 200 },
+  ]);
+  assert.equal(asset.name, 'MyBK.Desktop.Setup.3.0.0.exe');
+
+  const mockFetch = async () => ({
+    ok: true,
+    json: async () => ({
+      tag_name: 'v3.1.0',
+      name: 'MyBK Desktop v3.1.0',
+      html_url: 'https://github.com/test/repo/releases/tag/v3.1.0',
+      assets: [{ name: 'MyBK.Desktop.Setup.3.1.0.exe', browser_download_url: 'https://example.com/setup310.exe', size: 1234 }],
+    }),
+  });
+  const res = await checkForUpdates({ currentVersion: '3.0.0', fetchImpl: mockFetch });
+  assert.equal(res.ok, true);
+  assert.equal(res.hasUpdate, true);
+  assert.equal(res.latestVersion, '3.1.0');
+  assert.equal(res.downloadUrl, 'https://example.com/setup310.exe');
+});
+
+test('notes store persists per-subject notes and exams store builds mistake review exams', () => {
+  const { createNotesStore } = require('../src/main/notes-store');
+  const dir = makeTempDir();
+
+  const notes = createNotesStore(dir);
+  notes.saveNote('EE1009', '# Kỹ thuật số\n$Y = A \\cdot B$');
+  assert.ok(notes.getAll().EE1009.content.includes('Kỹ thuật số'));
+  notes.deleteNote('EE1009');
+  assert.equal(notes.getAll().EE1009, undefined);
+
+  const exams = createExamsStore(dir);
+  const { exam } = exams.addExam({
+    subjectId: 'EE1009',
+    title: 'GK Kỹ thuật số',
+    durationMinutes: 45,
+    questions: [
+      { id: 'q-1', number: 1, type: 'mcq', prompt: '1+1=?', options: [{ key: 'A', text: '2' }], points: 1 },
+      { id: 'q-2', number: 2, type: 'mcq', prompt: '2+2=?', options: [{ key: 'B', text: '4' }], points: 1 },
+    ],
+  });
+  exams.saveAttempt(exam.id, {
+    score10: 5,
+    results: [
+      { id: 'q-1', status: 'correct', correctAnswer: 'A', explanation: 'OK' },
+      { id: 'q-2', status: 'wrong', correctAnswer: 'B', explanation: '2+2=4' },
+    ],
+  });
+
+  const mistakes = exams.getMistakes('EE1009');
+  assert.equal(mistakes.length, 1);
+  assert.equal(mistakes[0].question.prompt, '2+2=?');
+
+  const review = exams.buildMistakeExam('EE1009');
+  assert.equal(review.exam.questions.length, 1);
+  assert.ok(review.exam.title.includes('Ôn câu sai'));
 });

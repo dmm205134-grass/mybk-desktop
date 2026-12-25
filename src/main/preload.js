@@ -6,7 +6,15 @@ contextBridge.exposeInMainWorld('mybk', {
   switchPortal: (portalId) => ipcRenderer.invoke('portal:switch', portalId),
   navigateAction: (action) => ipcRenderer.invoke('nav:action', action),
   openExternal: () => ipcRenderer.invoke('nav:open-external'),
+  quitApp: () => ipcRenderer.invoke('app:quit'),
 
+  // Split View & Notes
+  setSplitState: (split) => ipcRenderer.invoke('app:set-split', split),
+  getNotes: () => ipcRenderer.invoke('notes:get-all'),
+  saveNote: (subjectId, content) => ipcRenderer.invoke('notes:save', { subjectId, content }),
+  deleteNote: (subjectId) => ipcRenderer.invoke('notes:delete', subjectId),
+
+  // Settings, Wallpaper, Music & Tray
   setTheme: (theme) => ipcRenderer.invoke('settings:set-theme', theme),
   setDarkPreset: (preset) => ipcRenderer.invoke('settings:set-dark-preset', preset),
   pickWallpaperFile: () => ipcRenderer.invoke('settings:pick-wallpaper'),
@@ -21,13 +29,25 @@ contextBridge.exposeInMainWorld('mybk', {
   setSidebarPeek: (peeking) => ipcRenderer.invoke('settings:set-sidebar-peek', peeking),
   setMyBkExpanded: (expanded) => ipcRenderer.invoke('settings:set-mybk-expanded', expanded),
   setAutoLogin: (enabled) => ipcRenderer.invoke('settings:set-auto-login', enabled),
+  setMinimizeToTray: (enabled) => ipcRenderer.invoke('settings:set-minimize-to-tray', enabled),
   adjustZoom: (delta) => ipcRenderer.invoke('settings:adjust-zoom', delta),
 
+  // Downloads Manager
+  getDownloads: () => ipcRenderer.invoke('downloads:list'),
+  openDownload: (savePath) => ipcRenderer.invoke('downloads:open', savePath),
+  showDownloadInFolder: (savePath) => ipcRenderer.invoke('downloads:show-folder', savePath),
+  clearDownloads: () => ipcRenderer.invoke('downloads:clear'),
+
+  // Auto-Updater
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadAndInstallUpdate: () => ipcRenderer.invoke('updater:download-install'),
+
+  // Credentials & Session
   saveCredentials: (username, password) => ipcRenderer.invoke('credentials:save', { username, password }),
   clearCredentials: () => ipcRenderer.invoke('credentials:clear'),
   clearSession: () => ipcRenderer.invoke('session:clear'),
 
-  // Exam Studio APIs
+  // Exam Studio Pro APIs
   getExamState: () => ipcRenderer.invoke('exam:get-state'),
   saveAiKey: (apiKey) => ipcRenderer.invoke('exam:save-api-key', apiKey),
   clearAiKey: () => ipcRenderer.invoke('exam:clear-api-key'),
@@ -39,10 +59,14 @@ contextBridge.exposeInMainWorld('mybk', {
   moveExam: (examId, subjectId) => ipcRenderer.invoke('exam:move', { examId, subjectId }),
   deleteExam: (examId) => ipcRenderer.invoke('exam:delete', examId),
   submitExam: (payload) => ipcRenderer.invoke('exam:submit', payload),
+  getMistakes: (subjectId) => ipcRenderer.invoke('exam:get-mistakes', subjectId),
+  createMistakeExam: (subjectId) => ipcRenderer.invoke('exam:create-mistake-exam', subjectId),
+  exportExamPdf: (payload) => ipcRenderer.invoke('exam:export-pdf', payload),
 
   setModalOpen: (isOpen) => ipcRenderer.invoke('ui:set-modal-open', isOpen),
   windowControl: (action) => ipcRenderer.invoke('window:control', action),
 
+  // Event Listeners
   onPortalState: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('portal:state', handler);
@@ -82,5 +106,20 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('music:state', handler);
     return () => ipcRenderer.removeListener('music:state', handler);
+  },
+  onTrayMusicToggle: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('tray:toggle-music', handler);
+    return () => ipcRenderer.removeListener('tray:toggle-music', handler);
+  },
+  onDownloadsUpdated: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('downloads:updated', handler);
+    return () => ipcRenderer.removeListener('downloads:updated', handler);
+  },
+  onUpdateStatus: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('updater:status', handler);
+    return () => ipcRenderer.removeListener('updater:status', handler);
   },
 });
