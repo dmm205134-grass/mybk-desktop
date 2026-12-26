@@ -59,3 +59,11 @@
 - **📈 Biểu đồ GPA tích lũy tương tác & Mô phỏng điểm**: Biểu đồ cột + đường SVG trực quan theo từng học kỳ (chuyển đổi hệ 4.0 / hệ 10.0), rê chuột xem chi tiết, bấm vào từng cột học kỳ để xem danh sách môn đã học, kèm thanh kéo mô phỏng GPA tích lũy kỳ tới.
 - **📅 Thời khóa biểu tuần kiểu Google Calendar**: Lưới Thứ 2–Thứ 7 theo khung giờ chuẩn Bách Khoa (06:00–21:00 / Tiết 1–16), khối môn bo tròn tự tô màu theo mã môn, đường chỉ giờ hiện tại, bấm vào tiết xem Phòng/Nhóm/Tuần học và nút chuyển nhanh sang dạng danh sách.
 - **🗺️ Lộ trình 3 chế độ + Kỳ Hè tùy chỉnh + Kho môn & Tự chọn CTĐT kéo-thả 2 chiều**: Sửa sạch lỗi tên học kỳ (`HK801` → `HK252/HK253/HK261...`), chọn học kỳ bắt đầu, thêm `+ ☀️ Thêm kỳ Hè` & xóa kỳ trống, chuyển đổi giữa **AI tối ưu / Theo CTĐT mẫu / Tự kéo-thả từ đầu**, cùng khu vực Dock 2 tab (`📦 Môn bắt buộc còn lại` và `🎯 Môn tự chọn CTĐT Nhóm A/B/C/Tự do`) kéo-thả 2 chiều.
+
+## Tính năng mới trong v4.4.0
+- **✨ Tinh gọn giao diện toàn diện (Progressive Disclosure · Phong cách Apple / Linear)**:
+  - **1 nút `🔄 Đồng bộ ▾` duy nhất trên thanh trên cùng**: Gom gọn toàn bộ 6 thao tác đồng bộ (`Đồng bộ nhanh`, `Đồng bộ sâu + AI`, `Xem/Ẩn cửa sổ đồng bộ`, `AI đọc trang hiện tại`, `Nhập/Dán thủ công`, `Xuất lịch .ics` và công tắc `Tự đồng bộ khi mở app`) vào 1 menu xổ xuống mượt mà.
+  - **Tổng quan thoáng mắt — bấm tới đâu mở tới đó**: Mặc định chỉ hiển thị 4 thẻ KPI tinh gọn (`Tiến độ`, `GPA tích lũy`, `Lịch học`, `Deadline`) và danh sách Deadline sạch sẽ; bấm vào **GPA**, **Lịch học** hoặc **Tiến độ** để trượt mở mượt mà biểu đồ GPA, TKB Google Calendar hoặc phân tích học tập.
+  - **📈 Biểu đồ đường cong GPA có hiệu ứng mượt**: Nâng cấp biểu đồ GPA tích lũy thành **đường cong Cubic Bézier + vùng gradient** có hiệu ứng tự vẽ khi mở và chuyển động mượt tại chỗ (không giật nháy) khi kéo thanh mô phỏng điểm hoặc đổi hệ 4.0 / 10.0.
+  - **🗺️ Lộ trình tập trung hoàn toàn vào các học kỳ**: Thu gọn bảng **⚙️ Tùy chỉnh** (phong cách học + thêm môn ngoài khung) và **📦 Kho môn & Tự chọn CTĐT** vào ngăn kéo ẩn/hiện trên thanh công cụ gọn gàng (tự động mở Kho môn khi chuyển sang chế độ `Tự kéo-thả`).
+
