@@ -103,6 +103,48 @@ test('academic-store persists learningProfile, customRoadmapRules, custom course
   assert.equal(store2.getState().customRoadmapRules.customCourses.length, 0);
 
   // Sanity check normalizers
-  assert.equal(normalizeLearningProfile({ targetCreditsMainTerm: 999 }).targetCreditsMainTerm, 25);
+  assert.equal(normalizeLearningProfile({ targetCreditsMainTerm: 999 }).targetCreditsMainTerm, 24);
   assert.deepEqual(normalizeRoadmapRules(null).customCourses, []);
+});
+
+test('buildPersonalizedRoadmap covers full 132 TC with balanced 14-18 TC main semesters (zero 2-3 TC intermediate orphan terms)', () => {
+  for (const track of ['balanced', 'digital_rtl_soc', 'analog_rf', 'verification_embedded']) {
+    const plan = buildPersonalizedRoadmap({ learningProfile: { targetCreditsMainTerm: 16 } }, { track });
+    const totalScheduled = plan.semesters.reduce((sum, s) => sum + s.totalCredits, 0);
+    assert.equal(totalScheduled, 132, `Track ${track} must schedule full 132 credits, got ${totalScheduled}`);
+    assert.equal(plan.unscheduled.length, 0, `Track ${track} must have 0 unscheduled courses`);
+
+    // Every non-final main term must have >= 13 TC (no 2-3 TC broken terms!)
+    for (let i = 0; i < plan.semesters.length - 1; i += 1) {
+      const sem = plan.semesters[i];
+      if (!sem.isSummer) {
+        assert.ok(
+          sem.totalCredits >= 13,
+          `Track ${track} intermediate term ${sem.semester} has only ${sem.totalCredits} TC`
+        );
+      }
+    }
+  }
+});
+
+test('academic-store sanitizes non-HCMUT deadline codes like CC03 and infers in_progress from LMS/timetable', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-v42-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createAcademicStore(path.join(dir, 'academic-db.json'));
+
+  store.mergeSyncedData('lms', {
+    lmsCourses: [{ code: 'EE3201', courseCode: 'EE3201', name: 'Thiết kế Vi mạch số', url: 'https://lms.hcmut.edu.vn/course/view.php?id=101' }],
+    deadlines: [
+      { courseCode: 'CC03', title: 'Submission CC03', dueAt: '2025-12-02T16:59:00.000Z' },
+      { courseCode: 'EE3201', title: 'Lab 5', dueAt: '2027-02-01T16:59:00.000Z' },
+    ],
+  });
+
+  const st = store.getState();
+  assert.equal(st.courses.EE3201.status, 'in_progress', 'Synced LMS course must auto-set in_progress');
+  const cc03 = st.deadlines.find((d) => d.title === 'Submission CC03');
+  assert.equal(cc03.courseCode, '', 'Group code CC03 must be sanitized to empty string');
+
+  store.clearDeadlines('past');
+  assert.equal(store.getState().deadlines.length, 1, 'clearDeadlines(past) must drop expired deadlines');
 });

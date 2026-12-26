@@ -100,7 +100,9 @@ async function generateRoadmapWithAi({
   deterministicPlan = null,
   fetchImpl = global.fetch,
 } = {}) {
-  const trackInfo = CAREER_TRACKS[track] || CAREER_TRACKS.balanced || { label: track };
+  const trackInfo = Array.isArray(CAREER_TRACKS)
+    ? (CAREER_TRACKS.find((t) => t && t.id === track) || CAREER_TRACKS[0] || { label: track })
+    : (CAREER_TRACKS[track] || CAREER_TRACKS.balanced || { label: track });
   const remainingCatalog = COURSES.filter(
     (c) => !completedCodes.includes(c.code)
   ).map((c) => ({
@@ -175,17 +177,25 @@ async function extractPortalPageWithAi({
   pageText = '',
   fetchImpl = global.fetch,
 } = {}) {
+  const now = new Date();
+  const todayIso = now.toISOString().slice(0, 10);
+  const currentYear = now.getFullYear();
+
   const promptText = [
     `Trích xuất dữ liệu học vụ từ văn bản trang web HCMUT (${portalId} — ${pageUrl}).`,
-    `Chỉ trích xuất những thông tin thực sự có trong văn bản bên dưới, không bịa đặt.`,
+    `Ngày hiện tại là ${todayIso} (năm ${currentYear}).`,
+    `QUY TẮC BẮT BUỘC:`,
+    `1. Chỉ trích xuất thông tin thực sự có trong văn bản bên dưới, không bịa đặt.`,
+    `2. Nếu ngày/tháng không ghi năm, hãy dùng đúng năm học hiện tại (${currentYear}) — TUYỆT ĐỐI KHÔNG tự tăng sang năm sau (${currentYear + 1}) nếu trang không ghi rõ năm ${currentYear + 1}.`,
+    `3. Trường "courseCode" PHẢI là mã môn học chuẩn HCMUT gồm đúng 2 chữ cái + 4 chữ số (VD: EE3201, MT1003, PH1003). KHÔNG đưa mã lớp/nhóm như CC03, L01, DT01 vào "courseCode" (nếu không thấy mã 6 ký tự thì để "").`,
     `Trả về JSON duy nhất với các mảng có thể rỗng:`,
     `{`,
     `  "portalId": "${portalId}",`,
     `  "profile": { "name": "", "studentId": "", "major": "" },`,
-    `  "transcript": [{ "code": "MT1003", "name": "", "credits": 4, "grade10": 8.5, "status": "completed" }],`,
+    `  "transcript": [{ "code": "MT1003", "name": "", "credits": 4, "grade10": 8.5, "status": "completed", "semester": "HK251" }],`,
     `  "timetable": [{ "courseCode": "EE3201", "courseName": "", "group": "L01", "day": 2, "startPeriod": 2, "endPeriod": 4, "room": "" }],`,
-    `  "exams": [{ "courseCode": "EE3201", "title": "", "date": "2027-05-20", "time": "07:30", "room": "" }],`,
-    `  "deadlines": [{ "courseCode": "EE3201", "title": "", "dueAt": "2027-01-10T23:59:00+07:00" }],`,
+    `  "exams": [{ "courseCode": "EE3201", "title": "", "date": "${todayIso}", "time": "07:30", "room": "" }],`,
+    `  "deadlines": [{ "courseCode": "", "courseName": "", "title": "", "dueAt": "${todayIso}T23:59:00+07:00" }],`,
     `  "dkmhWindows": [{ "name": "", "startAt": "", "endAt": "" }],`,
     `  "dkmhSections": [{ "courseCode": "EE3201", "group": "L01", "day": 2, "startPeriod": 2, "endPeriod": 4, "room": "", "lecturer": "", "campus": "CS1" }]`,
     `}`,
@@ -196,7 +206,7 @@ async function extractPortalPageWithAi({
   const res = await callGeminiJson({
     apiKey,
     parts: [{ text: promptText }],
-    systemInstruction: 'Bạn là bộ trích xuất dữ liệu học vụ HCMUT chính xác. Chỉ trả về JSON hợp lệ.',
+    systemInstruction: 'Bạn là bộ trích xuất dữ liệu học vụ HCMUT chính xác. Chỉ trả về JSON hợp lệ, giữ nguyên đúng ngày tháng thực tế trên trang.',
     temperature: 0.1,
     maxOutputTokens: 8192,
     fetchImpl,

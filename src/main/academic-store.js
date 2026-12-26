@@ -658,18 +658,65 @@ function createAcademicStore(filePath) {
       );
       state.lmsCourses = res.items;
       totalProcessed += res.count;
+
+      // Reflect active LMS courses in student's actual course statuses (without overriding completed or manualOverride)
+      for (const lc of data.lmsCourses) {
+        const code = normalizeCode(lc && (lc.courseCode || lc.code));
+        if (!/^[A-Z]{2}\d{4}$/.test(code)) continue;
+        const existing = state.courses[code] || null;
+        if (existing && (existing.manualOverride || existing.status === 'completed')) continue;
+        state.courses[code] = normalizeCourseEntry(
+          code,
+          {
+            name: lc.name || (existing && existing.name),
+            status: 'in_progress',
+            semester: lc.semester || (existing && existing.semester) || '',
+            manualOverride: false,
+          },
+          existing,
+          false
+        );
+      }
     }
 
-    // 6. Deadlines (preserve local completed: true)
+    // Also reflect current timetable courses as in_progress (without overriding completed or manualOverride)
+    if (Array.isArray(data.timetable) && data.timetable.length > 0) {
+      for (const tt of data.timetable) {
+        const code = normalizeCode(tt && (tt.courseCode || tt.code));
+        if (!/^[A-Z]{2}\d{4}$/.test(code)) continue;
+        const existing = state.courses[code] || null;
+        if (existing && (existing.manualOverride || existing.status === 'completed')) continue;
+        state.courses[code] = normalizeCourseEntry(
+          code,
+          {
+            name: tt.courseName || tt.name || (existing && existing.name),
+            status: 'in_progress',
+            semester: tt.semester || (existing && existing.semester) || '',
+            manualOverride: false,
+          },
+          existing,
+          false
+        );
+      }
+    }
+
+    // 6. Deadlines (preserve local completed: true, enforce valid 6-char HCMUT courseCode)
     if (Array.isArray(data.deadlines)) {
+      const sanitizeDeadlineCode = (rawCode) => {
+        const c = normalizeCode(rawCode);
+        return /^[A-Z]{2}\d{4}$/.test(c) ? c : '';
+      };
+      const baseDeadlines = data._replaceLmsDeadlines
+        ? (state.deadlines || []).filter((d) => d.source !== 'lms' || d.completed)
+        : state.deadlines;
       const res = upsertByKey(
-        state.deadlines,
+        baseDeadlines,
         data.deadlines,
         (item) => {
           const title = String(item.title || '').trim().toLowerCase();
           if (title) {
             return [
-              normalizeCode(item.courseCode),
+              sanitizeDeadlineCode(item.courseCode),
               title,
               String(item.dueAt || '').trim(),
             ].join('|');
@@ -680,7 +727,7 @@ function createAcademicStore(filePath) {
           ...(prev || {}),
           ...next,
           id: (prev && prev.id) || next.id || createId('dl'),
-          courseCode: normalizeCode(next.courseCode || (prev && prev.courseCode) || ''),
+          courseCode: sanitizeDeadlineCode(next.courseCode || (prev && prev.courseCode) || ''),
           completed: Boolean((prev && prev.completed) || next.completed),
           source: next.source || (prev && prev.source) || normalizedSource,
         })
@@ -1244,6 +1291,23 @@ function createAcademicStore(filePath) {
     return state.lastSyncAllAt;
   }
 
+  function clearDeadlines(mode = 'past') {
+    const state = loadState();
+    const nowMs = Date.now();
+    if (mode === 'all') {
+      state.deadlines = [];
+    } else {
+      state.deadlines = (state.deadlines || []).filter((d) => {
+        if (!d || !d.dueAt) return false;
+        const ms = new Date(d.dueAt).getTime();
+        if (Number.isNaN(ms)) return false;
+        return ms >= nowMs && !d.completed;
+      });
+    }
+    writeState(state);
+    return clone(state.deadlines);
+  }
+
   return {
     filePath: dbPath,
     getState,
@@ -1264,6 +1328,7 @@ function createAcademicStore(filePath) {
     addCustomCourse,
     removeCustomCourse,
     setSyncAllTimestamp,
+    clearDeadlines,
   };
 }
 

@@ -340,6 +340,8 @@
               <span class="muted" id="planner-sync-badge"></span>
               <button type="button" id="btn-planner-sync-all" class="primary-btn small-btn" title="Tự động mở ngầm StInfo, BK-LMS & ĐKMH để đồng bộ (~15s)">⚡ Đồng bộ nhanh</button>
               <button type="button" id="btn-planner-sync-deep" class="secondary-btn small-btn" title="Quét sâu cả từng trang môn BK-LMS + tự phân tích phong cách học & lộ trình AI">🧠 Đồng bộ sâu + AI</button>
+              <button type="button" id="btn-planner-toggle-sync-win" class="secondary-btn small-btn" title="Mở/Ẩn cửa sổ đồng bộ để quan sát trực tiếp hoặc tự bấm tới trang TKB/Bảng điểm">👁️ Xem cửa sổ đồng bộ</button>
+              <button type="button" id="btn-planner-capture-sync" class="secondary-btn small-btn hidden" title="Đọc ngay dữ liệu từ trang đang mở trong cửa sổ đồng bộ">📥 Đọc trang đang mở</button>
               <button type="button" id="btn-planner-ai-extract" class="secondary-btn small-btn">✨ AI đọc trang</button>
               <button type="button" id="btn-planner-export-ics" class="secondary-btn small-btn">📅 Xuất .ics</button>
             </div>
@@ -350,6 +352,8 @@
               <span id="planner-sync-progress-label">Đang đồng bộ MyBK...</span>
               <div class="planner-btn-row">
                 <span class="muted" id="planner-sync-progress-pct">0%</span>
+                <button type="button" id="btn-planner-pause-sync" class="secondary-btn small-btn">⏸ Tạm dừng</button>
+                <button type="button" id="btn-planner-capture-sync-inline" class="primary-btn small-btn">📥 Đọc trang đang mở</button>
                 <button type="button" id="btn-planner-cancel-sync" class="ghost-btn small-btn">Hủy</button>
               </div>
             </div>

@@ -1,23 +1,32 @@
 'use strict';
 
 /**
- * One-Click Background Multi-Portal Sync Orchestrator (v4.1.0)
+ * One-Click Background Multi-Portal Sync Orchestrator (v4.2.0)
  *
- * Visits HCMUT portals sequentially in a hidden BrowserWindow sharing the
- * authenticated Electron session partition (`persist:mybk-session`):
- *   - quick mode: StInfo (/app + SPA tabs) -> BK-LMS (/my/) -> ĐKMH (/dkmh/home.action)
+ * Visits HCMUT portals sequentially in a hidden (or live-watched) BrowserWindow sharing
+ * the authenticated Electron session partition (`persist:mybk-session`):
+ *   - quick mode: StInfo (/app + SPA tabs + direct TKB/transcript routes + /stinfo fallback)
+ *                 -> BK-LMS (/my/) -> ĐKMH (/dkmh/home.action)
  *   - deep  mode: quick + up to 8 active BK-LMS course pages + Tier-2 AI fallback on sparse pages
  *                 + personalized learning-style analysis + AI roadmap & missing course summaries
  *
- * Handles SSO redirects automatically (DPAPI auto-login, then temporary visible popup if 2FA/manual needed),
- * treats empty portals (e.g. ĐKMH outside registration window) as non-fatal, and supports cancellation.
+ * Interactive Live Watch & Capture controls:
+ *   - toggleWindowVisibility(): show/hide the sync window live (or open standalone inspector)
+ *   - setPaused(paused): pause/resume auto-navigation so user can manually click to TKB/transcript
+ *   - captureCurrentPage(): immediately extract & merge the currently displayed page in the sync window
  */
 
-const { isSsoUrl, isLmsLoginUrl } = require('./portals');
+const { isSsoUrl, isLmsLoginUrl, matchPortalIdForUrl } = require('./portals');
 const { getCourseByCode } = require('./curriculum-data');
 const { analyzeLearningStyle, buildPersonalizedRoadmap } = require('./learning-profile');
 
 const STINFO_URL = 'https://mybk.hcmut.edu.vn/app/';
+const STINFO_FALLBACK_ROUTES = [
+  'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/thoi-khoa-bieu',
+  'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/ket-qua-hoc-tap',
+  'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/lich-thi',
+  'https://mybk.hcmut.edu.vn/stinfo/',
+];
 const LMS_URL = 'https://lms.hcmut.edu.vn/my/';
 const DKMH_URL = 'https://mybk.hcmut.edu.vn/dkmh/home.action';
 const MAX_DEEP_LMS_COURSES = 8;
@@ -33,20 +42,40 @@ function buildStInfoSpaNavScript(keywords = []) {
     try {
       const kws = ${safeKw};
       const norm = (s) => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
-      const candidates = Array.from(document.querySelectorAll('a, button, [role="menuitem"], .nav-link, .menu-item, li'));
+      // Try expanding sidebar toggle if menu is collapsed
+      const toggle = document.querySelector('.sidebar-toggle, [data-widget="pushmenu"], button[aria-label*="menu" i], .navbar-toggler');
+      if (toggle && typeof toggle.click === 'function') {
+        const navVisible = document.querySelector('nav a, .sidebar a, aside a');
+        if (!navVisible || navVisible.offsetWidth === 0) {
+          toggle.click();
+        }
+      }
+      const candidates = Array.from(document.querySelectorAll('a, button, [role="menuitem"], .nav-link, .menu-item, .card, li'));
       for (const el of candidates) {
         const txt = norm(el.innerText || el.textContent || '');
-        if (!txt || txt.length > 60) continue;
+        if (!txt || txt.length > 75) continue;
         if (kws.some((kw) => txt.includes(kw))) {
           if (typeof el.click === 'function') {
             el.click();
-            return { clicked: true, label: (el.innerText || '').trim().slice(0, 50) };
+            return { clicked: true, label: (el.innerText || '').trim().slice(0, 60) };
           }
         }
       }
       return { clicked: false };
     } catch (e) {
       return { clicked: false, error: String(e && e.message || e) };
+    }
+  })();`;
+}
+
+function buildDomReadyCheckScript() {
+  return `(() => {
+    try {
+      const hasTable = document.querySelectorAll('table tr, [role="row"], .course-info-container, .dashboard-card, [data-region="event-list-item"]').length >= 2;
+      const textLen = document.body ? (document.body.innerText || '').trim().length : 0;
+      return { ready: hasTable || textLen > 400, hasTable, textLen };
+    } catch {
+      return { ready: true };
     }
   })();`;
 }
@@ -62,18 +91,204 @@ function createSyncOrchestrator({
   plannerAi,
   aiKeyVault,
   onProgress = () => {},
-  settleDelayMs = 2000,
+  settleDelayMs = 1500,
   ssoWaitTimeoutMs = 90000,
 } = {}) {
   let activeRun = null;
+  let inspectorWin = null;
+  let windowVisible = false;
 
   function isRunning() {
     return Boolean(activeRun);
   }
 
+  function getActiveWindow() {
+    if (activeRun && activeRun.win && !activeRun.win.isDestroyed()) return activeRun.win;
+    if (inspectorWin && !inspectorWin.isDestroyed()) return inspectorWin;
+    return null;
+  }
+
+  function emitCurrentProgress(extra = {}) {
+    if (!activeRun) {
+      try {
+        onProgress({
+          running: false,
+          windowVisible,
+          paused: false,
+          canCancel: false,
+          ...extra,
+        });
+      } catch {}
+      return;
+    }
+    try {
+      onProgress({
+        ...activeRun.lastProgress,
+        windowVisible,
+        paused: Boolean(activeRun.paused),
+        ...extra,
+      });
+    } catch {}
+  }
+
+  function toggleWindowVisibility(forceShow) {
+    let win = getActiveWindow();
+    if (!win) {
+      // Open standalone live inspector window on StInfo so user can navigate & capture TKB directly
+      if (forceShow === false) {
+        windowVisible = false;
+        emitCurrentProgress();
+        return { ok: true, visible: false };
+      }
+      inspectorWin = createHiddenWindow();
+      win = inspectorWin;
+      if (win && typeof win.on === 'function') {
+        win.on('closed', () => {
+          inspectorWin = null;
+          windowVisible = false;
+          emitCurrentProgress();
+        });
+      }
+      if (win && typeof win.loadURL === 'function') {
+        win.loadURL(STINFO_URL).catch(() => {});
+      }
+    }
+
+    const nextVisible = typeof forceShow === 'boolean' ? forceShow : !windowVisible;
+    windowVisible = nextVisible;
+    try {
+      if (nextVisible) {
+        if (typeof win.show === 'function') win.show();
+        if (typeof win.focus === 'function') win.focus();
+      } else if (typeof win.hide === 'function') {
+        win.hide();
+      }
+    } catch {
+      // ignore
+    }
+    emitCurrentProgress();
+    return { ok: true, visible: windowVisible };
+  }
+
+  function setPaused(paused) {
+    if (!activeRun) return { ok: false, paused: false };
+    activeRun.paused = Boolean(paused);
+    emitCurrentProgress({
+      stepLabel: activeRun.paused
+        ? '⏸ Đang tạm dừng — bạn có thể bấm tới đúng trang TKB/Bảng điểm rồi nhấn "📥 Đọc trang đang mở"'
+        : (activeRun.lastProgress && activeRun.lastProgress.stepLabel) || 'Đang tiếp tục đồng bộ...',
+    });
+    return { ok: true, paused: activeRun.paused };
+  }
+
+  async function waitWhilePaused(runState) {
+    while (runState && runState.paused && !runState.cancelled) {
+      await sleep(250);
+    }
+  }
+
+  async function waitForPageReady(win, runState) {
+    if (settleDelayMs <= 50) {
+      await sleep(settleDelayMs);
+      return;
+    }
+    const maxWait = Math.max(settleDelayMs, 200);
+    const deadline = Date.now() + Math.min(maxWait * 3, 5500);
+    await sleep(Math.min(settleDelayMs, 900));
+    while (Date.now() < deadline) {
+      if (!win || win.isDestroyed() || (runState && runState.cancelled)) return;
+      try {
+        const st = await win.webContents.executeJavaScript(buildDomReadyCheckScript(), true);
+        if (st && st.hasTable) return;
+      } catch {
+        return;
+      }
+      await sleep(400);
+    }
+  }
+
+  async function captureCurrentPage() {
+    const win = getActiveWindow();
+    if (!win || win.isDestroyed()) {
+      return { ok: false, error: 'Chưa có cửa sổ đồng bộ đang mở. Hãy bấm "👁️ Xem cửa sổ đồng bộ" trước.' };
+    }
+
+    const url = String(win.webContents.getURL() || '');
+    const portalId = matchPortalIdForUrl(url) || (url.includes('lms') ? 'lms' : (url.includes('dkmh') ? 'dkmh' : 'stinfo'));
+    const source = portalId === 'lms' ? 'lms' : (portalId === 'dkmh' ? 'dkmh' : 'stinfo');
+
+    let extractedCount = 0;
+    try {
+      if (source === 'stinfo') {
+        const raw = await win.webContents.executeJavaScript(portalSync.buildStInfoExtractScript(), true);
+        const norm = portalSync.normalizeStInfoPayload(raw);
+        extractedCount = (norm.courses || []).length + (norm.timetable || []).length + (norm.exams || []).length;
+        if (extractedCount > 0 || (norm.profile && norm.profile.studentId)) {
+          academicStore.mergeSyncedData('stinfo', norm);
+        }
+      } else if (source === 'lms') {
+        const raw = await win.webContents.executeJavaScript(portalSync.buildLmsExtractScript(), true);
+        const norm = portalSync.normalizeLmsPayload(raw);
+        extractedCount = (norm.lmsCourses || []).length + (norm.deadlines || []).length;
+        if (extractedCount > 0) {
+          academicStore.mergeSyncedData('lms', norm);
+        }
+      } else if (source === 'dkmh') {
+        const raw = await win.webContents.executeJavaScript(portalSync.buildDkmhExtractScript(), true);
+        const norm = portalSync.normalizeDkmhPayload(raw);
+        extractedCount = (norm.dkmhSections || []).length + (norm.dkmhWindows || []).length;
+        if (extractedCount > 0) {
+          academicStore.mergeSyncedData('dkmh', norm);
+        }
+      }
+
+      // Automatic Tier-2 AI fallback when DOM table extraction found 0 records on a non-empty page
+      if (extractedCount === 0) {
+        const apiKey = aiKeyVault && typeof aiKeyVault.loadApiKey === 'function' ? aiKeyVault.loadApiKey() : null;
+        if (apiKey && plannerAi && typeof plannerAi.extractPortalPageWithAi === 'function') {
+          const textPayload = await win.webContents.executeJavaScript(portalSync.buildPageTextExtractScript(), true);
+          if (textPayload && String(textPayload.bodyText || '').length >= 120) {
+            const aiRaw = await plannerAi.extractPortalPageWithAi({
+              apiKey,
+              portalId: source,
+              pageUrl: url,
+              pageText: `${textPayload.title || ''}\n${textPayload.tablesText || ''}\n${textPayload.bodyText || ''}`,
+            });
+            const normalizedAi = source === 'lms'
+              ? portalSync.normalizeLmsPayload(aiRaw)
+              : source === 'dkmh'
+                ? portalSync.normalizeDkmhPayload(aiRaw)
+                : portalSync.normalizeStInfoPayload(aiRaw);
+            academicStore.mergeSyncedData(source, normalizedAi);
+            extractedCount =
+              (normalizedAi.courses || []).length +
+              (normalizedAi.timetable || []).length +
+              (normalizedAi.exams || []).length +
+              (normalizedAi.lmsCourses || []).length +
+              (normalizedAi.deadlines || []).length +
+              (normalizedAi.dkmhSections || []).length;
+          }
+        }
+      }
+
+      return {
+        ok: true,
+        source,
+        url,
+        extractedCount,
+        message: extractedCount > 0
+          ? `Đã đọc thành công ${extractedCount} mục từ trang ${source.toUpperCase()}!`
+          : `Chưa thấy bảng điểm/TKB trên trang này (${url}). Hãy bấm sang mục Thời khóa biểu hoặc Bảng điểm rồi thử lại.`,
+      };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể đọc trang đang mở.' };
+    }
+  }
+
   function cancel() {
     if (!activeRun) return { ok: false, message: 'Không có tiến trình đồng bộ nào đang chạy.' };
     activeRun.cancelled = true;
+    activeRun.paused = false;
     try {
       if (activeRun.win && !activeRun.win.isDestroyed()) {
         activeRun.win.destroy();
@@ -142,22 +357,24 @@ function createSyncOrchestrator({
 
     // 2. Reveal window briefly so user can finish SSO / 2FA manually
     runState.warnings.push('Phiên đăng nhập HCMUT hết hạn — vui lòng đăng nhập SSO trong cửa sổ vừa mở.');
+    windowVisible = true;
     if (typeof win.show === 'function') win.show();
     if (typeof win.focus === 'function') win.focus();
+    emitCurrentProgress();
 
     const deadline = Date.now() + ssoWaitTimeoutMs;
     while (Date.now() < deadline) {
       if (runState.cancelled || win.isDestroyed()) return false;
       if (!checkAuth()) {
-        if (typeof win.hide === 'function') win.hide();
+        if (!runState.userRequestedVisible && typeof win.hide === 'function') {
+          win.hide();
+          windowVisible = false;
+        }
         await sleep(Math.min(settleDelayMs, 800));
-        // Reload original target if SSO landed on portal home
         if (targetUrl && !String(win.webContents.getURL() || '').startsWith(targetUrl.split('?')[0])) {
           try {
             await win.loadURL(targetUrl);
-          } catch {
-            // ignore
-          }
+          } catch {}
         }
         return true;
       }
@@ -165,23 +382,24 @@ function createSyncOrchestrator({
     }
 
     if (typeof win.hide === 'function') win.hide();
+    windowVisible = false;
     runState.warnings.push('Quá thời gian chờ đăng nhập SSO.');
     return false;
   }
 
   async function navigateAndExtract(win, runState, url, extractScript, { spaTabs = [] } = {}) {
+    await waitWhilePaused(runState);
     if (runState.cancelled || win.isDestroyed()) return { cancelled: true, payloads: [] };
 
     try {
       await win.loadURL(url);
     } catch (err) {
-      // Electron throws ERR_ABORTED on some SSO redirects; check current URL before failing
       if (!String(err && err.message || '').includes('ERR_ABORTED')) {
         return { error: err.message || 'Không thể tải trang', payloads: [] };
       }
     }
 
-    await sleep(settleDelayMs);
+    await waitForPageReady(win, runState);
     const authed = await ensureAuthenticated(win, runState, url);
     if (!authed) {
       return { error: 'Chưa đăng nhập SSO HCMUT.', payloads: [] };
@@ -197,11 +415,12 @@ function createSyncOrchestrator({
 
     // Optional SPA sub-tab traversal (for MyBK /app/ Bảng điểm, TKB, Lịch thi)
     for (const tabKeywords of spaTabs) {
+      await waitWhilePaused(runState);
       if (runState.cancelled || win.isDestroyed()) break;
       try {
         const navRes = await win.webContents.executeJavaScript(buildStInfoSpaNavScript(tabKeywords), true);
         if (navRes && navRes.clicked) {
-          await sleep(settleDelayMs);
+          await waitForPageReady(win, runState);
           const subRaw = await win.webContents.executeJavaScript(extractScript, true);
           if (subRaw) payloads.push(subRaw);
         }
@@ -213,9 +432,7 @@ function createSyncOrchestrator({
     let pageTextPayload = null;
     try {
       pageTextPayload = await win.webContents.executeJavaScript(portalSync.buildPageTextExtractScript(), true);
-    } catch {
-      // ignore
-    }
+    } catch {}
 
     return {
       payloads,
@@ -224,7 +441,7 @@ function createSyncOrchestrator({
     };
   }
 
-  async function syncAll({ mode = 'quick' } = {}) {
+  async function syncAll({ mode = 'quick', showWindow = false } = {}) {
     if (activeRun) {
       return { ok: false, error: 'Đang có một tiến trình đồng bộ chạy ngầm.' };
     }
@@ -234,7 +451,10 @@ function createSyncOrchestrator({
     const runState = {
       mode: normalizedMode,
       cancelled: false,
+      paused: false,
+      userRequestedVisible: Boolean(showWindow),
       win: null,
+      lastProgress: null,
       portalStatus: {
         stinfo: 'pending',
         lms: 'pending',
@@ -244,6 +464,7 @@ function createSyncOrchestrator({
       warnings: [],
       stats: {
         coursesSynced: 0,
+        timetableSynced: 0,
         deadlinesSynced: 0,
         dkmhSectionsSynced: 0,
         lmsPagesScanned: 0,
@@ -257,82 +478,125 @@ function createSyncOrchestrator({
       const percent = running
         ? Math.min(98, Math.round((stepIndex / totalSteps) * 100))
         : 100;
+      const payload = {
+        running,
+        mode: normalizedMode,
+        stepIndex,
+        totalSteps,
+        percent,
+        stepLabel,
+        portalStatus: { ...runState.portalStatus },
+        warnings: [...runState.warnings],
+        stats: { ...runState.stats },
+        canCancel: running,
+        windowVisible,
+        paused: Boolean(runState.paused),
+      };
+      runState.lastProgress = payload;
       try {
-        onProgress({
-          running,
-          mode: normalizedMode,
-          stepIndex,
-          totalSteps,
-          percent,
-          stepLabel,
-          portalStatus: { ...runState.portalStatus },
-          warnings: [...runState.warnings],
-          stats: { ...runState.stats },
-          canCancel: running,
-        });
-      } catch {
-        // ignore listener errors
-      }
+        onProgress(payload);
+      } catch {}
     };
 
     try {
+      // Close standalone inspector if open so we reuse one clean sync window
+      if (inspectorWin && !inspectorWin.isDestroyed()) {
+        try { inspectorWin.destroy(); } catch {}
+        inspectorWin = null;
+      }
+
       runState.win = createHiddenWindow();
       const win = runState.win;
+      windowVisible = Boolean(showWindow);
+      if (windowVisible && typeof win.show === 'function') {
+        win.show();
+      }
 
-      // STEP 1: StInfo (/app/ + Bảng điểm / TKB / Lịch thi SPA tabs)
+      // STEP 1: StInfo (/app/ + SPA tabs + direct TKB/transcript routes if needed)
       emit(0, 'Bước 1: Đang đọc Thông tin SV (Bảng điểm, TKB, Lịch thi)...');
       runState.portalStatus.stinfo = 'running';
       const stRes = await navigateAndExtract(win, runState, STINFO_URL, portalSync.buildStInfoExtractScript(), {
         spaTabs: [
-          ['bang diem', 'ket qua hoc tap'],
           ['thoi khoa bieu', 'lich hoc'],
+          ['bang diem', 'ket qua hoc tap'],
           ['lich thi'],
         ],
       });
 
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
-      let stFoundCount = 0;
-      if (stRes.error) {
-        runState.portalStatus.stinfo = 'error';
-        runState.warnings.push(`Thông tin SV: ${stRes.error}`);
-      } else {
-        for (const raw of stRes.payloads) {
+      let stCoursesFound = 0;
+      let stTimetableFound = 0;
+      let stExamsFound = 0;
+
+      const absorbStInfoPayloads = (payloads = []) => {
+        for (const raw of payloads) {
           const norm = portalSync.normalizeStInfoPayload(raw);
-          const count = (norm.courses || []).length + (norm.timetable || []).length + (norm.exams || []).length;
-          stFoundCount += count;
-          if (count > 0 || (norm.profile && norm.profile.studentId)) {
+          stCoursesFound += (norm.courses || []).length;
+          stTimetableFound += (norm.timetable || []).length;
+          stExamsFound += (norm.exams || []).length;
+          if (
+            (norm.courses || []).length > 0 ||
+            (norm.timetable || []).length > 0 ||
+            (norm.exams || []).length > 0 ||
+            (norm.profile && norm.profile.studentId)
+          ) {
             academicStore.mergeSyncedData('stinfo', norm);
           }
         }
-        // Deep mode Tier-2 AI fallback if page has text but Tier-1 got 0 rows
-        if (
-          normalizedMode === 'deep' &&
-          stFoundCount === 0 &&
-          stRes.pageTextPayload &&
-          String(stRes.pageTextPayload.bodyText || '').length >= 200
-        ) {
-          const apiKey = aiKeyVault && typeof aiKeyVault.loadApiKey === 'function' ? aiKeyVault.loadApiKey() : null;
-          if (apiKey && plannerAi && typeof plannerAi.extractPortalPageWithAi === 'function') {
-            try {
-              const aiSt = await plannerAi.extractPortalPageWithAi({
-                apiKey,
-                portalId: 'stinfo',
-                pageUrl: stRes.pageUrl,
-                pageText: `${stRes.pageTextPayload.title || ''}\n${stRes.pageTextPayload.tablesText || ''}\n${stRes.pageTextPayload.bodyText || ''}`,
-              });
-              academicStore.mergeSyncedData('stinfo', aiSt);
-              runState.stats.aiExtractedPages += 1;
-              stFoundCount += 1;
-            } catch {
-              // Non-fatal
+      };
+
+      if (!stRes.error) {
+        absorbStInfoPayloads(stRes.payloads);
+      }
+
+      // If timetable or transcript still missing, visit direct known HCMUT StInfo sub-routes
+      if (!runState.cancelled && (stTimetableFound === 0 || stCoursesFound === 0)) {
+        for (const route of STINFO_FALLBACK_ROUTES) {
+          if (runState.cancelled || win.isDestroyed()) break;
+          if (route.includes('thoi-khoa-bieu') && stTimetableFound > 0) continue;
+          if (route.includes('ket-qua-hoc-tap') && stCoursesFound > 0) continue;
+          if (route.includes('lich-thi') && stExamsFound > 0) continue;
+          const subRes = await navigateAndExtract(win, runState, route, portalSync.buildStInfoExtractScript());
+          if (!subRes.error) {
+            absorbStInfoPayloads(subRes.payloads);
+          }
+          // In deep mode, if direct TKB/transcript page has substantial text but 0 DOM rows, invoke Tier-2 AI
+          if (
+            normalizedMode === 'deep' &&
+            stTimetableFound === 0 &&
+            route.includes('thoi-khoa-bieu') &&
+            subRes.pageTextPayload &&
+            String(subRes.pageTextPayload.bodyText || '').length >= 200
+          ) {
+            const apiKey = aiKeyVault && typeof aiKeyVault.loadApiKey === 'function' ? aiKeyVault.loadApiKey() : null;
+            if (apiKey && plannerAi && typeof plannerAi.extractPortalPageWithAi === 'function') {
+              try {
+                const aiSt = await plannerAi.extractPortalPageWithAi({
+                  apiKey,
+                  portalId: 'stinfo',
+                  pageUrl: subRes.pageUrl,
+                  pageText: `${subRes.pageTextPayload.title || ''}\n${subRes.pageTextPayload.tablesText || ''}\n${subRes.pageTextPayload.bodyText || ''}`,
+                });
+                const normAi = portalSync.normalizeStInfoPayload(aiSt);
+                absorbStInfoPayloads([normAi]);
+                runState.stats.aiExtractedPages += 1;
+              } catch {}
             }
           }
         }
+      }
+
+      const stFoundCount = stCoursesFound + stTimetableFound + stExamsFound;
+      if (stRes.error && stFoundCount === 0) {
+        runState.portalStatus.stinfo = 'error';
+        runState.warnings.push(`Thông tin SV: ${stRes.error}`);
+      } else {
         runState.stats.coursesSynced = Object.keys(academicStore.getState().courses || {}).length;
+        runState.stats.timetableSynced = (academicStore.getState().timetable || []).length;
         runState.portalStatus.stinfo = stFoundCount > 0 ? 'done' : 'empty';
-        if (stFoundCount === 0) {
-          runState.warnings.push('Thông tin SV: Không phát hiện bảng điểm/TKB mới (bạn có thể mở tab SV để kiểm tra).');
+        if (stTimetableFound === 0) {
+          runState.warnings.push('Chưa thấy bảng Thời khóa biểu tự động — bạn có thể bấm "👁️ Xem cửa sổ đồng bộ", mở mục TKB rồi nhấn "📥 Đọc trang đang mở".');
         }
       }
 
@@ -343,6 +607,7 @@ function createSyncOrchestrator({
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
       let discoveredLmsCourses = [];
+      let freshLmsDeadlines = [];
       if (lmsRes.error) {
         runState.portalStatus.lms = 'error';
         runState.warnings.push(`BK-LMS: ${lmsRes.error}`);
@@ -352,8 +617,12 @@ function createSyncOrchestrator({
           const norm = portalSync.normalizeLmsPayload(raw);
           lmsCount += (norm.lmsCourses || []).length + (norm.deadlines || []).length;
           discoveredLmsCourses.push(...(norm.lmsCourses || []));
+          freshLmsDeadlines.push(...(norm.deadlines || []));
           if (lmsCount > 0) {
-            academicStore.mergeSyncedData('lms', norm);
+            academicStore.mergeSyncedData('lms', {
+              ...norm,
+              _replaceLmsDeadlines: (norm.deadlines || []).length > 0,
+            });
           }
         }
         runState.stats.deadlinesSynced = (academicStore.getState().deadlines || []).length;
@@ -373,6 +642,7 @@ function createSyncOrchestrator({
         if (courseUrls.length > 0) {
           emit(2, `Bước 3: Đang quét sâu ${courseUrls.length} môn học trên BK-LMS...`);
           for (let i = 0; i < courseUrls.length; i++) {
+            await waitWhilePaused(runState);
             if (runState.cancelled || win.isDestroyed()) break;
             const cRes = await navigateAndExtract(win, runState, courseUrls[i], portalSync.buildLmsExtractScript());
             if (!cRes.error && cRes.payloads.length > 0) {
@@ -425,7 +695,6 @@ function createSyncOrchestrator({
       if (normalizedMode === 'deep' && !runState.cancelled) {
         const apiKey = aiKeyVault && typeof aiKeyVault.loadApiKey === 'function' ? aiKeyVault.loadApiKey() : null;
         if (apiKey && plannerAi) {
-          // 1. Update AI roadmap with personalized learning profile
           if (typeof plannerAi.generateRoadmapWithAi === 'function') {
             try {
               const coursesMap = currentState.courses || {};
@@ -454,7 +723,6 @@ function createSyncOrchestrator({
             }
           }
 
-          // 2. Generate missing summaries for up to 3 active/LMS courses
           if (typeof plannerAi.summarizeCourseWithAi === 'function') {
             const existingSummaries = currentState.summaries || {};
             const activeLmsCodes = (currentState.lmsCourses || [])
@@ -472,9 +740,7 @@ function createSyncOrchestrator({
                 const summary = await plannerAi.summarizeCourseWithAi({ apiKey, course, lmsData });
                 academicStore.saveCourseSummary(code, summary);
                 runState.stats.aiSummariesGenerated += 1;
-              } catch {
-                // Skip individual summary failure
-              }
+              } catch {}
             }
           }
         }
@@ -508,9 +774,8 @@ function createSyncOrchestrator({
         if (runState.win && !runState.win.isDestroyed()) {
           runState.win.destroy();
         }
-      } catch {
-        // ignore
-      }
+      } catch {}
+      windowVisible = false;
       activeRun = null;
     }
   }
@@ -519,6 +784,9 @@ function createSyncOrchestrator({
     syncAll,
     cancel,
     isRunning,
+    toggleWindowVisibility,
+    setPaused,
+    captureCurrentPage,
   };
 }
 

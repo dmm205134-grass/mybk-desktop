@@ -174,3 +174,44 @@ test('sync-orchestrator deep mode recovers from SSO redirect via DPAPI auto-logi
   assert.ok(store.getState().summaries.EE3201);
   assert.equal(store.getState().roadmap.summary, 'AI personalized roadmap');
 });
+
+test('sync-orchestrator supports Live Watch toggleWindowVisibility and manual captureCurrentPage for StInfo TKB', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-watch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createAcademicStore(path.join(dir, 'academic-db.json'));
+
+  let mockWin = null;
+  const orch = createSyncOrchestrator({
+    createHiddenWindow: () => {
+      mockWin = createMockHiddenWindow({
+        onLoadUrl: (url) => url,
+        onExecJs: (_script, url) => {
+          if (url.includes('mybk.hcmut.edu.vn')) {
+            return {
+              timetable: [
+                { code: 'EE3201', name: 'Thiết kế Vi mạch số', group: 'L01', day: 'Thứ 3', periods: '2-4', room: 'B1-204' },
+              ],
+            };
+          }
+          return {};
+        },
+      });
+      return mockWin;
+    },
+    academicStore: store,
+    portalSync,
+    settleDelayMs: 5,
+  });
+
+  const vis = orch.toggleWindowVisibility(true);
+  assert.equal(vis.ok, true);
+  assert.equal(vis.visible, true);
+  assert.equal(mockWin.isShown(), true);
+  await new Promise((r) => setTimeout(r, 10));
+
+  const cap = await orch.captureCurrentPage();
+  assert.equal(cap.ok, true);
+  assert.equal(cap.extractedCount, 1);
+  assert.equal(store.getState().timetable.length, 1);
+  assert.equal(store.getState().courses.EE3201.status, 'in_progress');
+});

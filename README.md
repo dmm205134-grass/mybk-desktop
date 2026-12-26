@@ -48,3 +48,9 @@
 ## Tính năng mới trong v4.1.0
 - **⚡ Đồng bộ 1 chạm chạy ngầm (`Quick` & `Deep + AI`)**: Chỉ cần bấm 1 nút để tự động mở ngầm `Thông tin SV` (Bảng điểm, TKB, Lịch thi), `BK-LMS` (Dashboard + tối đa 8 trang môn học ở chế độ Sâu), và `ĐKMH` dùng chung phiên đăng nhập SSO, có thanh tiến trình trực tiếp, tự khôi phục SSO và tùy chọn tự đồng bộ nhanh khi mở app (`>6h`).
 - **🧬 Tối ưu theo Phong cách học cá nhân**: Tự phân tích nhịp học thực tế (TC/kỳ, Học kỳ Hè, môn học vượt/dời, nhóm môn mạnh/yếu, môn ngoài khung, gợi ý học cải thiện), hỗ trợ tùy chỉnh chiến lược Đại cương/Chính trị, bật/tắt Học kỳ Hè (`HKx3`), ghim/dời môn tự do (kiểm tra cứng `TQ`/`SHT`) và thêm môn ngoài khung / tự chọn tự do.
+
+## Tính năng mới & Rework toàn diện trong v4.2.0
+- **⏰ Sửa chuẩn Deadline BK-LMS**: Đọc chuẩn timestamp & tiêu đề ngày nhóm của Moodle 4 Timeline, bỏ tự tăng năm sai khi AI đọc trang, lọc sạch mã nhóm giả (`CC03`/`L01`), tách rõ tab **Sắp tới / Đã qua** và thêm nút **🧹 Dọn cũ**.
+- **👁️ Cửa sổ đồng bộ trực tiếp & Đọc TKB chuẩn hơn**: Bổ sung tự duyệt các route trực tiếp của MyBK `/app/` (TKB, Bảng điểm, Lịch thi) + hỗ trợ bảng `rowspan`/PrimeNG/ARIA, kèm nút **👁️ Xem cửa sổ đồng bộ**, **⏸ Tạm dừng / ▶ Tiếp tục** và **📥 Đọc trang đang mở** để tự bấm tới đúng trang TKB nếu cần.
+- **📚 Tóm tắt môn 2 cột (Master-Detail) bám tình trạng học thật**: Mặc định hiển thị các môn **Đang học** (từ BK-LMS & TKB) và **Đã học** (từ bảng điểm, kể cả môn ngoài khung), bố cục 2 cột thoáng mắt dễ đọc, khung CTĐT tách sang bộ lọc phụ.
+- **🗺️ Rework hoàn toàn Lộ trình cá nhân**: Sửa triệt để lỗi xếp lẻ 2–3 TC/kỳ; tự động gom đủ **132 TC** (gồm đủ 24 TC tự chọn theo 4 định hướng TKVM), xếp cùng kỳ môn **Song hành (`SHT`)**, lấp đầy hợp lý **14–18 TC/kỳ chính**, và hỗ trợ **kéo-thả thẻ môn trực tiếp** giữa các kỳ kèm thanh chuyển kỳ nhanh.

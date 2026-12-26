@@ -756,24 +756,57 @@ function buildStInfoExtractScript() {
       const rawTimetableRows = [];
       const rawExamRows = [];
 
-      const tables = Array.from(document.querySelectorAll('table'));
+      const docs = [document];
+      try {
+        for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+          try {
+            if (frame.contentDocument && frame.contentDocument.body) {
+              docs.push(frame.contentDocument);
+            }
+          } catch {}
+        }
+      } catch {}
+
+      const collectTableGrid = (tableEl) => {
+        if (tableEl.tagName === 'TABLE') {
+          const allRows = Array.from(tableEl.querySelectorAll('tr'));
+          const theadRow = tableEl.querySelector('thead tr');
+          return {
+            headerRow: theadRow || allRows[0] || null,
+            dataRows: theadRow ? allRows.filter((r) => r !== theadRow) : allRows.slice(1),
+            getCells: (row) => Array.from(row.querySelectorAll('th, td')),
+          };
+        }
+        const allRows = Array.from(tableEl.querySelectorAll('[role="row"], .p-datatable-tbody > tr, .ant-table-row'));
+        const headerRow = tableEl.querySelector('[role="row"]:has([role="columnheader"]), thead tr') || allRows[0] || null;
+        return {
+          headerRow,
+          dataRows: allRows.filter((r) => r !== headerRow),
+          getCells: (row) => Array.from(row.querySelectorAll('[role="columnheader"], [role="cell"], [role="gridcell"], th, td')),
+        };
+      };
+
+      const tables = [];
+      for (const doc of docs) {
+        tables.push(...Array.from(doc.querySelectorAll('table, [role="table"], [role="grid"]')));
+      }
+
       for (const table of tables) {
-        const allRows = Array.from(table.querySelectorAll('tr'));
-        if (!allRows.length) continue;
+        const grid = collectTableGrid(table);
+        if (!grid.headerRow) continue;
+        const allRowsCount = grid.dataRows.length + 1;
 
         // Check key-value profile table (2-column label/value rows)
-        if (allRows.length <= 12) {
-          for (const tr of allRows) {
-            const cells = Array.from(tr.querySelectorAll('th, td'));
+        if (allRowsCount <= 12 && table.tagName === 'TABLE') {
+          for (const tr of [grid.headerRow, ...grid.dataRows]) {
+            const cells = grid.getCells(tr);
             if (cells.length === 2) {
               applyProfilePair(getText(cells[0]), getText(cells[1]));
             }
           }
         }
 
-        const theadRow = table.querySelector('thead tr');
-        const headerRow = theadRow || allRows[0];
-        const headerCells = Array.from(headerRow.querySelectorAll('th, td'));
+        const headerCells = grid.getCells(grid.headerRow);
         const headers = headerCells.map((c) => fold(getText(c)));
         const headerJoined = headers.join(' | ');
 
@@ -787,30 +820,32 @@ function buildStInfoExtractScript() {
         };
 
         const isExamTable =
-          /ngay\\s*thi/.test(headerJoined) ||
+          /ngay\\s*thi|exam\\s*date/.test(headerJoined) ||
           (/gio\\s*thi/.test(headerJoined) && /phong\\s*thi/.test(headerJoined));
         const isTimetableTable =
           !isExamTable &&
-          /thu/.test(headerJoined) &&
-          (/(tiet|phong|tuan)/.test(headerJoined));
+          (/(thu|\\bday\\b)/.test(headerJoined)) &&
+          (/(tiet|phong|tuan|period|room|week|gio\\s*hoc)/.test(headerJoined));
         const isTranscriptTable =
           !isExamTable &&
           !isTimetableTable &&
-          (/(ma\\s*mh|ma\\s*mon|ma\\s*hp|ma\\s*hoc\\s*phan)/.test(headerJoined)) &&
-          (/(diem|tk|tong\\s*ket|chu|tin\\s*chi|\\btc\\b)/.test(headerJoined));
+          (/(ma\\s*mh|ma\\s*mon|ma\\s*hp|ma\\s*hoc\\s*phan|course\\s*id|course\\s*code|subject\\s*code)/.test(headerJoined)) &&
+          (/(diem|tk|tong\\s*ket|chu|tin\\s*chi|\\btc\\b|credit|grade|gpa)/.test(headerJoined));
 
         if (!isExamTable && !isTimetableTable && !isTranscriptTable) continue;
 
-        const dataRows = theadRow ? allRows.filter((r) => r !== theadRow) : allRows.slice(1);
         let currentSemester = '';
+        let carryCode = '';
+        let carryName = '';
+        let carryGroup = '';
 
-        for (const tr of dataRows) {
-          const cells = Array.from(tr.querySelectorAll('td, th')).map((c) => getText(c));
+        for (const tr of grid.dataRows) {
+          const cells = grid.getCells(tr).map((c) => getText(c));
           if (!cells.length) continue;
 
           // Detect semester banner row inside table
           const rowText = cells.join(' ');
-          if (cells.length <= 2 && /(hoc\\s*ky|hk\\s*\\d{3})/i.test(fold(rowText))) {
+          if (cells.length <= 2 && /(hoc\\s*ky|hk\\s*\\d{3}|semester)/i.test(fold(rowText))) {
             currentSemester = clean(rowText);
             continue;
           }
@@ -818,19 +853,19 @@ function buildStInfoExtractScript() {
           const cellAt = (idx) => (idx >= 0 && idx < cells.length ? cells[idx] : '');
 
           if (isTranscriptTable) {
-            const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /ma\\s*hoc\\s*phan/]);
-            const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /ten\\s*hoc\\s*phan/]);
-            const credIdx = findCol([/tin\\s*chi/, /\\btc\\b/, /so\\s*tc/]);
-            const g10Idx = findCol([/diem\\s*tk/, /tong\\s*ket/, /diem\\s*10/, /he\\s*10/, /^diem$/]);
-            const g4Idx = findCol([/he\\s*4/, /diem\\s*4/]);
-            const letterIdx = findCol([/diem\\s*chu/, /chu/, /ket\\s*qua/]);
-            const semIdx = findCol([/hoc\\s*ky/, /\\bhk\\b/, /nam\\s*hoc/]);
+            const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /ma\\s*hoc\\s*phan/, /course\\s*id/, /course\\s*code/]);
+            const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /ten\\s*hoc\\s*phan/, /course\\s*name/, /subject/]);
+            const credIdx = findCol([/tin\\s*chi/, /\\btc\\b/, /so\\s*tc/, /credit/]);
+            const g10Idx = findCol([/diem\\s*tk/, /tong\\s*ket/, /diem\\s*10/, /he\\s*10/, /^diem$/, /score/, /grade/]);
+            const g4Idx = findCol([/he\\s*4/, /diem\\s*4/, /gpa/]);
+            const letterIdx = findCol([/diem\\s*chu/, /chu/, /ket\\s*qua/, /letter/]);
+            const semIdx = findCol([/hoc\\s*ky/, /\\bhk\\b/, /nam\\s*hoc/, /semester/]);
 
             const code = cellAt(codeIdx) || rowText;
             if (!/[A-Z]{2}\\d{4}/i.test(code)) continue;
 
             rawTranscriptRows.push({
-              code: cellAt(codeIdx),
+              code: cellAt(codeIdx) || (code.match(/[A-Z]{2}\\d{4}/i) || [''])[0],
               name: cellAt(nameIdx),
               credits: cellAt(credIdx),
               grade10: cellAt(g10Idx),
@@ -839,40 +874,59 @@ function buildStInfoExtractScript() {
               semesterTaken: cellAt(semIdx) || currentSemester,
             });
           } else if (isTimetableTable) {
-            const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/]);
-            const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /ten\\s*hoc\\s*phan/]);
-            const groupIdx = findCol([/nhom/, /to/, /lop/]);
-            const dayIdx = findCol([/thu/]);
-            const periodIdx = findCol([/tiet/]);
-            const roomIdx = findCol([/phong/]);
-            const campusIdx = findCol([/co\\s*so/, /\\bcs\\b/]);
-            const weeksIdx = findCol([/tuan/]);
-            const lecturerIdx = findCol([/giang\\s*vien/, /\\bgv\\b/, /can\\s*bo/]);
+            const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /course\\s*id/, /course\\s*code/]);
+            const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /ten\\s*hoc\\s*phan/, /course\\s*name/, /subject/]);
+            const groupIdx = findCol([/nhom/, /to/, /lop/, /group/]);
+            const dayIdx = findCol([/thu/, /\\bday\\b/]);
+            const periodIdx = findCol([/tiet/, /period/, /gio\\s*hoc/]);
+            const roomIdx = findCol([/phong/, /room/]);
+            const campusIdx = findCol([/co\\s*so/, /\\bcs\\b/, /campus/]);
+            const weeksIdx = findCol([/tuan/, /week/]);
+            const lecturerIdx = findCol([/giang\\s*vien/, /\\bgv\\b/, /can\\s*bo/, /lecturer/]);
 
-            if (!/[A-Z]{2}\\d{4}/i.test(rowText)) continue;
+            // Handle rowspan rows where courseCode is on the previous row
+            const codeMatch = (cellAt(codeIdx) || rowText).match(/\\b([A-Z]{2}\\d{4})\\b/i);
+            const rowOffset = headerCells.length - cells.length;
+            const shiftedCell = (idx) => {
+              if (idx < 0) return '';
+              const adj = rowOffset > 0 ? idx - rowOffset : idx;
+              return adj >= 0 && adj < cells.length ? cells[adj] : '';
+            };
+
+            if (codeMatch) {
+              carryCode = codeMatch[1].toUpperCase();
+              if (cellAt(nameIdx)) carryName = cellAt(nameIdx);
+              if (cellAt(groupIdx)) carryGroup = cellAt(groupIdx);
+            }
+            const effectiveCode = codeMatch ? codeMatch[1].toUpperCase() : carryCode;
+            if (!effectiveCode) continue;
+
+            const dayVal = cellAt(dayIdx) || shiftedCell(dayIdx);
+            const periodVal = cellAt(periodIdx) || shiftedCell(periodIdx);
+            if (!dayVal && !periodVal) continue;
 
             rawTimetableRows.push({
-              code: cellAt(codeIdx) || rowText,
-              name: cellAt(nameIdx),
-              group: cellAt(groupIdx),
-              day: cellAt(dayIdx),
-              periods: cellAt(periodIdx),
-              room: cellAt(roomIdx),
-              campus: cellAt(campusIdx),
-              weeks: cellAt(weeksIdx),
-              lecturer: cellAt(lecturerIdx),
+              code: effectiveCode,
+              name: cellAt(nameIdx) || carryName,
+              group: cellAt(groupIdx) || shiftedCell(groupIdx) || carryGroup,
+              day: dayVal,
+              periods: periodVal,
+              room: cellAt(roomIdx) || shiftedCell(roomIdx),
+              campus: cellAt(campusIdx) || shiftedCell(campusIdx),
+              weeks: cellAt(weeksIdx) || shiftedCell(weeksIdx),
+              lecturer: cellAt(lecturerIdx) || shiftedCell(lecturerIdx),
               semester: currentSemester,
             });
           } else if (isExamTable) {
-            const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/]);
-            const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/]);
+            const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /course\\s*id/]);
+            const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /course\\s*name/]);
             const typeIdx = findCol([/loai\\s*thi/, /ky\\s*thi/, /hinh\\s*thuc/, /dot\\s*thi/]);
-            const dateIdx = findCol([/ngay\\s*thi/, /ngay/]);
-            const timeIdx = findCol([/gio\\s*thi/, /gio/, /ca\\s*thi/]);
-            const roomIdx = findCol([/phong\\s*thi/, /phong/]);
-            const campusIdx = findCol([/co\\s*so/, /\\bcs\\b/]);
+            const dateIdx = findCol([/ngay\\s*thi/, /ngay/, /date/]);
+            const timeIdx = findCol([/gio\\s*thi/, /gio/, /ca\\s*thi/, /time/]);
+            const roomIdx = findCol([/phong\\s*thi/, /phong/, /room/]);
+            const campusIdx = findCol([/co\\s*so/, /\\bcs\\b/, /campus/]);
             const seatIdx = findCol([/stt/, /so\\s*bao\\s*danh/, /sbd/, /ghe/]);
-            const groupIdx = findCol([/nhom/, /to/]);
+            const groupIdx = findCol([/nhom/, /to/, /group/]);
 
             if (!/[A-Z]{2}\\d{4}/i.test(rowText)) continue;
 
@@ -984,30 +1038,74 @@ function buildLmsExtractScript() {
         }
       }
 
-      // Deadlines / Timeline / Calendar events
+      // Deadlines / Timeline / Calendar events (Moodle 3 & Moodle 4 grouped Timeline)
       const rawDeadlines = [];
+
+      const findGroupDateContext = (node) => {
+        // Moodle 4 Timeline puts date heading in a preceding sibling [data-region="event-list-content-date"]
+        let cur = node;
+        for (let depth = 0; depth < 4 && cur; depth += 1) {
+          let prev = cur.previousElementSibling;
+          let steps = 0;
+          while (prev && steps < 10) {
+            const region = getAttr(prev, 'data-region') || '';
+            if (region === 'event-list-content-date' || /^H[2-6]$/.test(prev.tagName)) {
+              const ts = getAttr(prev, 'data-timestamp') || '';
+              const txt = getText(prev);
+              if (ts || txt) return { ts: clean(ts), text: txt };
+            }
+            const innerDate = prev.querySelector && prev.querySelector('[data-region="event-list-content-date"], [data-timestamp]');
+            if (innerDate) {
+              const ts = getAttr(innerDate, 'data-timestamp') || '';
+              const txt = getText(innerDate);
+              if (ts || txt) return { ts: clean(ts), text: txt };
+            }
+            prev = prev.previousElementSibling;
+            steps += 1;
+          }
+          cur = cur.parentElement;
+        }
+        return { ts: '', text: '' };
+      };
+
       const eventNodes = Array.from(
         document.querySelectorAll(
-          '.block_timeline [data-region="event-list-item"], [data-region="event-list-item"], .event, [data-type="event"], .calendar_event_course'
+          '.block_timeline [data-region="event-list-item"], [data-region="event-list-item"], .block_calendar_upcoming .event, .event, [data-type="event"], .calendar_event_course'
         )
       );
 
       for (const node of eventNodes) {
-        const link = node.querySelector('a[href]');
-        const titleEl = node.querySelector('.event-name, .name, h3, h4, h6, a[href]');
-        const courseEl = node.querySelector('.course-name, .text-muted, small, [data-region="course-name"]');
-        const timeEl = node.querySelector('time[datetime], [data-timestamp], .date, .event-date, .due-date');
+        const link = node.querySelector('a[href*="/mod/"], a[href*="calendar/"], a[href]');
+        const titleEl = node.querySelector('.event-name, .event-name-container a, .name, h3, h4, h6, a[href]');
+        const courseEl = node.querySelector('.course-name, [data-region="course-name"], .event-name-container small, .text-muted, small');
+        const timeEl = node.querySelector('time[datetime], [data-timestamp], .date, .event-date, .due-date, small.text-right, .timeline-name + small');
 
         const evTitle = getText(titleEl);
         if (!evTitle) continue;
 
-        const tsAttr =
+        let tsAttr =
           getAttr(node, 'data-timestamp') ||
           (timeEl ? getAttr(timeEl, 'data-timestamp') : null) ||
           (timeEl ? getAttr(timeEl, 'datetime') : null) ||
           '';
 
-        const dueText = getText(timeEl) || clean(tsAttr);
+        // Check Moodle calendar link ?time=<10-digit unix>
+        const calLink = node.querySelector('a[href*="calendar/view.php"][href*="time="]');
+        if (!tsAttr && calLink) {
+          const cm = String(getAttr(calLink, 'href') || calLink.href || '').match(/[?&]time=(\\d{10})/);
+          if (cm) tsAttr = cm[1];
+        }
+
+        let dueText = getText(timeEl);
+        const groupCtx = findGroupDateContext(node);
+        // Combine grouped Moodle date header + HH:MM time when item only has time
+        if (groupCtx.text && (!dueText || /^\\d{1,2}:\\d{2}(\\s*[AP]M)?$/i.test(dueText))) {
+          dueText = dueText ? (groupCtx.text + ' ' + dueText) : groupCtx.text;
+        }
+        if (!tsAttr && !dueText && groupCtx.ts) {
+          tsAttr = groupCtx.ts;
+        }
+
         const url = link ? clean(getAttr(link, 'href') || link.href || '') : '';
         const typeAttr = getAttr(node, 'data-event-component') || getAttr(node, 'data-eventtype') || '';
         const completed =
@@ -1019,7 +1117,7 @@ function buildLmsExtractScript() {
           title: evTitle,
           courseName: getText(courseEl),
           dueTimestamp: clean(tsAttr),
-          dueText,
+          dueText: clean(dueText) || clean(tsAttr),
           url,
           type: clean(typeAttr),
           completed,

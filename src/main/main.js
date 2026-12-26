@@ -1613,9 +1613,14 @@ function registerIpcHandlers() {
         pageText: raw ? `${raw.title || ''}\n${raw.tablesText || ''}\n${raw.bodyText || ''}` : '',
       });
       const source = activePortalId === 'lms' ? 'lms' : (activePortalId === 'dkmh' ? 'dkmh' : 'stinfo');
-      academicStore.mergeSyncedData(source, extracted);
+      const normalized = source === 'lms'
+        ? normalizeLmsPayload(extracted)
+        : source === 'dkmh'
+          ? normalizeDkmhPayload(extracted)
+          : normalizeStInfoPayload(extracted);
+      academicStore.mergeSyncedData(source, normalized);
       broadcastPlannerUpdated();
-      return { ok: true, extracted, data: buildPlannerFullState() };
+      return { ok: true, extracted: normalized, data: buildPlannerFullState() };
     } catch (err) {
       return { ok: false, error: err.message || 'AI không thể đọc trang hiện tại.' };
     }
@@ -1718,6 +1723,36 @@ function registerIpcHandlers() {
   ipcMain.handle('planner:cancel-sync', () => {
     if (!syncOrchestrator) return { ok: false };
     return syncOrchestrator.cancel();
+  });
+
+  ipcMain.handle('planner:toggle-sync-window', (_event, forceShow) => {
+    if (!syncOrchestrator) return { ok: false };
+    return syncOrchestrator.toggleWindowVisibility(forceShow);
+  });
+
+  ipcMain.handle('planner:set-sync-paused', (_event, paused) => {
+    if (!syncOrchestrator) return { ok: false };
+    return syncOrchestrator.setPaused(paused);
+  });
+
+  ipcMain.handle('planner:capture-sync-page', async () => {
+    if (!syncOrchestrator) return { ok: false, error: 'Bộ đồng bộ chưa sẵn sàng.' };
+    const res = await syncOrchestrator.captureCurrentPage();
+    if (res && res.ok) {
+      broadcastPlannerUpdated();
+      if (reminderEngine) reminderEngine.checkNow().catch(() => {});
+    }
+    return { ...res, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:clear-deadlines', (_event, mode) => {
+    try {
+      academicStore.clearDeadlines(mode || 'past');
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể xóa deadline.' };
+    }
   });
 
   ipcMain.handle('planner:update-learning-profile', (_event, patch) => {
