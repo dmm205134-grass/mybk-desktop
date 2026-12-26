@@ -153,9 +153,20 @@ contextBridge.exposeInMainWorld('mybk', {
     ipcRenderer.on('planner:sync-status', handler);
     return () => ipcRenderer.removeListener('planner:sync-status', handler);
   },
+  onPlannerSyncProgress: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('planner:sync-progress', handler);
+    return () => ipcRenderer.removeListener('planner:sync-progress', handler);
+  },
   onPlannerAlert: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('planner:alert', handler);
     return () => ipcRenderer.removeListener('planner:alert', handler);
   },
+  plannerSyncAll: (opts) => ipcRenderer.invoke('planner:sync-all', opts),
+  plannerCancelSync: () => ipcRenderer.invoke('planner:cancel-sync'),
+  plannerUpdateLearningProfile: (patch) => ipcRenderer.invoke('planner:update-learning-profile', patch),
+  plannerUpdateRoadmapRules: (patch) => ipcRenderer.invoke('planner:update-roadmap-rules', patch),
+  plannerAddCustomCourse: (course) => ipcRenderer.invoke('planner:add-custom-course', course),
+  plannerRemoveCustomCourse: (code) => ipcRenderer.invoke('planner:remove-custom-course', code),
 });

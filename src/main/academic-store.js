@@ -15,6 +15,12 @@ const {
   getDownstreamDependents,
   computeBottleneckScore,
 } = require('./curriculum-data');
+const {
+  DEFAULT_LEARNING_PROFILE,
+  DEFAULT_ROADMAP_RULES,
+  normalizeLearningProfile,
+  normalizeRoadmapRules,
+} = require('./learning-profile');
 
 const VALID_COURSE_STATUSES = Object.freeze([
   'not_started',
@@ -141,6 +147,16 @@ function createDefaultState() {
       },
     },
     firedAlerts: {},
+    learningProfile: { ...DEFAULT_LEARNING_PROFILE },
+    customRoadmapRules: {
+      ...DEFAULT_ROADMAP_RULES,
+      pinnedCourses: {},
+      priorityNextTerm: [],
+      excludedCodes: [],
+      retakeCodes: [],
+      customCourses: [],
+    },
+    lastSyncAllAt: null,
     syncMeta: {
       stinfo: createDefaultSyncEntry(),
       lms: createDefaultSyncEntry(),
@@ -260,6 +276,9 @@ function normalizeState(raw) {
     reminders: Array.isArray(raw.reminders) ? raw.reminders : [],
     reminderSettings: normalizeReminderSettings(raw.reminderSettings, defaults.reminderSettings),
     firedAlerts: isPlainObject(raw.firedAlerts) ? raw.firedAlerts : {},
+    learningProfile: normalizeLearningProfile(raw.learningProfile),
+    customRoadmapRules: normalizeRoadmapRules(raw.customRoadmapRules),
+    lastSyncAllAt: typeof raw.lastSyncAllAt === 'string' && raw.lastSyncAllAt.trim() ? raw.lastSyncAllAt : null,
     syncMeta: {
       stinfo: {
         ...createDefaultSyncEntry(),
@@ -1140,6 +1159,91 @@ function createAcademicStore(filePath) {
     };
   }
 
+  function updateLearningProfile(patch = {}) {
+    const state = loadState();
+    state.learningProfile = normalizeLearningProfile({
+      ...(state.learningProfile || {}),
+      ...(isPlainObject(patch) ? patch : {}),
+    });
+    writeState(state);
+    return clone(state.learningProfile);
+  }
+
+  function updateCustomRoadmapRules(patch = {}) {
+    const state = loadState();
+    const current = normalizeRoadmapRules(state.customRoadmapRules);
+    const next = { ...current };
+    if (isPlainObject(patch)) {
+      if (patch.pinnedCourses !== undefined) {
+        next.pinnedCourses = patch.pinnedCourses;
+      }
+      if (patch.pinCourse && typeof patch.pinCourse === 'object') {
+        const code = normalizeCode(patch.pinCourse.code);
+        const sem = String(patch.pinCourse.semester || '').trim();
+        if (code) {
+          next.pinnedCourses = { ...next.pinnedCourses };
+          if (sem) next.pinnedCourses[code] = sem;
+          else delete next.pinnedCourses[code];
+        }
+      }
+      if (patch.priorityNextTerm !== undefined) next.priorityNextTerm = patch.priorityNextTerm;
+      if (patch.excludedCodes !== undefined) next.excludedCodes = patch.excludedCodes;
+      if (patch.retakeCodes !== undefined) next.retakeCodes = patch.retakeCodes;
+      if (patch.toggleRetakeCode) {
+        const code = normalizeCode(patch.toggleRetakeCode);
+        if (code) {
+          const set = new Set(next.retakeCodes);
+          if (set.has(code)) set.delete(code);
+          else set.add(code);
+          next.retakeCodes = Array.from(set);
+        }
+      }
+      if (patch.customCourses !== undefined) next.customCourses = patch.customCourses;
+    }
+    state.customRoadmapRules = normalizeRoadmapRules(next);
+    writeState(state);
+    return clone(state.customRoadmapRules);
+  }
+
+  function addCustomCourse(course = {}) {
+    const code = normalizeCode(course.code);
+    if (!code) throw new Error('Mã môn học không được để trống.');
+    const state = loadState();
+    const current = normalizeRoadmapRules(state.customRoadmapRules);
+    const filtered = current.customCourses.filter((c) => c.code !== code);
+    filtered.push({
+      code,
+      name: String(course.name || code).trim(),
+      credits: Number(course.credits ?? 3),
+      targetSemester: String(course.targetSemester || '').trim(),
+    });
+    state.customRoadmapRules = normalizeRoadmapRules({ ...current, customCourses: filtered });
+    writeState(state);
+    return clone(state.customRoadmapRules);
+  }
+
+  function removeCustomCourse(code) {
+    const norm = normalizeCode(code);
+    const state = loadState();
+    const current = normalizeRoadmapRules(state.customRoadmapRules);
+    const nextPinned = { ...current.pinnedCourses };
+    delete nextPinned[norm];
+    state.customRoadmapRules = normalizeRoadmapRules({
+      ...current,
+      pinnedCourses: nextPinned,
+      customCourses: current.customCourses.filter((c) => c.code !== norm),
+    });
+    writeState(state);
+    return clone(state.customRoadmapRules);
+  }
+
+  function setSyncAllTimestamp(ts = new Date().toISOString()) {
+    const state = loadState();
+    state.lastSyncAllAt = typeof ts === 'string' && ts.trim() ? ts : new Date().toISOString();
+    writeState(state);
+    return state.lastSyncAllAt;
+  }
+
   return {
     filePath: dbPath,
     getState,
@@ -1155,6 +1259,11 @@ function createAcademicStore(filePath) {
     markAlertFired,
     hasAlertFired,
     computeProgressSummary,
+    updateLearningProfile,
+    updateCustomRoadmapRules,
+    addCustomCourse,
+    removeCustomCourse,
+    setSyncAllTimestamp,
   };
 }
 

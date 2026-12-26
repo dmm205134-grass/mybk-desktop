@@ -41,14 +41,21 @@ const {
   parseManualDkmhText,
   parseManualTranscriptText,
 } = require('./portal-sync');
+const portalSync = require('./portal-sync');
 const { buildTimetableOptions, exportToIcs } = require('./dkmh-scheduler');
 const { createTelegramVault, createReminderEngine } = require('./reminder-engine');
+const plannerAi = require('./planner-ai');
 const {
   summarizeCourseWithAi,
   generateRoadmapWithAi,
   extractPortalPageWithAi,
   analyzeDkmhWithAi,
-} = require('./planner-ai');
+} = plannerAi;
+const {
+  analyzeLearningStyle,
+  buildPersonalizedRoadmap,
+} = require('./learning-profile');
+const { createSyncOrchestrator } = require('./sync-orchestrator');
 const {
   createAiKeyVault,
   extractExamWithAi,
@@ -97,6 +104,7 @@ let aiKeyVault = null;
 let academicStore = null;
 let telegramVault = null;
 let reminderEngine = null;
+let syncOrchestrator = null;
 let currentSettings = null;
 let activePortalId = 'lms';
 let activeMode = 'portal'; // 'portal' | 'exam' | 'planner'
@@ -579,6 +587,8 @@ function buildPlannerFullState() {
   return {
     state,
     progress: academicStore.computeProgressSummary(),
+    learningAnalysis: analyzeLearningStyle(state),
+    personalizedPlan: buildPersonalizedRoadmap(state),
     curriculum: {
       meta: CURRICULUM_META,
       semesters: CURRICULUM_SEMESTERS,
@@ -1657,6 +1667,9 @@ function registerIpcHandlers() {
       if (!apiKey) throw new Error('Cần cài đặt Gemini API Key trước.');
       const st = academicStore.getState();
       const progress = academicStore.computeProgressSummary();
+      const learningAnalysis = analyzeLearningStyle(st);
+      const track = (opts && opts.track) || (st.roadmap && st.roadmap.track) || 'balanced';
+      const deterministicPlan = buildPersonalizedRoadmap(st, { track });
       const completedCodes = Object.values(st.courses || {})
         .filter((c) => c && c.status === 'completed')
         .map((c) => c.code);
@@ -1668,15 +1681,82 @@ function registerIpcHandlers() {
         progressSummary: progress,
         completedCodes,
         enrolledCodes,
-        track: (opts && opts.track) || 'balanced',
-        targetCreditsPerTerm: (opts && opts.targetCreditsPerTerm) || 17,
-        goal: (opts && opts.goal) || '',
+        track,
+        targetCreditsPerTerm:
+          (opts && opts.targetCreditsPerTerm) ||
+          (st.learningProfile && st.learningProfile.targetCreditsMainTerm) ||
+          16,
+        goal: (opts && opts.goal) || (st.learningProfile && st.learningProfile.customNotes) || '',
+        learningAnalysis,
+        learningProfile: st.learningProfile,
+        customRoadmapRules: st.customRoadmapRules,
+        deterministicPlan,
       });
       academicStore.saveRoadmap(roadmap);
       broadcastPlannerUpdated();
       return { ok: true, roadmap, data: buildPlannerFullState() };
     } catch (err) {
       return { ok: false, error: err.message || 'Không thể lập lộ trình học.' };
+    }
+  });
+
+  ipcMain.handle('planner:sync-all', async (_event, opts) => {
+    try {
+      if (!syncOrchestrator) throw new Error('Bộ đồng bộ nền chưa sẵn sàng.');
+      const mode = opts && opts.mode === 'deep' ? 'deep' : 'quick';
+      const res = await syncOrchestrator.syncAll({ mode });
+      broadcastPlannerUpdated();
+      if (reminderEngine) {
+        reminderEngine.checkNow().catch(() => {});
+      }
+      return { ...res, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Đồng bộ toàn bộ thất bại.' };
+    }
+  });
+
+  ipcMain.handle('planner:cancel-sync', () => {
+    if (!syncOrchestrator) return { ok: false };
+    return syncOrchestrator.cancel();
+  });
+
+  ipcMain.handle('planner:update-learning-profile', (_event, patch) => {
+    try {
+      academicStore.updateLearningProfile(patch || {});
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể cập nhật hồ sơ học tập.' };
+    }
+  });
+
+  ipcMain.handle('planner:update-roadmap-rules', (_event, patch) => {
+    try {
+      academicStore.updateCustomRoadmapRules(patch || {});
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể cập nhật quy tắc lộ trình.' };
+    }
+  });
+
+  ipcMain.handle('planner:add-custom-course', (_event, course) => {
+    try {
+      academicStore.addCustomCourse(course || {});
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể thêm môn ngoài khung.' };
+    }
+  });
+
+  ipcMain.handle('planner:remove-custom-course', (_event, code) => {
+    try {
+      academicStore.removeCustomCourse(code);
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể xóa môn ngoài khung.' };
     }
   });
 
@@ -1887,6 +1967,31 @@ if (!gotLock) {
     });
     reminderEngine.start(60000);
 
+    syncOrchestrator = createSyncOrchestrator({
+      createHiddenWindow: () =>
+        new BrowserWindow({
+          width: 1200,
+          height: 820,
+          show: false,
+          title: 'MyBK Đồng bộ tự động',
+          webPreferences: {
+            partition: SESSION_PARTITION,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        }),
+      loadSsoCredentials: () => (credentialVault ? credentialVault.load() : null),
+      buildAutoLoginScript: buildSsoAutofillScript,
+      academicStore,
+      portalSync,
+      plannerAi,
+      aiKeyVault,
+      onProgress: (progress) => {
+        sendToShell('planner:sync-progress', progress);
+      },
+    });
+
     currentSettings = settingsStore.load();
     activePortalId = currentSettings.lastTab || 'lms';
     splitState.ratio = currentSettings.splitRatio || 0.52;
@@ -1904,6 +2009,25 @@ if (!gotLock) {
         sendToShell('updater:status', { state: 'available', info: res });
       }
     }, 5000);
+
+    // Optional background quick auto-sync on startup (>6h since last sync)
+    setTimeout(async () => {
+      try {
+        if (!academicStore || !syncOrchestrator || syncOrchestrator.isRunning()) return;
+        const st = academicStore.getState();
+        if (!st.learningProfile || !st.learningProfile.autoSyncOnStartup) return;
+        const creds = credentialVault ? credentialVault.load() : null;
+        if (!creds || !creds.username) return;
+        const lastMs = st.lastSyncAllAt ? new Date(st.lastSyncAllAt).getTime() : 0;
+        const sixHoursMs = 6 * 60 * 60 * 1000;
+        if (lastMs && Date.now() - lastMs < sixHoursMs) return;
+        await syncOrchestrator.syncAll({ mode: 'quick' });
+        broadcastPlannerUpdated();
+        if (reminderEngine) reminderEngine.checkNow().catch(() => {});
+      } catch {
+        // Non-fatal background startup sync
+      }
+    }, 7000);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {

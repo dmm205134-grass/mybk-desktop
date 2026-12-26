@@ -44,3 +44,7 @@
 - **Tự đọc dữ liệu MyBK 3 tầng**: tự động quét DOM khi duyệt `Thông tin SV` / `BK-LMS` / `ĐKMH`, kết hợp nút `✨ AI đọc trang hiện tại` và nhập thủ công dự phòng.
 - **Bộ xếp lịch ĐKMH không trùng**: sinh 2–3 phương án TKB trên lưới tuần Thứ 2–Thứ 7 (Tiết 1–16), cảnh báo môn nút cổ chai (`TQ`/`SHT`/`KN`), tô sáng trực tiếp lên bảng ĐKMH và xuất lịch `.ics`.
 - **Nhắc nhở Windows & Điện thoại**: hỗ trợ cả `ntfy.sh` và `Telegram Bot` (mã hóa Windows DPAPI), nhắc trước 3 ngày / 24h / 3h cho deadline BK-LMS, giờ yên tĩnh `23:00–06:30`.
+
+## Tính năng mới trong v4.1.0
+- **⚡ Đồng bộ 1 chạm chạy ngầm (`Quick` & `Deep + AI`)**: Chỉ cần bấm 1 nút để tự động mở ngầm `Thông tin SV` (Bảng điểm, TKB, Lịch thi), `BK-LMS` (Dashboard + tối đa 8 trang môn học ở chế độ Sâu), và `ĐKMH` dùng chung phiên đăng nhập SSO, có thanh tiến trình trực tiếp, tự khôi phục SSO và tùy chọn tự đồng bộ nhanh khi mở app (`>6h`).
+- **🧬 Tối ưu theo Phong cách học cá nhân**: Tự phân tích nhịp học thực tế (TC/kỳ, Học kỳ Hè, môn học vượt/dời, nhóm môn mạnh/yếu, môn ngoài khung, gợi ý học cải thiện), hỗ trợ tùy chỉnh chiến lược Đại cương/Chính trị, bật/tắt Học kỳ Hè (`HKx3`), ghim/dời môn tự do (kiểm tra cứng `TQ`/`SHT`) và thêm môn ngoài khung / tự chọn tự do.

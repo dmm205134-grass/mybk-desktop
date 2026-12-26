@@ -338,16 +338,29 @@
             </div>
             <div class="planner-btn-row">
               <span class="muted" id="planner-sync-badge"></span>
-              <button type="button" id="btn-planner-sync-all" class="secondary-btn small-btn">🔄 Đồng bộ MyBK</button>
-              <button type="button" id="btn-planner-ai-extract" class="secondary-btn small-btn">✨ AI đọc trang hiện tại</button>
+              <button type="button" id="btn-planner-sync-all" class="primary-btn small-btn" title="Tự động mở ngầm StInfo, BK-LMS & ĐKMH để đồng bộ (~15s)">⚡ Đồng bộ nhanh</button>
+              <button type="button" id="btn-planner-sync-deep" class="secondary-btn small-btn" title="Quét sâu cả từng trang môn BK-LMS + tự phân tích phong cách học & lộ trình AI">🧠 Đồng bộ sâu + AI</button>
+              <button type="button" id="btn-planner-ai-extract" class="secondary-btn small-btn">✨ AI đọc trang</button>
               <button type="button" id="btn-planner-export-ics" class="secondary-btn small-btn">📅 Xuất .ics</button>
             </div>
+          </div>
+
+          <div class="planner-sync-progress hidden" id="planner-sync-progress">
+            <div class="planner-sync-progress-head">
+              <span id="planner-sync-progress-label">Đang đồng bộ MyBK...</span>
+              <div class="planner-btn-row">
+                <span class="muted" id="planner-sync-progress-pct">0%</span>
+                <button type="button" id="btn-planner-cancel-sync" class="ghost-btn small-btn">Hủy</button>
+              </div>
+            </div>
+            <div class="stat-bar"><span id="planner-sync-progress-bar" style="width:0%"></span></div>
+            <div class="planner-sync-portal-pills" id="planner-sync-portal-pills"></div>
           </div>
 
           <div class="planner-tab-bar" id="planner-tab-bar">
             <button type="button" class="planner-tab-btn active" data-tab="overview">Tổng quan & Đồng bộ</button>
             <button type="button" class="planner-tab-btn" data-tab="courses">Tóm tắt môn</button>
-            <button type="button" class="planner-tab-btn" data-tab="roadmap">Lộ trình 8 kỳ</button>
+            <button type="button" class="planner-tab-btn" data-tab="roadmap">Lộ trình cá nhân</button>
             <button type="button" class="planner-tab-btn" data-tab="dkmh">Xếp lịch ĐKMH</button>
             <button type="button" class="planner-tab-btn" data-tab="reminders">Nhắc nhở & Điện thoại</button>
           </div>

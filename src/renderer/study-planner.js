@@ -14,8 +14,15 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     content: document.getElementById('planner-tab-content'),
     syncBadge: document.getElementById('planner-sync-badge'),
     btnSyncAll: document.getElementById('btn-planner-sync-all'),
+    btnSyncDeep: document.getElementById('btn-planner-sync-deep'),
     btnAiExtract: document.getElementById('btn-planner-ai-extract'),
     btnExportIcs: document.getElementById('btn-planner-export-ics'),
+    syncProgress: document.getElementById('planner-sync-progress'),
+    syncProgressLabel: document.getElementById('planner-sync-progress-label'),
+    syncProgressPct: document.getElementById('planner-sync-progress-pct'),
+    syncProgressBar: document.getElementById('planner-sync-progress-bar'),
+    syncPortalPills: document.getElementById('planner-sync-portal-pills'),
+    btnCancelSync: document.getElementById('btn-planner-cancel-sync'),
   };
 
   const ui = {
@@ -88,11 +95,15 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
 
   // --- TAB 1: TỔNG QUAN & ĐỒNG BỘ ---
   function renderOverview() {
-    const { state, progress } = ui.data;
+    const { state, progress, learningAnalysis } = ui.data;
+    const lp = state.learningProfile || {};
+    const rules = state.customRoadmapRules || {};
+    const la = learningAnalysis || {};
     const pct = Math.min(100, Math.round(((progress.completedCredits || 0) / (progress.totalRequired || 132)) * 100));
     const deadlines = (state.deadlines || []).filter((d) => !d.completed).slice(0, 8);
     const timetable = state.timetable || [];
     const bottlenecks = progress.bottleneckCourses || [];
+    const retakeSet = new Set(rules.retakeCodes || []);
 
     dom.content.innerHTML = `
       <div class="planner-grid-4">
@@ -105,7 +116,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         <div class="planner-stat-card">
           <span class="stat-label">GPA tích lũy</span>
           <strong class="stat-val">${progress.gpa4 != null ? Number(progress.gpa4).toFixed(2) : '—'} / 4.0</strong>
-          <span class="stat-sub">Hệ 10: ${progress.gpa10 != null ? Number(progress.gpa10).toFixed(2) : '—'}</span>
+          <span class="stat-sub">Hệ 10: ${progress.gpa10 != null ? Number(progress.gpa10).toFixed(2) : '—'}${la.avgCreditsPerMainTerm ? ` · Nhịp ~${la.avgCreditsPerMainTerm} TC/kỳ` : ''}</span>
         </div>
         <div class="planner-stat-card">
           <span class="stat-label">Deadline BK-LMS</span>
@@ -119,6 +130,29 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         </div>
       </div>
 
+      <div class="planner-card">
+        <div class="planner-card-head">
+          <h3>🧬 Phân tích phong cách học của bạn</h3>
+          <label class="planner-inline-toggle" title="Tự chạy Đồng bộ nhanh ngầm sau khi mở app nếu lần đồng bộ gần nhất cách hơn 6 giờ">
+            <input type="checkbox" id="chk-auto-sync-startup" ${lp.autoSyncOnStartup ? 'checked' : ''} />
+            <span>Tự đồng bộ nhanh khi mở app (&gt;6h)</span>
+          </label>
+        </div>
+        <ul class="planner-insights-list">
+          ${(la.insights || ['Bấm ⚡ Đồng bộ nhanh hoặc 🧠 Đồng bộ sâu + AI để tự đọc bảng điểm & phân tích phong cách học của bạn.']).map((line) => `<li>${esc(line)}</li>`).join('')}
+        </ul>
+        ${(la.retakeCandidates || []).length > 0 ? `
+          <div class="planner-retake-bar">
+            <span class="muted">Gợi ý học lại / cải thiện điểm:</span>
+            <div class="summary-tags">
+              ${la.retakeCandidates.slice(0, 6).map((c) => `
+                <button type="button" class="roadmap-course-chip btn-toggle-retake ${retakeSet.has(c.code) ? 'retake-active' : ''}" data-code="${esc(c.code)}" title="${esc(c.reason)}">
+                  ${retakeSet.has(c.code) ? '✅ ' : '🔄 '}${esc(c.code)} (${c.letter || c.grade10 || 'F'})
+                </button>`).join('')}
+            </div>
+          </div>` : ''}
+      </div>
+
       <div class="planner-two-col">
         <div class="planner-card">
           <div class="planner-card-head">
@@ -126,7 +160,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
             <button type="button" class="secondary-btn small-btn" id="btn-sync-lms-quick">🔄 Đồng bộ LMS</button>
           </div>
           ${deadlines.length === 0
-            ? '<p class="muted">Chưa có deadline nào. Mở BK-LMS để app tự đọc hoặc bấm Đồng bộ.</p>'
+            ? '<p class="muted">Chưa có deadline nào. Bấm <strong>⚡ Đồng bộ nhanh</strong> ở trên để tự lấy dữ liệu từ BK-LMS.</p>'
             : `<div class="planner-list">${deadlines.map((d) => `
                 <div class="planner-list-row">
                   <div>
@@ -143,7 +177,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
             <button type="button" class="secondary-btn small-btn" id="btn-sync-stinfo-quick">🔄 Đồng bộ StInfo</button>
           </div>
           ${timetable.length === 0
-            ? '<p class="muted">Chưa có TKB. Mở mục Thông tin SV → Thời khóa biểu để tự đồng bộ.</p>'
+            ? '<p class="muted">Chưa có TKB. Bấm <strong>⚡ Đồng bộ nhanh</strong> để app tự vào Thông tin SV lấy TKB & Bảng điểm.</p>'
             : `<div class="planner-list">${timetable.slice(0, 8).map((c) => `
                 <div class="planner-list-row">
                   <div>
@@ -169,6 +203,29 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         <textarea id="planner-manual-text" class="planner-textarea" rows="3" placeholder="Dán bảng điểm từ Thông tin SV hoặc bảng nhóm lớp từ cổng ĐKMH vào đây..."></textarea>
       </div>
     `;
+
+    const chkAuto = document.getElementById('chk-auto-sync-startup');
+    if (chkAuto) {
+      chkAuto.addEventListener('change', async () => {
+        const res = await window.mybk.plannerUpdateLearningProfile({ autoSyncOnStartup: chkAuto.checked });
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast(chkAuto.checked ? 'Đã bật tự đồng bộ nhanh khi mở app (>6h)!' : 'Đã tắt tự đồng bộ khi mở app.', 'success');
+        }
+      });
+    }
+
+    dom.content.querySelectorAll('.btn-toggle-retake').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const code = btn.dataset.code;
+        const res = await window.mybk.plannerUpdateRoadmapRules({ toggleRetakeCode: code });
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast(`Đã cập nhật kế hoạch học cải thiện cho ${code}!`, 'success');
+          renderOverview();
+        }
+      });
+    });
 
     const syncLms = document.getElementById('btn-sync-lms-quick');
     if (syncLms) syncLms.addEventListener('click', () => triggerSync('lms'));
@@ -291,33 +348,124 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     });
   }
 
-  // --- TAB 3: LỘ TRÌNH 8 KỲ ---
+  // --- TAB 3: LỘ TRÌNH CÁ NHÂN HÓA ---
   function renderRoadmap() {
-    const { state, curriculum, progress } = ui.data;
+    const { state, curriculum, progress, personalizedPlan } = ui.data;
     const roadmap = state.roadmap;
+    const lp = state.learningProfile || {};
+    const rules = state.customRoadmapRules || {};
     const tracks = curriculum.tracks || {};
     const bottlenecks = progress.bottleneckCourses || [];
+    const plan = personalizedPlan || { semesters: [], warnings: [], pinWarnings: [] };
+    const semLabels = (plan.semesters || []).map((s) => s.semester);
 
     dom.content.innerHTML = `
       <div class="planner-card">
         <div class="planner-card-head">
-          <h3>🗺️ Tạo Lộ trình học cá nhân (TKVM K2024 — 132 TC)</h3>
+          <h3>⚙️ Hồ sơ phong cách học của tôi (Không ép theo khung cứng CTĐT)</h3>
+          <div class="planner-btn-row">
+            <button type="button" id="btn-save-learning-profile" class="secondary-btn small-btn">💾 Lưu & Tối ưu ngay</button>
+            <button type="button" id="btn-gen-roadmap" class="primary-btn small-btn">✨ AI Phân tích & Tinh chỉnh</button>
+          </div>
+        </div>
+        <div class="learning-profile-grid">
+          <label class="lp-field">
+            <span>Định hướng TKVM</span>
+            <select id="roadmap-track" class="split-select">
+              ${Object.entries(tracks).map(([k, v]) => `<option value="${k}" ${roadmap && roadmap.track === k ? 'selected' : ''}>${esc(v.label || k)}</option>`).join('')}
+            </select>
+          </label>
+          <label class="lp-field">
+            <span>Chiến lược Đại cương / Chính trị</span>
+            <select id="lp-gened-strategy" class="split-select">
+              <option value="flexible" ${lp.genEdStrategy === 'flexible' ? 'selected' : ''}>Linh hoạt tự chọn</option>
+              <option value="defer" ${lp.genEdStrategy === 'defer' ? 'selected' : ''}>Đẩy về các kỳ cuối</option>
+              <option value="spread" ${lp.genEdStrategy === 'spread' ? 'selected' : ''}>Rải đều (tối đa 2 môn/kỳ)</option>
+              <option value="early" ${lp.genEdStrategy === 'early' ? 'selected' : ''}>Học sớm cho xong</option>
+            </select>
+          </label>
+          <label class="lp-field">
+            <span>Mục tiêu tốt nghiệp</span>
+            <select id="lp-grad-goal" class="split-select">
+              <option value="standard" ${lp.graduationGoal === 'standard' ? 'selected' : ''}>Đúng hạn (4 năm)</option>
+              <option value="early" ${lp.graduationGoal === 'early' ? 'selected' : ''}>Ra trường sớm (3.5 năm)</option>
+              <option value="high_gpa" ${lp.graduationGoal === 'high_gpa' ? 'selected' : ''}>Ưu tiên giữ GPA cao</option>
+            </select>
+          </label>
+          <label class="lp-field">
+            <span>TC mục tiêu / kỳ chính</span>
+            <input type="number" id="roadmap-credits" class="planner-num-input" min="9" max="25" value="${lp.targetCreditsMainTerm || 16}" />
+          </label>
+          <label class="lp-field">
+            <span>Tối đa môn nặng / kỳ</span>
+            <input type="number" id="lp-max-heavy" class="planner-num-input" min="1" max="5" value="${lp.maxHeavyPerTerm || 2}" />
+          </label>
+          <label class="lp-field lp-checkbox-field">
+            <span>Học kỳ Hè (HK3)</span>
+            <div class="planner-btn-row">
+              <input type="checkbox" id="lp-enable-summer" ${lp.enableSummerTerm ? 'checked' : ''} />
+              <input type="number" id="lp-summer-credits" class="planner-num-input" min="2" max="12" value="${lp.targetCreditsSummer || 6}" title="Số TC mục tiêu kỳ Hè" style="width:68px;" />
+              <span class="muted">TC</span>
+            </div>
+          </label>
+        </div>
+        <input type="text" id="roadmap-goal" class="planner-text-input" style="margin-top:8px;width:100%;" value="${esc(lp.customNotes || '')}" placeholder="Ghi chú riêng cho AI (VD: Muốn rải đại cương sang kỳ Hè, ưu tiên môn RTL trước năm 3, tránh học nặng kỳ sau...)" />
+        ${bottlenecks.length ? `<div class="planner-warn-banner">⚠️ Môn nút cổ chai cần chú ý để không trễ Đồ án/Tốt nghiệp: <strong>${bottlenecks.slice(0, 6).map((b) => esc(typeof b === 'string' ? b : b.code)).join(', ')}</strong></div>` : ''}
+        ${(plan.warnings || []).length ? `<div class="planner-warn-banner">${plan.warnings.map((w) => `<div>${esc(w)}</div>`).join('')}</div>` : ''}
+      </div>
+
+      <div class="planner-card">
+        <div class="planner-card-head">
+          <h3>🗺️ Lộ trình tối ưu theo kiểu học của bạn (${(plan.semesters || []).length} kỳ dự kiến)</h3>
+          <span class="muted">Bấm vào mã môn để 📌 Ghim / Dời kỳ (kiểm tra tự động TQ/SHT)</span>
+        </div>
+        <div class="roadmap-sem-grid">
+          ${(plan.semesters || []).map((sem) => `
+            <div class="roadmap-sem-card ${sem.isSummer ? 'summer' : ''}">
+              <div class="roadmap-sem-head">
+                <strong>${sem.isSummer ? '☀️ ' : ''}${esc(sem.semester)}</strong>
+                <span class="planner-pill">${sem.totalCredits || 0} TC</span>
+              </div>
+              <div class="summary-tags">
+                ${(sem.courseDetails || []).map((c) => `
+                  <button type="button" class="roadmap-course-chip btn-pin-course ${c.pinned ? 'pinned' : ''} ${c.isRetake ? 'retake-active' : ''} ${c.isCustom ? 'custom-course' : ''}" data-code="${esc(c.code)}" data-sem="${esc(sem.semester)}" title="${esc(c.name)} (${c.credits} TC) — Bấm để ghim/dời kỳ">
+                    ${c.pinned ? '📌 ' : ''}${c.isRetake ? '🔄 ' : ''}${c.isCustom ? '✨ ' : ''}${esc(c.code)}
+                  </button>`).join('')}
+              </div>
+              ${sem.notes ? `<p class="muted" style="margin-top:6px;">${esc(sem.notes)}</p>` : ''}
+            </div>`).join('')}
+        </div>
+      </div>
+
+      <div class="planner-card">
+        <div class="planner-card-head">
+          <h3>➕ Thêm môn ngoài khung / Tự chọn tự do</h3>
         </div>
         <div class="planner-manual-row">
-          <select id="roadmap-track" class="split-select">
-            ${Object.entries(tracks).map(([k, v]) => `<option value="${k}" ${roadmap && roadmap.track === k ? 'selected' : ''}>${esc(v.label || k)}</option>`).join('')}
-          </select>
-          <input type="number" id="roadmap-credits" class="planner-num-input" min="12" max="22" value="17" title="Tín chỉ mục tiêu mỗi kỳ" />
-          <input type="text" id="roadmap-goal" class="planner-text-input" placeholder="Mục tiêu riêng (VD: Thực tập RTL năm 3, kéo GPA > 3.2...)" />
-          <button type="button" id="btn-gen-roadmap" class="primary-btn small-btn">✨ AI Lập lộ trình</button>
+          <input type="text" id="custom-course-code" class="planner-text-input" style="max-width:130px;" placeholder="Mã môn (VD: CO2003)" />
+          <input type="text" id="custom-course-name" class="planner-text-input" placeholder="Tên môn học..." />
+          <input type="number" id="custom-course-tc" class="planner-num-input" min="0" max="10" value="3" style="width:68px;" title="Số tín chỉ" />
+          <input type="text" id="custom-course-sem" class="planner-text-input" style="max-width:150px;" placeholder="Kỳ dự kiến (VD: HK263 (Hè))" />
+          <button type="button" id="btn-add-custom-course" class="secondary-btn small-btn">➕ Thêm môn</button>
         </div>
-        ${bottlenecks.length ? `<div class="planner-warn-banner">⚠️ Môn nút cổ chai cần học sớm để không trễ Đồ án/Tốt nghiệp: <strong>${bottlenecks.slice(0, 6).map((b) => esc(typeof b === 'string' ? b : b.code)).join(', ')}</strong></div>` : ''}
+        ${(rules.customCourses || []).length > 0 ? `
+          <div class="summary-tags" style="margin-top:8px;">
+            ${rules.customCourses.map((c) => `
+              <span class="roadmap-course-chip custom-course">
+                ✨ ${esc(c.code)} — ${esc(c.name)} (${c.credits} TC${c.targetSemester ? ` · ${esc(c.targetSemester)}` : ''})
+                <button type="button" class="btn-del-custom-course" data-code="${esc(c.code)}" title="Xóa">✕</button>
+              </span>`).join('')}
+          </div>` : ''}
       </div>
 
       ${roadmap && Array.isArray(roadmap.semesters) && roadmap.semesters.length > 0 ? `
         <div class="planner-card">
-          ${roadmap.summary ? `<p style="margin-bottom:10px;">${esc(roadmap.summary)}</p>` : ''}
-          <div class="roadmap-sem-grid">
+          <div class="planner-card-head">
+            <h3>🤖 Nhận xét & Lộ trình đề xuất từ AI</h3>
+          </div>
+          ${roadmap.summary ? `<p style="margin-bottom:8px;">${esc(roadmap.summary)}</p>` : ''}
+          ${Array.isArray(roadmap.styleAdvice) && roadmap.styleAdvice.length ? `<ul class="planner-insights-list">${roadmap.styleAdvice.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+          <div class="roadmap-sem-grid" style="margin-top:10px;">
             ${roadmap.semesters.map((sem) => `
               <div class="roadmap-sem-card">
                 <div class="roadmap-sem-head">
@@ -330,30 +478,106 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
                 ${sem.notes ? `<p class="muted" style="margin-top:6px;">${esc(sem.notes)}</p>` : ''}
               </div>`).join('')}
           </div>
-        </div>` : '<div class="planner-card"><p class="muted">Chọn định hướng và bấm <strong>✨ AI Lập lộ trình</strong> để tự động xây dựng lộ trình 8 kỳ theo bảng điểm của bạn.</p></div>'}
+        </div>` : ''}
     `;
+
+    const collectProfilePatch = () => ({
+      targetCreditsMainTerm: Number(document.getElementById('roadmap-credits').value) || 16,
+      enableSummerTerm: Boolean(document.getElementById('lp-enable-summer').checked),
+      targetCreditsSummer: Number(document.getElementById('lp-summer-credits').value) || 6,
+      genEdStrategy: document.getElementById('lp-gened-strategy').value,
+      graduationGoal: document.getElementById('lp-grad-goal').value,
+      maxHeavyPerTerm: Number(document.getElementById('lp-max-heavy').value) || 2,
+      customNotes: document.getElementById('roadmap-goal').value.trim(),
+    });
+
+    const saveLpBtn = document.getElementById('btn-save-learning-profile');
+    if (saveLpBtn) {
+      saveLpBtn.addEventListener('click', async () => {
+        const res = await window.mybk.plannerUpdateLearningProfile(collectProfilePatch());
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast('Đã lưu hồ sơ học tập & cập nhật lại lộ trình ngay!', 'success');
+          renderRoadmap();
+        }
+      });
+    }
 
     const genBtn = document.getElementById('btn-gen-roadmap');
     if (genBtn) {
       genBtn.addEventListener('click', async () => {
         genBtn.disabled = true;
-        genBtn.textContent = '✨ Đang lập lộ trình...';
+        genBtn.textContent = '✨ AI đang phân tích...';
+        await window.mybk.plannerUpdateLearningProfile(collectProfilePatch());
         const res = await window.mybk.plannerGenerateRoadmap({
           track: document.getElementById('roadmap-track').value,
-          targetCreditsPerTerm: Number(document.getElementById('roadmap-credits').value) || 17,
+          targetCreditsPerTerm: Number(document.getElementById('roadmap-credits').value) || 16,
           goal: document.getElementById('roadmap-goal').value,
         });
         if (res.ok) {
           ui.data = res.data;
-          showToast('Đã lập xong lộ trình học cá nhân!', 'success');
+          showToast('AI đã tối ưu lộ trình theo phong cách học của bạn!', 'success');
           renderRoadmap();
         } else {
           genBtn.disabled = false;
-          genBtn.textContent = '✨ AI Lập lộ trình';
-          showToast(res.error || 'Không thể lập lộ trình.', 'error');
+          genBtn.textContent = '✨ AI Phân tích & Tinh chỉnh';
+          showToast(res.error || 'Không thể lập lộ trình AI.', 'error');
         }
       });
     }
+
+    dom.content.querySelectorAll('.btn-pin-course').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const code = btn.dataset.code;
+        const currentSem = (rules.pinnedCourses && rules.pinnedCourses[code]) || btn.dataset.sem || '';
+        const hint = semLabels.slice(0, 6).join(', ');
+        const nextSem = window.prompt(
+          `Ghim môn ${code} vào học kỳ nào? (Để trống để bỏ ghim)\nGợi ý: ${hint}`,
+          currentSem
+        );
+        if (nextSem === null) return;
+        const res = await window.mybk.plannerUpdateRoadmapRules({
+          pinCourse: { code, semester: nextSem.trim() },
+        });
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast(nextSem.trim() ? `Đã ghim ${code} vào ${nextSem.trim()}!` : `Đã bỏ ghim ${code}.`, 'success');
+          renderRoadmap();
+        }
+      });
+    });
+
+    const addCustomBtn = document.getElementById('btn-add-custom-course');
+    if (addCustomBtn) {
+      addCustomBtn.addEventListener('click', async () => {
+        const code = document.getElementById('custom-course-code').value.trim();
+        const name = document.getElementById('custom-course-name').value.trim();
+        const credits = Number(document.getElementById('custom-course-tc').value);
+        const targetSemester = document.getElementById('custom-course-sem').value.trim();
+        if (!code) {
+          showToast('Vui lòng nhập mã môn học.', 'warning');
+          return;
+        }
+        const res = await window.mybk.plannerAddCustomCourse({ code, name: name || code, credits, targetSemester });
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast(`Đã thêm môn ${code.toUpperCase()} vào lộ trình!`, 'success');
+          renderRoadmap();
+        } else {
+          showToast((res && res.error) || 'Không thể thêm môn.', 'error');
+        }
+      });
+    }
+
+    dom.content.querySelectorAll('.btn-del-custom-course').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const res = await window.mybk.plannerRemoveCustomCourse(btn.dataset.code);
+        if (res && res.ok) {
+          ui.data = res.data;
+          renderRoadmap();
+        }
+      });
+    });
   }
 
   // --- TAB 4: XẾP LỊCH ĐKMH ---
@@ -647,13 +871,54 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     });
   }
 
+  function renderSyncProgress(p) {
+    if (!dom.syncProgress || !p) return;
+    dom.syncProgress.classList.toggle('hidden', !p.running);
+    if (dom.syncProgressLabel) dom.syncProgressLabel.textContent = p.stepLabel || 'Đang đồng bộ...';
+    if (dom.syncProgressPct) dom.syncProgressPct.textContent = `${p.percent || 0}%`;
+    if (dom.syncProgressBar) dom.syncProgressBar.style.width = `${p.percent || 0}%`;
+    if (dom.syncPortalPills && p.portalStatus) {
+      const labels = { stinfo: 'Thông tin SV', lms: 'BK-LMS', dkmh: 'ĐKMH', analysis: 'Phân tích' };
+      const icons = { pending: '⏳', running: '🔄', done: '✅', empty: 'ℹ️', error: '⚠️' };
+      dom.syncPortalPills.innerHTML = Object.entries(p.portalStatus)
+        .map(([k, st]) => `<span class="planner-pill">${icons[st] || '•'} ${labels[k] || k}</span>`)
+        .join('');
+    }
+    if (dom.btnSyncAll) dom.btnSyncAll.disabled = Boolean(p.running);
+    if (dom.btnSyncDeep) dom.btnSyncDeep.disabled = Boolean(p.running);
+  }
+
+  async function triggerSyncAll(mode = 'quick') {
+    if (dom.syncBadge) dom.syncBadge.textContent = mode === 'deep' ? 'Đang quét sâu + AI...' : 'Đang đồng bộ nhanh...';
+    const res = await window.mybk.plannerSyncAll({ mode });
+    if (res && res.data) {
+      ui.data = res.data;
+      render();
+    }
+    if (res && res.ok) {
+      if (dom.syncBadge) dom.syncBadge.textContent = `Đồng bộ lúc ${new Date().toLocaleTimeString('vi-VN')}`;
+      showToast(
+        mode === 'deep'
+          ? 'Đã đồng bộ sâu toàn bộ MyBK & cập nhật phân tích phong cách học!'
+          : 'Đã đồng bộ nhanh StInfo, BK-LMS & ĐKMH thành công!',
+        'success'
+      );
+    } else if (res && res.cancelled) {
+      if (dom.syncBadge) dom.syncBadge.textContent = 'Đã hủy đồng bộ';
+      showToast('Đã hủy tiến trình đồng bộ.', 'info');
+    } else {
+      if (dom.syncBadge) dom.syncBadge.textContent = 'Đồng bộ chưa hoàn tất';
+      showToast((res && res.error) || 'Không thể đồng bộ toàn bộ.', 'error');
+    }
+  }
+
   async function triggerSync(portalId = 'all') {
     if (dom.syncBadge) dom.syncBadge.textContent = 'Đang đồng bộ...';
     const res = await window.mybk.plannerSyncPortal(portalId);
     if (res && res.ok) {
       ui.data = res.data;
       if (dom.syncBadge) dom.syncBadge.textContent = `Đồng bộ lúc ${new Date().toLocaleTimeString('vi-VN')}`;
-      showToast('Đã đồng bộ dữ liệu từ các cổng MyBK đã mở!', 'success');
+      showToast('Đã đồng bộ dữ liệu từ cổng MyBK!', 'success');
       render();
     }
   }
@@ -668,7 +933,15 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       });
     }
     if (dom.btnSyncAll) {
-      dom.btnSyncAll.addEventListener('click', () => triggerSync('all'));
+      dom.btnSyncAll.addEventListener('click', () => triggerSyncAll('quick'));
+    }
+    if (dom.btnSyncDeep) {
+      dom.btnSyncDeep.addEventListener('click', () => triggerSyncAll('deep'));
+    }
+    if (dom.btnCancelSync) {
+      dom.btnCancelSync.addEventListener('click', () => {
+        window.mybk.plannerCancelSync();
+      });
     }
     if (dom.btnAiExtract) {
       dom.btnAiExtract.addEventListener('click', async () => {
@@ -708,6 +981,9 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       if (st.state === 'syncing') dom.syncBadge.textContent = `Đang đọc ${st.portalId}...`;
       else if (st.state === 'done') dom.syncBadge.textContent = `Đã đồng bộ ${st.portalId}`;
     });
+    if (typeof window.mybk.onPlannerSyncProgress === 'function') {
+      window.mybk.onPlannerSyncProgress((p) => renderSyncProgress(p));
+    }
   }
 
   function setVisible(visible) {
