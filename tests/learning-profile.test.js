@@ -148,3 +148,63 @@ test('academic-store sanitizes non-HCMUT deadline codes like CC03 and infers in_
   store.clearDeadlines('past');
   assert.equal(store.getState().deadlines.length, 1, 'clearDeadlines(past) must drop expired deadlines');
 });
+
+test('parseValidHcmutSemester rejects bogus HK801/course codes and analyzeLearningStyle builds cumulative gpaHistory', () => {
+  const { parseValidHcmutSemester } = require('../src/main/learning-profile');
+  assert.equal(parseValidHcmutSemester('HK801'), null);
+  assert.equal(parseValidHcmutSemester('EE2081'), null);
+  assert.equal(parseValidHcmutSemester('800'), null);
+  assert.equal(parseValidHcmutSemester('HK252').id, 'HK252');
+  assert.equal(parseValidHcmutSemester('HK253').label, 'HK253 (Hè)');
+  assert.equal(parseValidHcmutSemester('241').id, 'HK241');
+
+  const analysis = analyzeLearningStyle({
+    courses: {
+      MT1003: { code: 'MT1003', name: 'Giải tích 1', credits: 4, status: 'completed', grade10: 8.5, grade4: 4.0, letter: 'A', semester: 'HK241' },
+      PH1003: { code: 'PH1003', name: 'Vật lý 1', credits: 4, status: 'completed', grade10: 7.5, grade4: 3.0, letter: 'B', semester: 'HK242' },
+    },
+  });
+  assert.equal(analysis.gpaHistory.length, 2);
+  assert.equal(analysis.gpaHistory[0].gpa4, 4.0);
+  assert.equal(analysis.gpaHistory[1].gpa4, 3.0);
+  assert.equal(analysis.gpaHistory[1].cumulativeGpa4, 3.5);
+  assert.equal(analysis.gpaHistory[1].courses.length, 1);
+});
+
+test('buildPersonalizedRoadmap supports 3 modes (ai/curriculum/manual), startSemester, extra summer terms, 2-way unschedule, and full electiveCatalog', () => {
+  // 1. Manual sandbox mode leaves semesters empty and puts all compulsory in dockCompulsory
+  const manualPlan = buildPersonalizedRoadmap(
+    {
+      learningProfile: { roadmapMode: 'manual', startSemester: 'HK252' },
+      customRoadmapRules: {
+        extraSemesters: ['HK253 (Hè)'],
+        pinnedCourses: { EE3201: 'HK253 (Hè)' },
+      },
+    }
+  );
+  assert.equal(manualPlan.mode, 'manual');
+  assert.equal(manualPlan.startSemester, 'HK252');
+  assert.ok(manualPlan.semesters.some((s) => s.semester === 'HK253 (Hè)' && s.courses.includes('EE3201')));
+  assert.ok(manualPlan.dockCompulsory.length > 20, 'Manual mode must place unscheduled compulsory courses in Dock');
+  assert.ok(manualPlan.electiveCatalog.groupA.courses.length >= 6, 'Elective catalog must list Group A courses');
+  assert.ok(manualPlan.electiveCatalog.groupB.courses.length >= 3, 'Elective catalog must list Group B courses');
+  assert.ok(manualPlan.electiveCatalog.groupC.courses.length >= 2, 'Elective catalog must list Group C courses');
+
+  // 2. Bogus HK801 semester in synced data must never produce HK801/HK802 labels
+  const cleanPlan = buildPersonalizedRoadmap({
+    courses: {
+      EE2081: { code: 'EE2081', status: 'in_progress', semester: 'HK800' },
+    },
+  });
+  for (const sem of cleanPlan.semesters) {
+    assert.ok(!/^HK[789]\d{2}/.test(sem.semester), `Found bogus semester label: ${sem.semester}`);
+  }
+
+  // 3. Curriculum mode follows catalog sequence and respects unscheduledCodes
+  const currPlan = buildPersonalizedRoadmap({
+    learningProfile: { roadmapMode: 'curriculum', startSemester: 'HK252' },
+    customRoadmapRules: { unscheduledCodes: ['SP1031'] },
+  });
+  assert.equal(currPlan.mode, 'curriculum');
+  assert.ok(currPlan.dockCompulsory.some((c) => c.code === 'SP1031'), 'Unscheduled course must move to Dock');
+});

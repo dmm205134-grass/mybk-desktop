@@ -1,16 +1,16 @@
 'use strict';
 
 /**
- * Personalized Learning Style Analyzer & Flexible Roadmap Optimizer (v4.2.0 Rework)
+ * Personalized Learning Style Analyzer, Interactive GPA Series & 3-Mode Roadmap Engine (v4.3.0)
  *
- * Key guarantees:
- * 1. Real-status-first: combines transcript (`courses`), active BK-LMS (`lmsCourses`),
- *    and current timetable (`timetable`) to understand what the student is ACTUALLY taking/completed.
- * 2. Full 132-credit coverage: properly resolves `CAREER_TRACKS` (array or map) and fills
- *    all remaining compulsory + Group A (9 TC) + Group B (3 TC) + Group C (3 TC) + Free (9 TC) quotas.
- * 3. Iterative SHT co-scheduling: co-requisite courses are evaluated dynamically within the same term.
- * 4. Bottleneck-aware & balanced terms: every non-final main semester is filled to ~14–18 TC
- *    (zero 2–3 TC orphan intermediate terms) with post-pass compaction & strict TQ/SHT validation.
+ * 1. Strict HCMUT semester parser (`HK201..HK353`, term 1/2/3) — eliminates bogus labels like HK801.
+ * 2. Rich per-semester & cumulative GPA 4.0 / 10.0 chart data + per-term course breakdowns.
+ * 3. Three Roadmap modes:
+ *    - 'ai'         : Balanced 14-18 TC/main term personalized optimizer (SHT co-scheduling + bottlenecks)
+ *    - 'curriculum' : Follows official TKVM K2024 semester grouping mapped onto upcoming terms
+ *    - 'manual'     : Blank drag-and-drop sandbox (only user-pinned courses in terms; all others in Dock)
+ * 4. Custom Summer terms (`extraSemesters`), `startSemester`, 2-way Drag-and-Drop (`unscheduledCodes`),
+ *    and complete Official Electives Catalog (Group A / B / C / Free) with live credit progress.
  */
 
 const {
@@ -23,6 +23,8 @@ const {
 } = require('./curriculum-data');
 
 const DEFAULT_LEARNING_PROFILE = Object.freeze({
+  roadmapMode: 'ai', // 'ai' | 'curriculum' | 'manual'
+  startSemester: '', // e.g. 'HK252' (empty = auto-detect from valid synced semesters)
   targetCreditsMainTerm: 16,
   enableSummerTerm: false,
   targetCreditsSummer: 6,
@@ -34,13 +36,17 @@ const DEFAULT_LEARNING_PROFILE = Object.freeze({
 });
 
 const DEFAULT_ROADMAP_RULES = Object.freeze({
-  pinnedCourses: {}, // { [COURSE_CODE]: 'HK261' | 'HK263 (Hè)' | ... }
+  pinnedCourses: {}, // { [COURSE_CODE]: 'HK252' | 'HK253 (Hè)' | ... }
+  unscheduledCodes: [], // courses dragged out of roadmap into the bottom Dock
+  extraSemesters: [], // user-added summer or extra semesters, e.g. ['HK253 (Hè)', 'HK263 (Hè)']
+  removedSemesters: [], // user-removed empty semesters
   priorityNextTerm: [], // string[]
   excludedCodes: [], // string[]
   retakeCodes: [], // string[]
   customCourses: [], // [{ code, name, credits, targetSemester }]
 });
 
+const VALID_ROADMAP_MODES = new Set(['ai', 'curriculum', 'manual']);
 const VALID_GEN_ED_STRATEGIES = new Set(['defer', 'spread', 'early', 'flexible']);
 const VALID_GRADUATION_GOALS = new Set(['standard', 'early', 'high_gpa']);
 
@@ -64,6 +70,52 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+/**
+ * Strictly parses a valid HCMUT semester tag (2020–2035, term 1/2/3).
+ * Returns { year: 25, term: 2, id: 'HK252', label: 'HK252' | 'HK253 (Hè)', sortKey: 252, isSummer: false } or null.
+ */
+function parseValidHcmutSemester(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return null;
+
+  let year = null;
+  let term = null;
+
+  // Match explicit HK252, HK253 (Hè), 252, 20252
+  const mHk = s.match(/\bHK\s*(2\d|3[0-5])([123])\b/);
+  if (mHk) {
+    year = Number(mHk[1]);
+    term = Number(mHk[2]);
+  } else {
+    const mBare = s.match(/^(2\d|3[0-5])([123])(?:\s*\(H[ÈE]\))?$/);
+    if (mBare) {
+      year = Number(mBare[1]);
+      term = Number(mBare[2]);
+    } else {
+      const mFull = s.match(/\b(20[2-3]\d)([123])\b/);
+      if (mFull) {
+        year = Number(mFull[1]) - 2000;
+        term = Number(mFull[2]);
+      }
+    }
+  }
+
+  if (year == null || term == null || year < 20 || year > 35 || term < 1 || term > 3) {
+    return null;
+  }
+
+  const id = `HK${year}${term}`;
+  const isSummer = term === 3;
+  return {
+    year,
+    term,
+    id,
+    label: isSummer ? `${id} (Hè)` : id,
+    sortKey: year * 10 + term,
+    isSummer,
+  };
+}
+
 function resolveTrack(trackId) {
   const id = String(trackId || 'balanced').trim();
   if (Array.isArray(CAREER_TRACKS)) {
@@ -77,7 +129,12 @@ function resolveTrack(trackId) {
 
 function normalizeLearningProfile(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const parsedStart = parseValidHcmutSemester(src.startSemester);
   return {
+    roadmapMode: VALID_ROADMAP_MODES.has(src.roadmapMode)
+      ? src.roadmapMode
+      : DEFAULT_LEARNING_PROFILE.roadmapMode,
+    startSemester: parsedStart ? parsedStart.id : '',
     targetCreditsMainTerm: clampInt(src.targetCreditsMainTerm, 10, 24, DEFAULT_LEARNING_PROFILE.targetCreditsMainTerm),
     enableSummerTerm: src.enableSummerTerm !== undefined ? Boolean(src.enableSummerTerm) : DEFAULT_LEARNING_PROFILE.enableSummerTerm,
     targetCreditsSummer: clampInt(src.targetCreditsSummer, 2, 12, DEFAULT_LEARNING_PROFILE.targetCreditsSummer),
@@ -99,12 +156,32 @@ function normalizeRoadmapRules(raw) {
   if (src.pinnedCourses && typeof src.pinnedCourses === 'object') {
     for (const [k, v] of Object.entries(src.pinnedCourses)) {
       const code = normalizeCode(k);
-      const sem = String(v || '').trim();
-      if (code && sem) pinnedCourses[code] = sem;
+      const rawSem = String(v || '').trim();
+      if (!code || !rawSem) continue;
+      // Clean up legacy bogus HK8xx pins from earlier buggy semester parser
+      if (/^HK[789]\d{2}/i.test(rawSem)) continue;
+      const parsed = parseValidHcmutSemester(rawSem);
+      pinnedCourses[code] = parsed ? parsed.label : rawSem;
     }
   }
   const uniqCodes = (arr) =>
     Array.from(new Set((Array.isArray(arr) ? arr : []).map(normalizeCode).filter(Boolean)));
+
+  const normalizeSemList = (arr) => {
+    const out = [];
+    const seen = new Set();
+    for (const item of Array.isArray(arr) ? arr : []) {
+      const parsed = parseValidHcmutSemester(item);
+      const lbl = parsed ? parsed.label : String(item || '').trim();
+      if (!lbl || /^HK[789]\d{2}/i.test(lbl)) continue;
+      const key = lbl.toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(lbl);
+      }
+    }
+    return out;
+  };
 
   const customCourses = [];
   const seenCustom = new Set();
@@ -113,16 +190,20 @@ function normalizeRoadmapRules(raw) {
     const code = normalizeCode(item.code);
     if (!code || seenCustom.has(code)) continue;
     seenCustom.add(code);
+    const parsedSem = parseValidHcmutSemester(item.targetSemester);
     customCourses.push({
       code,
       name: String(item.name || code).trim().slice(0, 120),
       credits: clampInt(item.credits, 0, 10, 3),
-      targetSemester: String(item.targetSemester || '').trim(),
+      targetSemester: parsedSem ? parsedSem.label : String(item.targetSemester || '').trim(),
     });
   }
 
   return {
     pinnedCourses,
+    unscheduledCodes: uniqCodes(src.unscheduledCodes),
+    extraSemesters: normalizeSemList(src.extraSemesters),
+    removedSemesters: normalizeSemList(src.removedSemesters),
     priorityNextTerm: uniqCodes(src.priorityNextTerm),
     excludedCodes: uniqCodes(src.excludedCodes),
     retakeCodes: uniqCodes(src.retakeCodes),
@@ -131,21 +212,15 @@ function normalizeRoadmapRules(raw) {
 }
 
 function isSummerSemesterTag(semTag) {
+  const parsed = parseValidHcmutSemester(semTag);
+  if (parsed) return parsed.isSummer;
   const s = String(semTag || '').trim().toUpperCase();
-  if (!s) return false;
-  if (/HÈ|HE\b|SUMMER/.test(s)) return true;
-  const m = s.match(/(?:HK)?\d{2,4}(\d)$/);
-  if (m && m[1] === '3') return true;
-  return false;
+  return /HÈ|HE\b|SUMMER/.test(s);
 }
 
 function parseSemesterSortKey(semTag) {
-  const s = String(semTag || '').trim().toUpperCase();
-  const m = s.match(/(?:HK)?(\d{2})(\d)/);
-  if (m) return Number(m[1]) * 10 + Number(m[2]);
-  const m4 = s.match(/(20\d{2})(\d)/);
-  if (m4) return (Number(m4[1]) - 2000) * 10 + Number(m4[2]);
-  return 0;
+  const parsed = parseValidHcmutSemester(semTag);
+  return parsed ? parsed.sortKey : 0;
 }
 
 function isGenEdOrPolitics(course) {
@@ -182,6 +257,18 @@ function classifyCourseDomain(course) {
   return 'other';
 }
 
+function grade10To4Fallback(g10) {
+  if (typeof g10 !== 'number' || !Number.isFinite(g10)) return null;
+  if (g10 >= 8.5) return 4.0;
+  if (g10 >= 8.0) return 3.5;
+  if (g10 >= 7.0) return 3.0;
+  if (g10 >= 6.5) return 2.5;
+  if (g10 >= 5.5) return 2.0;
+  if (g10 >= 5.0) return 1.5;
+  if (g10 >= 4.0) return 1.0;
+  return 0.0;
+}
+
 function collectEffectiveStatuses(academicState = {}) {
   const coursesMap = academicState.courses && typeof academicState.courses === 'object'
     ? academicState.courses
@@ -191,29 +278,28 @@ function collectEffectiveStatuses(academicState = {}) {
   let latestSemTag = '';
   let latestSortKey = 0;
 
+  const trackLatest = (rawSem) => {
+    const parsed = parseValidHcmutSemester(rawSem);
+    if (parsed && parsed.sortKey > latestSortKey) {
+      latestSortKey = parsed.sortKey;
+      latestSemTag = parsed.id;
+    }
+  };
+
   for (const [code, entry] of Object.entries(coursesMap)) {
     const norm = normalizeCode(code);
     if (!entry || typeof entry !== 'object') continue;
     if (entry.status === 'completed') completedSet.add(norm);
     else if (entry.status === 'in_progress') inProgressSet.add(norm);
-    const sk = parseSemesterSortKey(entry.semester);
-    if (sk > latestSortKey) {
-      latestSortKey = sk;
-      latestSemTag = entry.semester;
-    }
+    trackLatest(entry.semester);
   }
 
-  // Real-status-first: treat synced BK-LMS courses and current timetable as in_progress if not completed
   for (const lc of Array.isArray(academicState.lmsCourses) ? academicState.lmsCourses : []) {
     const code = normalizeCode(lc && (lc.courseCode || lc.code));
     if (/^[A-Z]{2}\d{4}$/.test(code) && !completedSet.has(code)) {
       inProgressSet.add(code);
     }
-    const sk = parseSemesterSortKey(lc && lc.semester);
-    if (sk > latestSortKey) {
-      latestSortKey = sk;
-      latestSemTag = lc.semester;
-    }
+    trackLatest(lc && lc.semester);
   }
 
   for (const tt of Array.isArray(academicState.timetable) ? academicState.timetable : []) {
@@ -221,11 +307,7 @@ function collectEffectiveStatuses(academicState = {}) {
     if (/^[A-Z]{2}\d{4}$/.test(code) && !completedSet.has(code)) {
       inProgressSet.add(code);
     }
-    const sk = parseSemesterSortKey(tt && tt.semester);
-    if (sk > latestSortKey) {
-      latestSortKey = sk;
-      latestSemTag = tt.semester;
-    }
+    trackLatest(tt && tt.semester);
   }
 
   return { completedSet, inProgressSet, latestSemTag };
@@ -242,26 +324,56 @@ function analyzeLearningStyle(academicState = {}) {
   const { completedSet, inProgressSet } = collectEffectiveStatuses(academicState);
 
   const creditsByTerm = new Map();
-  const gradesByTerm = new Map();
+  const termBuckets = new Map();
   const detectedSummerTerms = [];
 
-  for (const c of completed) {
-    const sem = String(c.semester || '').trim().toUpperCase();
+  for (const c of [...completed, ...failed]) {
+    const parsed = parseValidHcmutSemester(c.semester);
+    const semKey = parsed ? parsed.id : 'KHAC';
+    const semLabel = parsed ? parsed.label : 'Tổng hợp';
+    const sortKey = parsed ? parsed.sortKey : 9999;
     const tc = Number(c.credits || 0);
-    if (sem) {
-      if (tc > 0) {
-        creditsByTerm.set(sem, (creditsByTerm.get(sem) || 0) + tc);
-      }
-      if (isSummerSemesterTag(sem) && !detectedSummerTerms.includes(sem)) {
-        detectedSummerTerms.push(sem);
-      }
-      if (typeof c.grade10 === 'number' && Number.isFinite(c.grade10) && tc > 0) {
-        const g = gradesByTerm.get(sem) || { weightedSum: 0, credits: 0 };
-        g.weightedSum += c.grade10 * tc;
-        g.credits += tc;
-        gradesByTerm.set(sem, g);
-      }
+
+    if (parsed && parsed.isSummer && !detectedSummerTerms.includes(parsed.id)) {
+      detectedSummerTerms.push(parsed.id);
     }
+    if (parsed && c.status === 'completed' && tc > 0) {
+      creditsByTerm.set(parsed.id, (creditsByTerm.get(parsed.id) || 0) + tc);
+    }
+
+    const bucket = termBuckets.get(semKey) || {
+      semester: semKey,
+      label: semLabel,
+      sortKey,
+      isSummer: Boolean(parsed && parsed.isSummer),
+      sum10: 0,
+      sum4: 0,
+      gpaCredits: 0,
+      totalCredits: 0,
+      courses: [],
+    };
+
+    const g10 = typeof c.grade10 === 'number' && Number.isFinite(c.grade10) ? c.grade10 : null;
+    const g4 = typeof c.grade4 === 'number' && Number.isFinite(c.grade4) ? c.grade4 : grade10To4Fallback(g10);
+
+    if (tc > 0 && c.status === 'completed') {
+      bucket.totalCredits += tc;
+    }
+    if (tc > 0 && g10 !== null && g4 !== null) {
+      bucket.sum10 += g10 * tc;
+      bucket.sum4 += g4 * tc;
+      bucket.gpaCredits += tc;
+    }
+    bucket.courses.push({
+      code: normalizeCode(c.code),
+      name: c.name || (getCourseByCode(c.code) && getCourseByCode(c.code).name) || c.code,
+      credits: tc,
+      grade10: g10,
+      grade4: g4,
+      letter: c.letter || '',
+      status: c.status,
+    });
+    termBuckets.set(semKey, bucket);
   }
 
   const mainTerms = Array.from(creditsByTerm.entries())
@@ -272,10 +384,37 @@ function analyzeLearningStyle(academicState = {}) {
     ? Math.round((mainTerms.reduce((s, [, tc]) => s + tc, 0) / mainTerms.length) * 10) / 10
     : null;
 
-  const termGpas = Array.from(gradesByTerm.entries())
-    .filter(([sem, g]) => !isSummerSemesterTag(sem) && g.credits > 0)
-    .sort((a, b) => parseSemesterSortKey(a[0]) - parseSemesterSortKey(b[0]))
-    .map(([sem, g]) => ({ semester: sem, gpa10: Math.round((g.weightedSum / g.credits) * 100) / 100 }));
+  // Build full chronological GPA chart series (per-term + cumulative GPA 4.0 & 10.0)
+  const orderedBuckets = Array.from(termBuckets.values())
+    .filter((b) => b.gpaCredits > 0)
+    .sort((a, b) => a.sortKey - b.sortKey);
+
+  let runningSum10 = 0;
+  let runningSum4 = 0;
+  let runningCredits = 0;
+
+  const gpaHistory = orderedBuckets.map((b) => {
+    runningSum10 += b.sum10;
+    runningSum4 += b.sum4;
+    runningCredits += b.gpaCredits;
+    return {
+      semester: b.semester,
+      label: b.label,
+      isSummer: b.isSummer,
+      termCredits: b.totalCredits || b.gpaCredits,
+      gpaCredits: b.gpaCredits,
+      gpa10: Math.round((b.sum10 / b.gpaCredits) * 100) / 100,
+      gpa4: Math.round((b.sum4 / b.gpaCredits) * 100) / 100,
+      cumulativeGpa10: Math.round((runningSum10 / runningCredits) * 100) / 100,
+      cumulativeGpa4: Math.round((runningSum4 / runningCredits) * 100) / 100,
+      cumulativeCredits: runningCredits,
+      courses: b.courses,
+    };
+  });
+
+  const termGpas = gpaHistory
+    .filter((t) => !t.isSummer && t.semester !== 'KHAC')
+    .map((t) => ({ semester: t.semester, gpa10: t.gpa10, gpa4: t.gpa4 }));
 
   let gpaTrend = 'insufficient';
   if (termGpas.length >= 2) {
@@ -371,7 +510,7 @@ function analyzeLearningStyle(academicState = {}) {
   if (avgCreditsPerMainTerm != null) {
     insights.push(`Nhịp học thực tế của bạn khoảng ${avgCreditsPerMainTerm} TC/học kỳ chính (${mainTerms.length} học kỳ đã có điểm).`);
   } else {
-    insights.push('Chưa có bảng điểm nhiều kỳ — app đang dùng nhịp 16 TC/kỳ chính, bạn có thể đồng bộ Bảng điểm hoặc chỉnh trực tiếp ở tab Lộ trình.');
+    insights.push('Chưa có bảng điểm nhiều kỳ — app đang dùng nhịp 16 TC/kỳ chính, bạn có thể chỉnh trực tiếp ở tab Lộ trình.');
   }
   if (detectedSummerTerms.length > 0) {
     insights.push(`Bạn có thói quen học Học kỳ Hè (${detectedSummerTerms.join(', ')}), phù hợp để rải môn đại cương hoặc giảm tải.`);
@@ -401,6 +540,8 @@ function analyzeLearningStyle(academicState = {}) {
     detectedSummerTerms,
     gpaTrend,
     termGpas,
+    gpaHistory,
+    totalGpaCredits: runningCredits,
     inferredGenEdStrategy,
     domainStrengths,
     strongestDomain: domainStrengths[0] || null,
@@ -413,47 +554,191 @@ function analyzeLearningStyle(academicState = {}) {
   };
 }
 
-function generateFutureSemesterLabels(startSemTag, count, enableSummerTerm) {
-  let year = 26;
-  let term = 2;
-  const m = String(startSemTag || '').toUpperCase().match(/(?:HK)?(\d{2})(\d)/);
-  if (m) {
-    year = Number(m[1]);
-    term = Number(m[2]) + 1;
+function inferDefaultStartSemester(latestSemTag, enableSummerTerm) {
+  const parsed = parseValidHcmutSemester(latestSemTag);
+  if (parsed) {
+    let year = parsed.year;
+    let term = parsed.term + 1;
     if (term > (enableSummerTerm ? 3 : 2)) {
       year += 1;
       term = 1;
     }
-  } else {
-    const now = new Date();
-    year = now.getFullYear() % 100;
-    const month = now.getMonth() + 1;
-    // In Dec/Jan/Feb, next upcoming registration term is HK2; in Jun-Aug it's HK1
-    if (month >= 11 || month <= 3) {
-      term = 2;
-      if (month >= 11) year = (now.getFullYear() % 100);
-    } else if (month >= 4 && month <= 6) {
-      term = enableSummerTerm ? 3 : 1;
-      if (!enableSummerTerm) year += 1;
-    } else {
-      term = 1;
-    }
+    return `HK${year}${term}`;
+  }
+  // Safe default based on Vietnam academic calendar (2025-2026 -> HK252 / HK261)
+  const now = new Date();
+  const y = Math.max(24, Math.min(32, now.getFullYear() % 100));
+  const month = now.getMonth() + 1;
+  if (month >= 11 || month <= 3) return `HK${month >= 11 ? y : y - 1}2`;
+  if (month >= 4 && month <= 6) return enableSummerTerm ? `HK${y - 1}3` : `HK${y}1`;
+  return `HK${y}1`;
+}
+
+function generateFutureSemesterLabels(startSemTag, count, enableSummerTerm, extraSemesters = [], removedSemesters = []) {
+  const parsedStart = parseValidHcmutSemester(startSemTag) || parseValidHcmutSemester('HK252');
+  let year = parsedStart.year;
+  let term = parsedStart.term;
+  if (term === 3 && !enableSummerTerm) {
+    // Keep explicit HKx3 start if user specifically chose a summer term as start!
   }
 
-  const labels = [];
-  while (labels.length < count) {
+  const removedSet = new Set(removedSemesters.map((s) => s.toUpperCase()));
+  const slotMap = new Map();
+
+  const addSlot = (y, t) => {
+    const id = `HK${y}${t}`;
+    const isSummer = t === 3;
+    const label = isSummer ? `${id} (Hè)` : id;
+    if (removedSet.has(id) || removedSet.has(label.toUpperCase())) return;
+    if (!slotMap.has(id)) {
+      slotMap.set(id, { id, label, isSummer, sortKey: y * 10 + t });
+    }
+  };
+
+  let generated = 0;
+  let guard = 0;
+  while (generated < count && guard < 40) {
+    guard += 1;
     if (term === 3) {
-      if (enableSummerTerm) {
-        labels.push({ id: `HK${year}3`, label: `HK${year}3 (Hè)`, isSummer: true });
+      if (enableSummerTerm || (generated === 0 && parsedStart.term === 3)) {
+        addSlot(year, 3);
+        generated += 1;
       }
       year += 1;
       term = 1;
     } else {
-      labels.push({ id: `HK${year}${term}`, label: `HK${year}${term}`, isSummer: false });
+      addSlot(year, term);
+      generated += 1;
       term += 1;
     }
   }
-  return labels;
+
+  // Merge user-added extra semesters (e.g. "+ Thêm kỳ Hè" -> HK253 (Hè), HK263 (Hè)) in exact chronological order!
+  for (const rawExtra of extraSemesters || []) {
+    const p = parseValidHcmutSemester(rawExtra);
+    if (p) {
+      if (!slotMap.has(p.id)) {
+        slotMap.set(p.id, { id: p.id, label: p.label, isSummer: p.isSummer, sortKey: p.sortKey, isExtra: true });
+      } else {
+        slotMap.get(p.id).isExtra = true;
+      }
+    } else if (rawExtra && String(rawExtra).trim()) {
+      const lbl = String(rawExtra).trim();
+      const key = lbl.toUpperCase();
+      if (!slotMap.has(key)) {
+        slotMap.set(key, { id: lbl, label: lbl, isSummer: isSummerSemesterTag(lbl), sortKey: 9999, isExtra: true });
+      }
+    }
+  }
+
+  return Array.from(slotMap.values()).sort((a, b) => a.sortKey - b.sortKey);
+}
+
+function buildElectiveCatalog(academicState = {}, plannedCodesSet = new Set()) {
+  const { completedSet, inProgressSet } = collectEffectiveStatuses(academicState);
+  const customCourses = (academicState.customRoadmapRules && academicState.customRoadmapRules.customCourses) || [];
+
+  const buildGroup = (rule, labelOverride) => {
+    const codes = Array.isArray(rule.codes) ? rule.codes : [];
+    let completedCredits = 0;
+    let inProgressCredits = 0;
+    let plannedCredits = 0;
+
+    const courses = codes
+      .map((code) => getCourseByCode(code))
+      .filter(Boolean)
+      .map((cat) => {
+        let status = 'available';
+        if (completedSet.has(cat.code)) {
+          status = 'completed';
+          completedCredits += cat.credits;
+        } else if (inProgressSet.has(cat.code)) {
+          status = 'in_progress';
+          inProgressCredits += cat.credits;
+        } else if (plannedCodesSet.has(cat.code)) {
+          status = 'planned';
+          plannedCredits += cat.credits;
+        }
+        return {
+          code: cat.code,
+          name: cat.name,
+          credits: cat.credits,
+          semester: cat.semester,
+          electiveGroup: rule.group,
+          prerequisites: cat.prerequisites || [],
+          status,
+        };
+      });
+
+    return {
+      id: rule.id,
+      group: rule.group,
+      label: labelOverride || rule.label,
+      requiredCredits: rule.requiredCredits,
+      completedCredits,
+      inProgressCredits,
+      plannedCredits,
+      courses,
+    };
+  };
+
+  // Free electives: include non-curriculum completed/in-progress courses + user custom courses + remaining Group A options
+  let freeCompleted = 0;
+  let freeInProg = 0;
+  let freePlanned = 0;
+  const freeItems = [];
+  const seenFree = new Set();
+
+  for (const [code, rec] of Object.entries(academicState.courses || {})) {
+    const norm = normalizeCode(code);
+    if (!getCourseByCode(norm) && rec && (rec.status === 'completed' || rec.status === 'in_progress')) {
+      seenFree.add(norm);
+      const tc = Number(rec.credits || 3);
+      if (rec.status === 'completed') freeCompleted += tc;
+      else freeInProg += tc;
+      freeItems.push({
+        code: norm,
+        name: rec.name || norm,
+        credits: tc,
+        semester: rec.semester || 'Ngoài khung',
+        electiveGroup: 'FREE',
+        prerequisites: [],
+        status: rec.status,
+      });
+    }
+  }
+  for (const c of customCourses) {
+    if (seenFree.has(c.code)) continue;
+    seenFree.add(c.code);
+    const status = plannedCodesSet.has(c.code) ? 'planned' : 'available';
+    if (status === 'planned') freePlanned += Number(c.credits || 0);
+    freeItems.push({
+      code: c.code,
+      name: c.name,
+      credits: c.credits,
+      semester: c.targetSemester || 'Tự do',
+      electiveGroup: 'FREE',
+      prerequisites: [],
+      status,
+      isCustom: true,
+    });
+  }
+
+  return {
+    groupA: buildGroup(ELECTIVE_RULES.groupA, 'Tự chọn chuyên ngành (Nhóm A — 9 TC)'),
+    groupB: buildGroup(ELECTIVE_RULES.groupB, 'Tự chọn Quản lý / Khởi nghiệp (Nhóm B — 3 TC)'),
+    groupC: buildGroup(ELECTIVE_RULES.groupC, 'Tự chọn Môi trường / Kỹ năng (Nhóm C — 3 TC)'),
+    free: {
+      id: 'free',
+      group: 'FREE',
+      label: 'Tự chọn tự do / Môn ngoài khung (9 TC)',
+      requiredCredits: ELECTIVE_RULES.free.requiredCredits || 9,
+      completedCredits: freeCompleted,
+      inProgressCredits: freeInProg,
+      plannedCredits: freePlanned,
+      courses: freeItems,
+    },
+  };
 }
 
 function buildPersonalizedRoadmap(academicState = {}, options = {}) {
@@ -466,16 +751,20 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
     ...(options.customRoadmapRules || {}),
   });
 
+  const mode = VALID_ROADMAP_MODES.has(options.mode) ? options.mode : profile.roadmapMode;
   const trackId = options.track || (academicState.roadmap && academicState.roadmap.track) || 'balanced';
   const trackInfo = resolveTrack(trackId);
   const { completedSet, inProgressSet, latestSemTag } = collectEffectiveStatuses(academicState);
   const alreadyCoveredSet = new Set([...completedSet, ...inProgressSet]);
 
+  const effectiveStartSem = profile.startSemester || inferDefaultStartSemester(latestSemTag, profile.enableSummerTerm);
+
   const excludedSet = new Set(rules.excludedCodes);
+  const unscheduledByUserSet = new Set(rules.unscheduledCodes);
   const prioritySet = new Set(rules.priorityNextTerm);
   const retakeSet = new Set(rules.retakeCodes);
 
-  // Compute remaining elective credit quotas so all 24 elective credits are properly represented!
+  // Remaining elective credit quotas
   const sumCredits = (codesList) => {
     let total = 0;
     for (const c of codesList) {
@@ -491,7 +780,6 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
   const remGroupC = Math.max(0, (ELECTIVE_RULES.groupC.requiredCredits || 3) - sumCredits(ELECTIVE_RULES.groupC.codes));
   const remGroupA = Math.max(0, (ELECTIVE_RULES.groupA.requiredCredits || 9) - sumCredits(ELECTIVE_RULES.groupA.codes));
 
-  // Count free electives already covered (non-curriculum completed/in-progress courses + user custom courses)
   let coveredFreeCredits = 0;
   for (const [code, entry] of Object.entries(academicState.courses || {})) {
     const norm = normalizeCode(code);
@@ -502,58 +790,61 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
   const remFree = Math.max(0, (ELECTIVE_RULES.free.requiredCredits || 9) - coveredFreeCredits);
 
   const selectedElectiveCodes = new Set();
-  const pickElectives = (preferredList, fallbackList, neededCredits) => {
+  // First include any electives explicitly pinned by user
+  for (const pinnedCode of Object.keys(rules.pinnedCourses)) {
+    const cat = getCourseByCode(pinnedCode);
+    if (cat && cat.electiveGroup) selectedElectiveCodes.add(pinnedCode);
+  }
+
+  const pickElectives = (preferredList, fallbackList, neededCredits, countExisting = true) => {
     let acc = 0;
+    if (countExisting) {
+      for (const code of selectedElectiveCodes) {
+        const cat = getCourseByCode(code);
+        if (cat && (fallbackList || []).includes(code)) acc += Number(cat.credits || 0);
+      }
+    }
     const ordered = [...(preferredList || []), ...(fallbackList || [])].map(normalizeCode);
     for (const code of ordered) {
       if (acc >= neededCredits) break;
-      if (!code || excludedSet.has(code) || alreadyCoveredSet.has(code) || selectedElectiveCodes.has(code)) continue;
+      if (!code || excludedSet.has(code) || alreadyCoveredSet.has(code) || selectedElectiveCodes.has(code) || unscheduledByUserSet.has(code)) {
+        continue;
+      }
       const cat = getCourseByCode(code);
       if (!cat) continue;
       selectedElectiveCodes.add(code);
       acc += Number(cat.credits || 3);
     }
-    return acc;
   };
 
-  pickElectives(trackInfo.recommendedGroupB, ELECTIVE_RULES.groupB.codes, remGroupB);
-  pickElectives(trackInfo.recommendedGroupC, ELECTIVE_RULES.groupC.codes, remGroupC);
-  pickElectives(trackInfo.recommendedGroupA, ELECTIVE_RULES.groupA.codes, remGroupA);
+  pickElectives(trackInfo.recommendedGroupB, ELECTIVE_RULES.groupB.codes, remGroupB, true);
+  pickElectives(trackInfo.recommendedGroupC, ELECTIVE_RULES.groupC.codes, remGroupC, true);
+  pickElectives(trackInfo.recommendedGroupA, ELECTIVE_RULES.groupA.codes, remGroupA, true);
 
-  // For Free electives (9 TC): first count user's customCourses, then fill remainder with trackInfo.recommendedFree
   let customFreeCredits = 0;
   for (const custom of rules.customCourses) {
-    if (!alreadyCoveredSet.has(custom.code) && !excludedSet.has(custom.code)) {
+    if (!alreadyCoveredSet.has(custom.code) && !excludedSet.has(custom.code) && !unscheduledByUserSet.has(custom.code)) {
       customFreeCredits += Number(custom.credits || 0);
     }
   }
-  pickElectives(trackInfo.recommendedFree, ELECTIVE_RULES.groupA.codes, Math.max(0, remFree - customFreeCredits));
+  pickElectives(trackInfo.recommendedFree, ELECTIVE_RULES.groupA.codes, Math.max(0, remFree - customFreeCredits), false);
 
-  // Build candidate pool
+  // Build full pool of remaining courses
   const poolMap = new Map();
+  const allRemainingCompulsory = [];
 
   for (const cat of COURSES) {
     const code = normalizeCode(cat.code);
     if (excludedSet.has(code)) continue;
     const isCovered = alreadyCoveredSet.has(code);
     if (isCovered && !retakeSet.has(code)) continue;
-
-    // Skip duplicate PE/GDQP electives unless compulsory or explicitly chosen
     if (cat.credits === 0 && cat.electiveGroup) continue;
 
-    const isCompulsory = !cat.electiveGroup;
-    const isChosenElective =
-      selectedElectiveCodes.has(code) ||
-      Boolean(rules.pinnedCourses[code]) ||
-      prioritySet.has(code) ||
-      retakeSet.has(code);
-
-    if (!isCompulsory && !isChosenElective) continue;
-
-    poolMap.set(code, {
+    const item = {
       code,
       name: cat.name,
       credits: Number(cat.credits || 0),
+      catalogSemester: cat.semester || 'HK7',
       catalogSemesterNum: Number(String(cat.semester || '').replace('HK', '')) || 7,
       isGenEd: isGenEdOrPolitics(cat),
       isHeavy: isHeavyCourse(cat),
@@ -562,10 +853,22 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
       electiveGroup: cat.electiveGroup || null,
       prerequisites: Array.isArray(cat.prerequisites) ? cat.prerequisites : [],
       bottleneckScore: computeBottleneckScore(code, Array.from(completedSet)),
-    });
+    };
+
+    const isCompulsory = !cat.electiveGroup;
+    if (isCompulsory) allRemainingCompulsory.push(item);
+
+    const isChosenElective =
+      selectedElectiveCodes.has(code) ||
+      Boolean(rules.pinnedCourses[code]) ||
+      prioritySet.has(code) ||
+      retakeSet.has(code);
+
+    if (isCompulsory || isChosenElective) {
+      poolMap.set(code, item);
+    }
   }
 
-  // Add user's custom non-curriculum / free-elective courses
   for (const custom of rules.customCourses) {
     if (completedSet.has(custom.code) && !retakeSet.has(custom.code)) continue;
     if (excludedSet.has(custom.code)) continue;
@@ -574,6 +877,7 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
         code: custom.code,
         name: custom.name,
         credits: custom.credits,
+        catalogSemester: 'Tự do',
         catalogSemesterNum: 6,
         isGenEd: isGenEdOrPolitics(custom),
         isHeavy: false,
@@ -586,10 +890,16 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
     }
   }
 
+  const slotCount = mode === 'manual'
+    ? Math.max(6, profile.enableSummerTerm ? 9 : 6)
+    : (profile.enableSummerTerm ? 15 : 11);
+
   const termSlots = generateFutureSemesterLabels(
-    latestSemTag,
-    profile.enableSummerTerm ? 15 : 11,
-    profile.enableSummerTerm
+    effectiveStartSem,
+    slotCount,
+    profile.enableSummerTerm,
+    rules.extraSemesters,
+    rules.removedSemesters
   );
 
   const labelToIndex = new Map();
@@ -602,14 +912,43 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
   const pinWarnings = [];
 
   const registerPin = (code, rawTarget) => {
-    const course = poolMap.get(code);
-    if (!course) return;
+    // Allow pinning ANY official course (even elective not in default track) or custom course!
+    let course = poolMap.get(code);
+    if (!course) {
+      const cat = getCourseByCode(code);
+      if (!cat) return;
+      course = {
+        code: cat.code,
+        name: cat.name,
+        credits: Number(cat.credits || 0),
+        catalogSemester: cat.semester || 'HK7',
+        catalogSemesterNum: Number(String(cat.semester || '').replace('HK', '')) || 7,
+        isGenEd: isGenEdOrPolitics(cat),
+        isHeavy: isHeavyCourse(cat),
+        isRetake: retakeSet.has(cat.code),
+        isCustom: false,
+        electiveGroup: cat.electiveGroup || null,
+        prerequisites: Array.isArray(cat.prerequisites) ? cat.prerequisites : [],
+        bottleneckScore: computeBottleneckScore(cat.code, Array.from(completedSet)),
+      };
+      poolMap.set(cat.code, course);
+    }
     const targetKey = String(rawTarget || '').trim().toUpperCase();
     let idx = labelToIndex.get(targetKey);
     if (idx === undefined) {
+      const parsed = parseValidHcmutSemester(rawTarget);
+      const lbl = parsed ? parsed.label : rawTarget.trim();
+      const id = parsed ? parsed.id : lbl;
       idx = termSlots.length;
-      termSlots.push({ id: rawTarget.trim(), label: rawTarget.trim(), isSummer: isSummerSemesterTag(rawTarget) });
-      labelToIndex.set(targetKey, idx);
+      termSlots.push({
+        id,
+        label: lbl,
+        isSummer: parsed ? parsed.isSummer : isSummerSemesterTag(lbl),
+        sortKey: parsed ? parsed.sortKey : 9999,
+        isExtra: true,
+      });
+      labelToIndex.set(lbl.toUpperCase(), idx);
+      labelToIndex.set(id.toUpperCase(), idx);
     }
     const list = pinnedBySlot.get(idx) || [];
     if (!list.some((x) => x.code === course.code)) {
@@ -619,10 +958,13 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
   };
 
   for (const [rawCode, rawTarget] of Object.entries(rules.pinnedCourses)) {
-    registerPin(normalizeCode(rawCode), rawTarget);
+    const c = normalizeCode(rawCode);
+    if (!unscheduledByUserSet.has(c)) {
+      registerPin(c, rawTarget);
+    }
   }
   for (const custom of rules.customCourses) {
-    if (custom.targetSemester && !rules.pinnedCourses[custom.code]) {
+    if (custom.targetSemester && !rules.pinnedCourses[custom.code] && !unscheduledByUserSet.has(custom.code)) {
       registerPin(custom.code, custom.targetSemester);
     }
   }
@@ -643,11 +985,13 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
     : profile.maxHeavyPerTerm;
 
   const scoreCandidate = (c, idx, isSummer) => {
+    if (mode === 'curriculum') {
+      // Strictly follow official TKVM K2024 semester sequence
+      return (10 - c.catalogSemesterNum) * 200 + (c.isRetake ? 150 : 0) - (c.electiveGroup ? 10 : 0);
+    }
     let s = 0;
     if (idx === 0 && prioritySet.has(c.code)) s += 500;
     if (c.isRetake) s += 130;
-
-    // Prioritize bottleneck courses that unlock Đồ án 1/2/Tốt nghiệp so chains never stall!
     s += Math.min(180, (c.bottleneckScore || 0) * 2.2);
 
     if (isSummer) {
@@ -655,15 +999,10 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
       if (c.isGenEd || c.isRetake || c.isCustom) s += 160;
       if (c.credits <= 3) s += 45;
     } else {
-      if (profile.genEdStrategy === 'defer') {
-        s += c.isGenEd ? -110 : 65;
-      } else if (profile.genEdStrategy === 'early') {
-        s += c.isGenEd ? 115 : 0;
-      } else if (profile.genEdStrategy === 'spread') {
-        s += c.isGenEd ? 15 : 45;
-      }
+      if (profile.genEdStrategy === 'defer') s += c.isGenEd ? -110 : 65;
+      else if (profile.genEdStrategy === 'early') s += c.isGenEd ? 115 : 0;
+      else if (profile.genEdStrategy === 'spread') s += c.isGenEd ? 15 : 45;
     }
-
     s += (10 - c.catalogSemesterNum) * 10;
     return s;
   };
@@ -677,7 +1016,7 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
     let heavyCount = 0;
     let genEdCount = 0;
 
-    // 1. Place pinned courses first & check TQ/SHT
+    // 1. Place pinned courses first & validate TQ/SHT
     const pinnedHere = pinnedBySlot.get(idx) || [];
     const currentCodesSet = new Set(pinnedHere.map((c) => c.code));
 
@@ -706,128 +1045,146 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
       if (c.isGenEd) genEdCount += 1;
     }
 
-    // 2. Iterative fixed-point fill: allows SHT (co-requisite) courses to unlock inside the SAME term!
-    // Pass A honors soft preferences (heavyCap, spread); Pass B relaxes soft caps if main term < 13 TC.
-    for (const relaxSoftCaps of [false, true]) {
-      if (relaxSoftCaps && (slot.isSummer || termCredits >= Math.min(13, cap - 2))) break;
+    // 2. Auto-fill remaining eligible courses (skipped in 'manual' sandbox mode!)
+    if (mode !== 'manual') {
+      for (const relaxSoftCaps of [false, true]) {
+        if (relaxSoftCaps && (slot.isSummer || termCredits >= Math.min(13, cap - 2))) break;
 
-      let addedInRound = true;
-      while (addedInRound) {
-        addedInRound = false;
-        const remainingUnpinned = Array.from(poolMap.values()).filter(
-          (c) => !scheduledSet.has(c.code) && !rules.pinnedCourses[c.code]
-        );
+        let addedInRound = true;
+        while (addedInRound) {
+          addedInRound = false;
+          const remainingUnpinned = Array.from(poolMap.values()).filter(
+            (c) => !scheduledSet.has(c.code) && !rules.pinnedCourses[c.code] && !unscheduledByUserSet.has(c.code)
+          );
 
-        const eligibleNow = [];
-        for (const c of remainingUnpinned) {
-          if (c.isCustom) {
-            eligibleNow.push(c);
-            continue;
-          }
-          const check = evaluateEligibility(c.code, Array.from(simulatedCompleted), Array.from(currentCodesSet));
-          if (check.eligible) {
-            eligibleNow.push(c);
-          }
-        }
-
-        eligibleNow.sort((a, b) => {
-          const diff = scoreCandidate(b, idx, slot.isSummer) - scoreCandidate(a, idx, slot.isSummer);
-          if (diff !== 0) return diff;
-          return a.code.localeCompare(b.code);
-        });
-
-        for (const c of eligibleNow) {
-          if (scheduledSet.has(c.code)) continue;
-          if (slot.isSummer && c.isHeavy) continue;
-
-          const effectiveMax = termCredits < Math.min(13, cap - 2) ? maxAllowed : cap;
-          if (c.credits > 0 && termCredits + c.credits > effectiveMax) continue;
-
-          if (!relaxSoftCaps) {
-            if (!slot.isSummer && c.isHeavy && heavyCount >= heavyCap) continue;
-            if (!slot.isSummer && profile.genEdStrategy === 'spread' && c.isGenEd && genEdCount >= 2) continue;
+          const eligibleNow = [];
+          for (const c of remainingUnpinned) {
+            if (c.isCustom) {
+              eligibleNow.push(c);
+              continue;
+            }
+            const check = evaluateEligibility(c.code, Array.from(simulatedCompleted), Array.from(currentCodesSet));
+            if (check.eligible) eligibleNow.push(c);
           }
 
-          termCourses.push({ ...c, pinned: false });
-          scheduledSet.add(c.code);
-          currentCodesSet.add(c.code);
-          termCredits += c.credits;
-          if (c.isHeavy) heavyCount += 1;
-          if (c.isGenEd) genEdCount += 1;
-          addedInRound = true;
-          // Break inner loop after adding so newly unlocked SHT co-requisites are immediately considered!
-          break;
+          eligibleNow.sort((a, b) => {
+            const diff = scoreCandidate(b, idx, slot.isSummer) - scoreCandidate(a, idx, slot.isSummer);
+            if (diff !== 0) return diff;
+            return a.code.localeCompare(b.code);
+          });
+
+          for (const c of eligibleNow) {
+            if (scheduledSet.has(c.code)) continue;
+            if (slot.isSummer && c.isHeavy) continue;
+
+            const effectiveMax = termCredits < Math.min(13, cap - 2) ? maxAllowed : cap;
+            if (c.credits > 0 && termCredits + c.credits > effectiveMax) continue;
+
+            if (!relaxSoftCaps && mode === 'ai') {
+              if (!slot.isSummer && c.isHeavy && heavyCount >= heavyCap) continue;
+              if (!slot.isSummer && profile.genEdStrategy === 'spread' && c.isGenEd && genEdCount >= 2) continue;
+            }
+
+            termCourses.push({ ...c, pinned: false });
+            scheduledSet.add(c.code);
+            currentCodesSet.add(c.code);
+            termCredits += c.credits;
+            if (c.isHeavy) heavyCount += 1;
+            if (c.isGenEd) genEdCount += 1;
+            addedInRound = true;
+            break;
+          }
         }
       }
     }
 
-    if (termCourses.length > 0) {
+    // Keep slot if it has courses OR if it's in manual mode OR if user explicitly added it as an extra/summer semester
+    if (termCourses.length > 0 || mode === 'manual' || slot.isExtra) {
       for (const c of termCourses) {
         simulatedCompleted.add(c.code);
       }
       rawSemesters.push({
+        id: slot.id,
         semester: slot.label,
         isSummer: slot.isSummer,
+        isExtra: Boolean(slot.isExtra),
         courseDetails: termCourses,
         totalCredits: termCredits,
       });
     }
 
-    if (scheduledSet.size >= poolMap.size) break;
-  }
-
-  // 3. Anti-Fragmentation Post-Pass: prevent ridiculous 2–5 TC intermediate terms!
-  // If a non-final main term has < 10 TC, pull eligible non-pinned courses forward from later terms.
-  // If the final term is a tiny tail (<= 5 TC) and the previous main term has room (<= mainCap + 3), merge if TQ-safe.
-  const canMoveToTerm = (course, targetIdx, terms) => {
-    if (course.pinned || course.isCustom) return !course.pinned;
-    const completedBefore = new Set([...completedSet, ...inProgressSet]);
-    for (let k = 0; k < targetIdx; k++) {
-      for (const tc of terms[k].courseDetails) completedBefore.add(tc.code);
-    }
-    const enrolledInTarget = new Set(terms[targetIdx].courseDetails.map((x) => x.code));
-    enrolledInTarget.add(course.code);
-    const check = evaluateEligibility(course.code, Array.from(completedBefore), Array.from(enrolledInTarget));
-    return check.eligible;
-  };
-
-  for (let i = 0; i < rawSemesters.length - 1; i++) {
-    const sem = rawSemesters[i];
-    if (sem.isSummer) continue;
-    if (sem.totalCredits >= Math.min(13, mainCap - 2)) continue;
-
-    for (let j = i + 1; j < rawSemesters.length; j++) {
-      const later = rawSemesters[j];
-      for (let k = 0; k < later.courseDetails.length; k++) {
-        const cand = later.courseDetails[k];
-        if (cand.pinned) continue;
-        if (sem.totalCredits + cand.credits > softMainMax) continue;
-        if (canMoveToTerm(cand, i, rawSemesters)) {
-          later.courseDetails.splice(k, 1);
-          later.totalCredits -= cand.credits;
-          sem.courseDetails.push(cand);
-          sem.totalCredits += cand.credits;
-          k -= 1;
-          if (sem.totalCredits >= mainCap) break;
+    if (mode !== 'manual' && scheduledSet.size >= poolMap.size - unscheduledByUserSet.size) {
+      // Still include any remaining explicitly added extra semesters after auto-scheduling finishes
+      for (let rest = idx + 1; rest < termSlots.length; rest += 1) {
+        if (termSlots[rest].isExtra && !rawSemesters.some((s) => s.id === termSlots[rest].id)) {
+          rawSemesters.push({
+            id: termSlots[rest].id,
+            semester: termSlots[rest].label,
+            isSummer: termSlots[rest].isSummer,
+            isExtra: true,
+            courseDetails: [],
+            totalCredits: 0,
+          });
         }
       }
-      if (sem.totalCredits >= mainCap) break;
+      break;
     }
   }
 
-  // Remove any emptied semesters and finalize format
+  // 3. Anti-Fragmentation Post-Pass (for 'ai' and 'curriculum' modes)
+  if (mode !== 'manual') {
+    const canMoveToTerm = (course, targetIdx, terms) => {
+      if (course.pinned || course.isCustom) return !course.pinned;
+      const completedBefore = new Set([...completedSet, ...inProgressSet]);
+      for (let k = 0; k < targetIdx; k++) {
+        for (const tc of terms[k].courseDetails) completedBefore.add(tc.code);
+      }
+      const enrolledInTarget = new Set(terms[targetIdx].courseDetails.map((x) => x.code));
+      enrolledInTarget.add(course.code);
+      const check = evaluateEligibility(course.code, Array.from(completedBefore), Array.from(enrolledInTarget));
+      return check.eligible;
+    };
+
+    for (let i = 0; i < rawSemesters.length - 1; i++) {
+      const sem = rawSemesters[i];
+      if (sem.isSummer || sem.courseDetails.length === 0) continue;
+      if (sem.totalCredits >= Math.min(13, mainCap - 2)) continue;
+
+      for (let j = i + 1; j < rawSemesters.length; j++) {
+        const later = rawSemesters[j];
+        for (let k = 0; k < later.courseDetails.length; k++) {
+          const cand = later.courseDetails[k];
+          if (cand.pinned) continue;
+          if (sem.totalCredits + cand.credits > softMainMax) continue;
+          if (canMoveToTerm(cand, i, rawSemesters)) {
+            later.courseDetails.splice(k, 1);
+            later.totalCredits -= cand.credits;
+            sem.courseDetails.push(cand);
+            sem.totalCredits += cand.credits;
+            k -= 1;
+            if (sem.totalCredits >= mainCap) break;
+          }
+        }
+        if (sem.totalCredits >= mainCap) break;
+      }
+    }
+  }
+
   const semesters = rawSemesters
-    .filter((s) => s.courseDetails.length > 0)
+    .filter((s) => s.courseDetails.length > 0 || mode === 'manual' || s.isExtra)
     .map((s) => {
       const heavyCount = s.courseDetails.filter((c) => c.isHeavy).length;
       const notes = [];
-      if (s.isSummer) notes.push('Kỳ Hè giảm tải / cải thiện');
-      if (s.courseDetails.some((c) => c.pinned)) notes.push('Có môn bạn tự ghim');
+      if (s.isSummer) notes.push('Học kỳ Hè');
+      if (s.courseDetails.some((c) => c.pinned)) notes.push('Có môn tự ghim');
       if (heavyCount > 0) notes.push(`${heavyCount} môn chuyên sâu/đồ án`);
+      if (s.courseDetails.length === 0) notes.push('Kéo thả môn từ Kho môn ở dưới vào đây');
 
       return {
+        id: s.id,
         semester: s.semester,
         isSummer: s.isSummer,
+        isExtra: s.isExtra,
         courses: s.courseDetails.map((c) => c.code),
         courseDetails: s.courseDetails.map((c) => ({
           code: c.code,
@@ -841,22 +1198,40 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
           electiveGroup: c.electiveGroup || null,
         })),
         totalCredits: s.totalCredits,
-        notes: notes.join(' • ') || 'Tối ưu theo phong cách học của bạn',
+        notes: notes.join(' • ') || (mode === 'curriculum' ? 'Theo khung CTĐT TKVM K2024' : 'Tối ưu theo phong cách học của bạn'),
       };
     });
 
-  const unscheduled = Array.from(poolMap.values())
+  // Build Dock Compulsory (all remaining compulsory courses NOT currently scheduled in semesters)
+  const dockCompulsory = allRemainingCompulsory
     .filter((c) => !scheduledSet.has(c.code))
+    .map((c) => ({
+      code: c.code,
+      name: c.name,
+      credits: c.credits,
+      catalogSemester: c.catalogSemester,
+      prerequisites: c.prerequisites,
+      isRetake: c.isRetake,
+    }));
+
+  const electiveCatalog = buildElectiveCatalog(academicState, scheduledSet);
+
+  const unscheduled = Array.from(poolMap.values())
+    .filter((c) => !scheduledSet.has(c.code) && !unscheduledByUserSet.has(c.code))
     .map((c) => c.code);
-  if (unscheduled.length > 0) {
+  if (mode !== 'manual' && unscheduled.length > 0) {
     warnings.push(`Còn ${unscheduled.length} môn chưa xếp được (kiểm tra lại điều kiện TQ): ${unscheduled.slice(0, 6).join(', ')}`);
   }
 
   return {
+    mode,
+    startSemester: effectiveStartSem,
     track: trackInfo.id || trackId,
     profile,
     rules,
     semesters,
+    dockCompulsory,
+    electiveCatalog,
     pinWarnings,
     warnings,
     unscheduled,
@@ -867,8 +1242,10 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
 module.exports = {
   DEFAULT_LEARNING_PROFILE,
   DEFAULT_ROADMAP_RULES,
+  VALID_ROADMAP_MODES,
   VALID_GEN_ED_STRATEGIES,
   VALID_GRADUATION_GOALS,
+  parseValidHcmutSemester,
   normalizeLearningProfile,
   normalizeRoadmapRules,
   isGenEdOrPolitics,

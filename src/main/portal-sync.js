@@ -650,19 +650,30 @@ function convertGrade(rawGrade10, rawLetter) {
 function normalizeSemesterTag(raw) {
   const s = normalizeWhitespace(raw);
   if (!s) return '';
-  const hkMatch = s.match(/\bHK\s*(\d{3})\b/i);
-  if (hkMatch) return `HK${hkMatch[1]}`;
+
+  // Strict HCMUT 3-digit semester tag: HK201..HK353 (years 2020-2035, term 1/2/3)
+  const hk3 = s.match(/\bHK\s*(2\d|3[0-5])([123])\b/i);
+  if (hk3) return `HK${hk3[1]}${hk3[2]}`;
 
   const folded = stripDiacritics(s);
-  const fullMatch = folded.match(/hoc\s*ky\s*(\d)\s*(?:nam\s*hoc\s*)?\(?(\d{4})\s*[-–]\s*(\d{4})\)?/i);
+  const fullMatch = folded.match(/hoc\s*ky\s*([123])\s*(?:nam\s*hoc\s*)?\(?(20[2-3]\d)\s*[-–]\s*(20[2-3]\d)\)?/i);
   if (fullMatch) {
     return `HK${fullMatch[2].slice(-2)}${fullMatch[1]}`;
   }
-  const yearFirst = folded.match(/(\d{4})\s*[-–]\s*(\d{4})\s*(?:hk|hoc\s*ky)\s*(\d)/i);
+  const yearFirst = folded.match(/(20[2-3]\d)\s*[-–]\s*(20[2-3]\d)\s*(?:hk|hoc\s*ky)\s*([123])/i);
   if (yearFirst) {
     return `HK${yearFirst[1].slice(-2)}${yearFirst[3]}`;
   }
-  return s;
+
+  // Standalone 3-digit HCMUT code like "241", "252", "253"
+  const bare3 = s.match(/^(2\d|3[0-5])([123])$/);
+  if (bare3) return `HK${bare3[1]}${bare3[2]}`;
+
+  // Curriculum relative semester HK1..HK8
+  const relHk = s.match(/^HK\s*([1-8])$/i);
+  if (relHk) return `HK${relHk[1]}`;
+
+  return '';
 }
 
 // ---------------------------------------------------------------------------

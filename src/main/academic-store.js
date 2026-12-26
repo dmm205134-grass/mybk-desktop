@@ -1221,6 +1221,11 @@ function createAcademicStore(filePath) {
     const current = normalizeRoadmapRules(state.customRoadmapRules);
     const next = { ...current };
     if (isPlainObject(patch)) {
+      if (patch.resetLayout) {
+        next.pinnedCourses = {};
+        next.unscheduledCodes = [];
+        next.removedSemesters = [];
+      }
       if (patch.pinnedCourses !== undefined) {
         next.pinnedCourses = patch.pinnedCourses;
       }
@@ -1229,10 +1234,44 @@ function createAcademicStore(filePath) {
         const sem = String(patch.pinCourse.semester || '').trim();
         if (code) {
           next.pinnedCourses = { ...next.pinnedCourses };
-          if (sem) next.pinnedCourses[code] = sem;
-          else delete next.pinnedCourses[code];
+          if (sem) {
+            next.pinnedCourses[code] = sem;
+            next.unscheduledCodes = (next.unscheduledCodes || []).filter((c) => c !== code);
+          } else {
+            delete next.pinnedCourses[code];
+          }
         }
       }
+      if (patch.unscheduleCourse) {
+        const code = normalizeCode(patch.unscheduleCourse);
+        if (code) {
+          next.pinnedCourses = { ...next.pinnedCourses };
+          delete next.pinnedCourses[code];
+          const uSet = new Set(next.unscheduledCodes || []);
+          uSet.add(code);
+          next.unscheduledCodes = Array.from(uSet);
+        }
+      }
+      if (patch.unscheduledCodes !== undefined) next.unscheduledCodes = patch.unscheduledCodes;
+      if (patch.addExtraSemester) {
+        const sem = String(patch.addExtraSemester || '').trim();
+        if (sem) {
+          next.extraSemesters = [...(next.extraSemesters || []), sem];
+          next.removedSemesters = (next.removedSemesters || []).filter(
+            (s) => s.toUpperCase() !== sem.toUpperCase()
+          );
+        }
+      }
+      if (patch.removeSemester) {
+        const sem = String(patch.removeSemester || '').trim();
+        if (sem) {
+          const semUp = sem.toUpperCase();
+          next.extraSemesters = (next.extraSemesters || []).filter((s) => s.toUpperCase() !== semUp);
+          next.removedSemesters = [...(next.removedSemesters || []), sem];
+        }
+      }
+      if (patch.extraSemesters !== undefined) next.extraSemesters = patch.extraSemesters;
+      if (patch.removedSemesters !== undefined) next.removedSemesters = patch.removedSemesters;
       if (patch.priorityNextTerm !== undefined) next.priorityNextTerm = patch.priorityNextTerm;
       if (patch.excludedCodes !== undefined) next.excludedCodes = patch.excludedCodes;
       if (patch.retakeCodes !== undefined) next.retakeCodes = patch.retakeCodes;
