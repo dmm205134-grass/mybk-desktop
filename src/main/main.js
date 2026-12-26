@@ -1981,8 +1981,10 @@ if (!gotLock) {
             sandbox: true,
           },
         }),
-      loadSsoCredentials: () => (credentialVault ? credentialVault.load() : null),
+      loadSsoCredentials: () => (credentialVault ? credentialVault.loadCredentials() : null),
       buildAutoLoginScript: buildSsoAutofillScript,
+      buildLmsRedirectScript: buildLmsSsoRedirectScript,
+      buildMyBkLoginScript: buildMyBkLoginClickScript,
       academicStore,
       portalSync,
       plannerAi,
@@ -2016,7 +2018,7 @@ if (!gotLock) {
         if (!academicStore || !syncOrchestrator || syncOrchestrator.isRunning()) return;
         const st = academicStore.getState();
         if (!st.learningProfile || !st.learningProfile.autoSyncOnStartup) return;
-        const creds = credentialVault ? credentialVault.load() : null;
+        const creds = credentialVault ? credentialVault.loadCredentials() : null;
         if (!creds || !creds.username) return;
         const lastMs = st.lastSyncAllAt ? new Date(st.lastSyncAllAt).getTime() : 0;
         const sixHoursMs = 6 * 60 * 60 * 1000;

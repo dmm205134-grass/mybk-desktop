@@ -55,12 +55,14 @@ function createSyncOrchestrator({
   createHiddenWindow,
   loadSsoCredentials,
   buildAutoLoginScript,
+  buildLmsRedirectScript,
+  buildMyBkLoginScript,
   academicStore,
   portalSync,
   plannerAi,
   aiKeyVault,
   onProgress = () => {},
-  settleDelayMs = 1200,
+  settleDelayMs = 2000,
   ssoWaitTimeoutMs = 90000,
 } = {}) {
   let activeRun = null;
@@ -89,23 +91,47 @@ function createSyncOrchestrator({
       return isSsoUrl(cur) || isLmsLoginUrl(cur);
     };
 
+    // If on MyBK portal landing page with a "Đăng nhập" button, trigger it first
+    if (!checkAuth() && typeof buildMyBkLoginScript === 'function') {
+      try {
+        const cur = String(win.webContents.getURL() || '');
+        if (cur.includes('mybk.hcmut.edu.vn')) {
+          const clicked = await win.webContents.executeJavaScript(buildMyBkLoginScript(), true);
+          if (clicked && clicked.clicked) {
+            await sleep(Math.min(settleDelayMs, 2000));
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     if (!checkAuth()) return true;
 
     // 1. Try DPAPI auto-login silently first
-    const creds = typeof loadSsoCredentials === 'function' ? loadSsoCredentials() : null;
+    let creds = null;
+    try {
+      creds = typeof loadSsoCredentials === 'function' ? loadSsoCredentials() : null;
+    } catch {
+      creds = null;
+    }
+
     if (creds && creds.username && creds.password && typeof buildAutoLoginScript === 'function') {
       try {
         const curUrl = String(win.webContents.getURL() || '');
         if (isLmsLoginUrl(curUrl)) {
-          await win.webContents.executeJavaScript(`(() => {
-            const btn = document.querySelector('a[href*="sso.hcmut.edu.vn"], a[href*="cas"], .login-identityprovider-btn');
-            if (btn) btn.click();
-          })();`, true);
-          await sleep(Math.min(settleDelayMs, 1500));
+          const lmsScript = typeof buildLmsRedirectScript === 'function'
+            ? buildLmsRedirectScript()
+            : `(() => {
+                const btn = document.querySelector('a[href*="authCAS" i], a[href*="sso.hcmut.edu.vn" i], a[href*="/auth/cas/" i], .login-identityprovider-btn');
+                if (btn) btn.click();
+              })();`;
+          await win.webContents.executeJavaScript(lmsScript, true);
+          await sleep(Math.min(settleDelayMs, 2000));
         }
         if (isSsoUrl(String(win.webContents.getURL() || ''))) {
           await win.webContents.executeJavaScript(buildAutoLoginScript(creds.username, creds.password), true);
-          await sleep(Math.min(settleDelayMs * 2, 2500));
+          await sleep(Math.min(settleDelayMs * 2, 3000));
         }
       } catch {
         // Fall through to manual popup if needed
