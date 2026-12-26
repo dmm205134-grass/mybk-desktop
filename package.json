@@ -1,13 +1,13 @@
 {
   "name": "mybk-desktop",
-  "version": "3.0.0",
-  "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Liquid Glass, tự động giữ đăng nhập và phòng Thi thử AI.",
+  "version": "4.0.0",
+  "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Liquid Glass, tự động giữ đăng nhập, phòng Thi thử AI và Trợ lý Lộ trình & ĐKMH.",
   "main": "src/main/main.js",
   "author": "HCMUT Student",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/*.test.js",
+    "test": "node --test tests/*.test.js tests/e2e/*.test.js",
     "dist:win": "electron-builder --win nsis portable",
     "dist:win-installer": "electron-builder --win nsis",
     "dist:win-portable": "electron-builder --win portable"

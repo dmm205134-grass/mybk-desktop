@@ -38,28 +38,30 @@ jobs:
             dist/*.exe
             dist/*.blockmap
 
+      - name: Read version from package.json
+        id: pkg
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          echo "version=$v" >> $env:GITHUB_OUTPUT
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.0
-          name: MyBK Desktop v3.0.0 — Auto-Update, Chia đôi màn hình & Ghi chú, Thi thử AI Pro, Pomodoro, System Tray & Downloads (Windows)
+          tag_name: v${{ steps.pkg.outputs.version }}
+          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — Trợ lý Lộ trình TKVM, Tự đọc MyBK 3 tầng, Xếp lịch ĐKMH & Nhắc nhở Điện thoại (Windows)
           body: |
-            ## MyBK Desktop v3.0.0 cho Windows 10/11
+            ## MyBK Desktop v${{ steps.pkg.outputs.version }} cho Windows 10/11
 
-            ### Bản nâng cấp toàn diện v3.0.0
-            1. **Tự động cập nhật (Auto-Update)**: tự kiểm tra phiên bản mới từ GitHub Releases, hiện nút **Cập nhật vX.Y.Z** ngay trên thanh tiêu đề để tải & cài đè chỉ với 1 chạm.
-            2. **Chia đôi màn hình (Split View) & Ghi chú nhanh theo 57 môn**: bấm nút `◫` trên thanh tiêu đề để mở song song **Ghi chú Markdown/Toán KaTeX/Code** theo từng môn hoặc mở **2 cổng MyBK cùng lúc** (VD: ĐKMH + Thời khóa biểu), có thanh kéo đổi tỷ lệ 30%–70%.
-            3. **Phòng Thi Thử AI Pro**:
-               - **Sổ câu làm sai (`🧠 Ôn câu sai`)**: tự gom các câu sai/thiếu ý theo từng môn để tạo đề ôn lại ngay.
-               - **Kéo-thả file (Drag & Drop)** trực tiếp PDF / Word / Ảnh vào khung tạo đề.
-               - **Xuất lời giải AI ra PDF (`📄 Xuất PDF`)** giữ nguyên công thức Toán và khung code.
-               - **Nháp & Máy tính khoa học mini (`🧮 Nháp & Tính`)** ngay trong phòng thi.
-            4. **Pomodoro Focus Timer & System Tray**: đồng hồ tập trung `🍅 25:00` (chuông nhẹ Web Audio) và tự động thu gọn xuống khay hệ thống khi bấm `×` (nhạc vẫn chạy nền, bấm chuột phải khay để mở nhanh hoặc Thoát hẳn).
-            5. **Quản lý Downloads & Spotify Web Full bài**: xem tiến độ & mở nhanh file tải từ BK-LMS ngay trên thanh tiêu đề (`⬇`), và tùy chọn chế độ **Spotify Web (Full bài)** hoặc **Embed gọn** trong Cài đặt → Nhạc nền.
+            ### Điểm mới nổi bật ở bản v${{ steps.pkg.outputs.version }}
+            - **Tự đọc dữ liệu MyBK 3 tầng**: tự động trích xuất khi duyệt `Thông tin SV` (bảng điểm, GPA, TKB, lịch thi), `BK-LMS` (môn học, deadline), `ĐKMH` (đợt ĐK, nhóm lớp mở) + nút **🔄 Đồng bộ MyBK** + nút **✨ AI đọc trang hiện tại** + nhập thủ công dự phòng.
+            - **Tóm tắt môn học & Lộ trình 8 kỳ TKVM K2024 (132 TC)**: đồ thị tiên quyết đầy đủ (`TQ`/`SHT`/`KN`), cảnh báo môn nút cổ chai Đồ án 1/2/Tốt nghiệp, chọn định hướng (**Digital/RTL/SoC**, **Analog/RF**, **Verification**) và AI lập lộ trình cân bằng tải tín chỉ.
+            - **Xếp lịch ĐKMH thông minh & Highlight trực tiếp**: sinh 2–3 phương án TKB không trùng lịch (Thứ 2–Thứ 7, Tiết 1–16) theo sở thích (né tiết 1, né Thứ 7, gom buổi, CS1/CS2), tô sáng gợi ý trực tiếp lên bảng ĐKMH (an toàn, bạn tự bấm ĐK) và copy nhanh mã nhóm.
+            - **Nhắc nhở đa kênh (Windows + Điện thoại `ntfy.sh` & Telegram Bot + `.ics`)**: nhắc deadline BK-LMS trước **3 ngày / 24h / 3h**, đợt ĐKMH, lịch thi & lịch học hôm nay; hỗ trợ giờ yên tĩnh ban đêm `23:00–06:30` (vẫn báo deadline gấp `<3h`) và xuất lịch `.ics` sang Google/Apple Calendar.
 
             Chọn 1 trong 2 file bên dưới để tải về:
-            - **MyBK.Desktop.Setup.3.0.0.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
-            - **MyBK-Desktop-Portable-3.0.0.exe**: Chạy thẳng không cần cài đặt.
+            - **MyBK.Desktop.Setup.${{ steps.pkg.outputs.version }}.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.
+            - **MyBK-Desktop-Portable-${{ steps.pkg.outputs.version }}.exe**: Chạy thẳng không cần cài đặt.
           files: |
             dist/MyBK Desktop Setup *.exe
             dist/MyBK-Desktop-Portable-*.exe

@@ -54,6 +54,7 @@ let state = {
 };
 
 let examStudio = null;
+let studyPlanner = null;
 let ambientEngine = null;
 let pendingAutoLandscape = false;
 
@@ -69,6 +70,7 @@ const el = {
   btnMyBkGroup: document.getElementById('btn-mybk-group'),
   mybkActiveSub: document.getElementById('mybk-active-sub'),
   btnExamMode: document.getElementById('btn-exam-mode'),
+  btnPlannerMode: document.getElementById('btn-planner-mode'),
   portalNav: document.getElementById('portal-nav'),
   portalIndicator: document.getElementById('portal-indicator'),
   portalTransition: document.getElementById('portal-transition'),
@@ -231,24 +233,34 @@ function applyMyBkExpandedUI(expanded) {
 }
 
 function applyModeUI(mode) {
-  state.activeMode = mode === 'exam' ? 'exam' : 'portal';
+  state.activeMode = mode === 'exam' ? 'exam' : (mode === 'planner' ? 'planner' : 'portal');
   const isExam = state.activeMode === 'exam';
+  const isPlanner = state.activeMode === 'planner';
+  const isPortal = state.activeMode === 'portal';
 
   el.btnExamMode.classList.toggle('active', isExam);
-  el.btnMyBkGroup.classList.toggle('active', !isExam);
-  el.navControls.style.opacity = isExam ? '0.35' : '1';
-  el.navControls.style.pointerEvents = isExam ? 'none' : 'auto';
-  el.btnExternal.style.display = isExam ? 'none' : 'inline-flex';
-  el.portalTransition.classList.toggle('hidden', isExam);
+  if (el.btnPlannerMode) el.btnPlannerMode.classList.toggle('active', isPlanner);
+  el.btnMyBkGroup.classList.toggle('active', isPortal);
+  el.navControls.style.opacity = isPortal ? '1' : '0.35';
+  el.navControls.style.pointerEvents = isPortal ? 'auto' : 'none';
+  el.btnExternal.style.display = isPortal ? 'inline-flex' : 'none';
+  el.portalTransition.classList.toggle('hidden', !isPortal);
 
   if (isExam) {
     el.pageTitle.textContent = 'Phòng Thi Thử AI';
+    el.pageUrl.textContent = '';
+    el.loadingBar.classList.remove('active');
+  } else if (isPlanner) {
+    el.pageTitle.textContent = 'Lộ trình & ĐKMH';
     el.pageUrl.textContent = '';
     el.loadingBar.classList.remove('active');
   }
 
   if (examStudio) {
     examStudio.setVisible(isExam);
+  }
+  if (studyPlanner) {
+    studyPlanner.setVisible(isPlanner);
   }
   requestAnimationFrame(syncPortalIndicator);
 }
@@ -1092,10 +1104,22 @@ async function init() {
       if (studyTools) studyTools.toggleCalcPanel();
     },
   });
+  if (typeof window.createStudyPlanner === 'function') {
+    studyPlanner = window.createStudyPlanner({ showToast });
+  }
   if (typeof window.createAmbientMusicEngine === 'function') {
     ambientEngine = window.createAmbientMusicEngine();
   }
   bindEvents();
+
+  if (el.btnPlannerMode) {
+    el.btnPlannerMode.addEventListener('click', async (event) => {
+      spawnGlassRipple(el.btnPlannerMode, event);
+      if (state.modalOpen) await closeSettingsModal();
+      applyModeUI('planner');
+      await window.mybk.setAppMode('planner');
+    });
+  }
 
   const selectSpotifyMode = document.getElementById('select-spotify-mode');
   const toggleTray = document.getElementById('toggle-tray');

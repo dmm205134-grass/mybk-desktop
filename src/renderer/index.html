@@ -171,6 +171,14 @@
                 <span class="portal-name">Thi thử AI</span>
               </span>
             </button>
+
+            <!-- Top-level Group 3: Lộ trình & ĐKMH -->
+            <button class="exam-nav-btn planner-nav-btn" id="btn-planner-mode" title="Lộ trình & ĐKMH (Ctrl+7)">
+              <span class="portal-icon exam-icon">🎓</span>
+              <span class="portal-meta">
+                <span class="portal-name">Lộ trình & ĐKMH</span>
+              </span>
+            </button>
           </div>
 
           <div class="sidebar-footer">
@@ -320,6 +328,31 @@
             </div>
             <div class="solutions-list" id="solutions-list"></div>
           </div>
+        </section>
+
+        <!-- Native Study Planner & ĐKMH Studio ("Lộ trình & ĐKMH", Ctrl+7) -->
+        <section class="planner-studio hidden" id="planner-studio">
+          <div class="exam-topbar">
+            <div class="exam-topbar-left">
+              <h1 class="exam-studio-title">🎓 Lộ trình & ĐKMH</h1>
+            </div>
+            <div class="planner-btn-row">
+              <span class="muted" id="planner-sync-badge"></span>
+              <button type="button" id="btn-planner-sync-all" class="secondary-btn small-btn">🔄 Đồng bộ MyBK</button>
+              <button type="button" id="btn-planner-ai-extract" class="secondary-btn small-btn">✨ AI đọc trang hiện tại</button>
+              <button type="button" id="btn-planner-export-ics" class="secondary-btn small-btn">📅 Xuất .ics</button>
+            </div>
+          </div>
+
+          <div class="planner-tab-bar" id="planner-tab-bar">
+            <button type="button" class="planner-tab-btn active" data-tab="overview">Tổng quan & Đồng bộ</button>
+            <button type="button" class="planner-tab-btn" data-tab="courses">Tóm tắt môn</button>
+            <button type="button" class="planner-tab-btn" data-tab="roadmap">Lộ trình 8 kỳ</button>
+            <button type="button" class="planner-tab-btn" data-tab="dkmh">Xếp lịch ĐKMH</button>
+            <button type="button" class="planner-tab-btn" data-tab="reminders">Nhắc nhở & Điện thoại</button>
+          </div>
+
+          <div class="planner-tab-content" id="planner-tab-content"></div>
         </section>
 
         <!-- Split View Draggable Divider & Right Pane (Notes or 2nd MyBK Portal) -->
@@ -604,6 +637,7 @@
           <div class="shortcut-list">
             <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> MyBK</span>
             <span><kbd>Ctrl</kbd>+<kbd>6</kbd> Thi thử AI</span>
+            <span><kbd>Ctrl</kbd>+<kbd>7</kbd> Lộ trình & ĐKMH</span>
             <span><kbd>Ctrl</kbd>+<kbd>B</kbd> Ẩn / Hiện thanh bên</span>
             <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại</span>
             <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Đổi giao diện</span>
@@ -618,6 +652,7 @@
 
   <script src="ambient-music.js"></script>
   <script src="study-tools.js"></script>
+  <script src="study-planner.js"></script>
   <script src="exam-studio.js"></script>
   <script src="renderer.js"></script>
 </body>

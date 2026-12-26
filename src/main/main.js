@@ -10,6 +10,7 @@ const {
   shell,
   Menu,
   Tray,
+  Notification,
   nativeImage,
   dialog,
 } = require('electron');
@@ -19,6 +20,35 @@ const { createCredentialVault } = require('./credentials');
 const { createExamsStore } = require('./exams-store');
 const { createNotesStore } = require('./notes-store');
 const { checkForUpdates, downloadUpdateInstaller } = require('./updater');
+const {
+  CURRICULUM_META,
+  SEMESTERS: CURRICULUM_SEMESTERS,
+  CAREER_TRACKS,
+  ELECTIVE_RULES,
+  COURSES: CURRICULUM_COURSES,
+  getCourseByCode,
+} = require('./curriculum-data');
+const { createAcademicStore } = require('./academic-store');
+const {
+  buildStInfoExtractScript,
+  buildLmsExtractScript,
+  buildDkmhExtractScript,
+  buildPageTextExtractScript,
+  buildDkmhHighlightScript,
+  normalizeStInfoPayload,
+  normalizeLmsPayload,
+  normalizeDkmhPayload,
+  parseManualDkmhText,
+  parseManualTranscriptText,
+} = require('./portal-sync');
+const { buildTimetableOptions, exportToIcs } = require('./dkmh-scheduler');
+const { createTelegramVault, createReminderEngine } = require('./reminder-engine');
+const {
+  summarizeCourseWithAi,
+  generateRoadmapWithAi,
+  extractPortalPageWithAi,
+  analyzeDkmhWithAi,
+} = require('./planner-ai');
 const {
   createAiKeyVault,
   extractExamWithAi,
@@ -64,9 +94,12 @@ let credentialVault = null;
 let examsStore = null;
 let notesStore = null;
 let aiKeyVault = null;
+let academicStore = null;
+let telegramVault = null;
+let reminderEngine = null;
 let currentSettings = null;
 let activePortalId = 'lms';
-let activeMode = 'portal'; // 'portal' | 'exam'
+let activeMode = 'portal'; // 'portal' | 'exam' | 'planner'
 let isModalOpen = false;
 let isTransitioning = false;
 let isSidebarPeeking = false;
@@ -540,17 +573,96 @@ function toggleSidebarHidden() {
   });
 }
 
+function buildPlannerFullState() {
+  if (!academicStore) return null;
+  const state = academicStore.getState();
+  return {
+    state,
+    progress: academicStore.computeProgressSummary(),
+    curriculum: {
+      meta: CURRICULUM_META,
+      semesters: CURRICULUM_SEMESTERS,
+      tracks: CAREER_TRACKS,
+      electiveRules: ELECTIVE_RULES,
+      courses: CURRICULUM_COURSES,
+    },
+    telegram: telegramVault ? telegramVault.getStatus() : { configured: false },
+    aiKey: aiKeyVault ? aiKeyVault.getStatus() : { hasApiKey: false },
+  };
+}
+
+function broadcastPlannerUpdated() {
+  const payload = buildPlannerFullState();
+  if (payload) sendToShell('planner:updated', payload);
+}
+
+async function syncPortalView(portalId, entry, isPassive = false) {
+  if (!academicStore || !entry || !entry.view || entry.view.webContents.isDestroyed()) {
+    return { ok: false, skipped: true };
+  }
+  const wc = entry.view.webContents;
+  const url = wc.getURL() || '';
+  if (!url || isSsoUrl(url) || isLmsLoginUrl(url)) {
+    return { ok: false, skipped: true, reason: 'Chưa đăng nhập cổng.' };
+  }
+
+  let script = null;
+  let normalizer = null;
+  let source = null;
+  if (portalId === 'stinfo') {
+    script = buildStInfoExtractScript();
+    normalizer = normalizeStInfoPayload;
+    source = 'stinfo';
+  } else if (portalId === 'lms') {
+    script = buildLmsExtractScript();
+    normalizer = normalizeLmsPayload;
+    source = 'lms';
+  } else if (portalId === 'dkmh') {
+    script = buildDkmhExtractScript();
+    normalizer = normalizeDkmhPayload;
+    source = 'dkmh';
+  } else {
+    return { ok: false, skipped: true };
+  }
+
+  if (!isPassive) {
+    sendToShell('planner:sync-status', { portalId, state: 'syncing' });
+  }
+  try {
+    const raw = await wc.executeJavaScript(script, true);
+    if (!raw || typeof raw !== 'object') {
+      if (!isPassive) sendToShell('planner:sync-status', { portalId, state: 'done', count: 0 });
+      return { ok: true, count: 0 };
+    }
+    const normalized = normalizer(raw);
+    academicStore.mergeSyncedData(source, normalized);
+    broadcastPlannerUpdated();
+    if (!isPassive) {
+      sendToShell('planner:sync-status', { portalId, state: 'done', syncedAt: new Date().toISOString() });
+    }
+    return { ok: true, source, normalized };
+  } catch (err) {
+    if (!isPassive) {
+      sendToShell('planner:sync-status', { portalId, state: 'error', error: err.message });
+    }
+    return { ok: false, error: err.message };
+  }
+}
+
 function setAppMode(mode) {
-  activeMode = mode === 'exam' ? 'exam' : 'portal';
+  activeMode = mode === 'exam' ? 'exam' : (mode === 'planner' ? 'planner' : 'portal');
   if (portalRevealTimer) {
     clearTimeout(portalRevealTimer);
     portalRevealTimer = null;
     isTransitioning = false;
   }
 
-  if (activeMode === 'exam') {
+  if (activeMode !== 'portal') {
     for (const entry of portalViews.values()) {
       entry.view.setVisible(false);
+    }
+    if (secondaryEntry && !secondaryEntry.view.webContents.isDestroyed()) {
+      secondaryEntry.view.setVisible(false);
     }
   } else {
     animatedSidebarWidth = getTargetSidebarWidth();
@@ -573,6 +685,7 @@ function handleKeyboardShortcut(event, input) {
     if (input.key === '4') { event.preventDefault(); switchPortal('mybk'); return; }
     if (input.key === '5') { event.preventDefault(); switchPortal('bkpay'); return; }
     if (input.key === '6') { event.preventDefault(); setAppMode('exam'); return; }
+    if (input.key === '7') { event.preventDefault(); setAppMode('planner'); return; }
     if (input.key.toLowerCase() === 'b') {
       event.preventDefault();
       toggleSidebarHidden();
@@ -686,6 +799,11 @@ function getOrCreatePortalView(portalId) {
     await applyThemeToEntry(entry);
     await maybeHandleSso(portalId, entry);
     emitPortalState(portalId);
+    if (portalId === 'stinfo' || portalId === 'lms' || portalId === 'dkmh') {
+      setTimeout(() => {
+        syncPortalView(portalId, entry, true).catch(() => {});
+      }, 1500);
+    }
   });
 
   wc.loadURL(portal.url);
@@ -1437,6 +1555,267 @@ function registerIpcHandlers() {
     }
   });
 
+  // --- Study Planner, MyBK Sync, ĐKMH Scheduler & Mobile Reminders IPC (v4.0) ---
+  ipcMain.handle('planner:get-state', () => buildPlannerFullState());
+
+  ipcMain.handle('planner:update-course', (_event, { code, patch }) => {
+    try {
+      academicStore.updateCourseStatus(code, patch || {});
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('planner:sync-portal', async (_event, targetPortal) => {
+    const targets = targetPortal && targetPortal !== 'all'
+      ? [targetPortal]
+      : ['stinfo', 'lms', 'dkmh'];
+    const results = {};
+    for (const pid of targets) {
+      const entry = portalViews.get(pid);
+      if (entry && !entry.view.webContents.isDestroyed()) {
+        results[pid] = await syncPortalView(pid, entry, false);
+      } else {
+        results[pid] = { ok: false, skipped: true, reason: `Hãy mở mục ${pid.toUpperCase()} ít nhất 1 lần để đồng bộ.` };
+      }
+    }
+    if (reminderEngine) {
+      reminderEngine.checkNow().catch(() => {});
+    }
+    return { ok: true, results, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:ai-extract-current-page', async () => {
+    try {
+      const apiKey = aiKeyVault.loadApiKey();
+      if (!apiKey) throw new Error('Cần cài đặt Gemini API Key trước (trong Thi thử AI).');
+      const entry = portalViews.get(activePortalId);
+      if (!entry || entry.view.webContents.isDestroyed()) {
+        throw new Error('Hãy mở một trang MyBK / BK-LMS / ĐKMH trước khi dùng AI đọc trang.');
+      }
+      const raw = await entry.view.webContents.executeJavaScript(buildPageTextExtractScript(), true);
+      const extracted = await extractPortalPageWithAi({
+        apiKey,
+        portalId: activePortalId,
+        pageUrl: raw && raw.pageUrl ? raw.pageUrl : entry.view.webContents.getURL(),
+        pageText: raw ? `${raw.title || ''}\n${raw.tablesText || ''}\n${raw.bodyText || ''}` : '',
+      });
+      const source = activePortalId === 'lms' ? 'lms' : (activePortalId === 'dkmh' ? 'dkmh' : 'stinfo');
+      academicStore.mergeSyncedData(source, extracted);
+      broadcastPlannerUpdated();
+      return { ok: true, extracted, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'AI không thể đọc trang hiện tại.' };
+    }
+  });
+
+  ipcMain.handle('planner:import-manual', (_event, { kind, text }) => {
+    try {
+      if (kind === 'dkmh') {
+        const parsed = parseManualDkmhText(text || '');
+        academicStore.mergeSyncedData('dkmh', parsed);
+        broadcastPlannerUpdated();
+        return { ok: true, parsed, data: buildPlannerFullState() };
+      }
+      const parsed = parseManualTranscriptText(text || '');
+      academicStore.mergeSyncedData('manual', parsed);
+      broadcastPlannerUpdated();
+      return { ok: true, parsed, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể nhập dữ liệu thủ công.' };
+    }
+  });
+
+  ipcMain.handle('planner:summarize-course', async (_event, { code, filePaths }) => {
+    try {
+      const apiKey = aiKeyVault.loadApiKey();
+      if (!apiKey) throw new Error('Cần cài đặt Gemini API Key trước.');
+      const course = getCourseByCode(code) || { code, name: code, credits: 3 };
+      const st = academicStore.getState();
+      const lmsData = (st.lmsCourses || []).find(
+        (c) => String(c.code || '').toUpperCase() === String(code || '').toUpperCase()
+      ) || null;
+      const summary = await summarizeCourseWithAi({
+        apiKey,
+        course,
+        lmsData,
+        files: Array.isArray(filePaths) ? filePaths : [],
+      });
+      academicStore.saveCourseSummary(course.code, summary);
+      broadcastPlannerUpdated();
+      return { ok: true, summary, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể tóm tắt môn học.' };
+    }
+  });
+
+  ipcMain.handle('planner:generate-roadmap', async (_event, opts) => {
+    try {
+      const apiKey = aiKeyVault.loadApiKey();
+      if (!apiKey) throw new Error('Cần cài đặt Gemini API Key trước.');
+      const st = academicStore.getState();
+      const progress = academicStore.computeProgressSummary();
+      const completedCodes = Object.values(st.courses || {})
+        .filter((c) => c && c.status === 'completed')
+        .map((c) => c.code);
+      const enrolledCodes = Object.values(st.courses || {})
+        .filter((c) => c && c.status === 'in_progress')
+        .map((c) => c.code);
+      const roadmap = await generateRoadmapWithAi({
+        apiKey,
+        progressSummary: progress,
+        completedCodes,
+        enrolledCodes,
+        track: (opts && opts.track) || 'balanced',
+        targetCreditsPerTerm: (opts && opts.targetCreditsPerTerm) || 17,
+        goal: (opts && opts.goal) || '',
+      });
+      academicStore.saveRoadmap(roadmap);
+      broadcastPlannerUpdated();
+      return { ok: true, roadmap, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể lập lộ trình học.' };
+    }
+  });
+
+  ipcMain.handle('planner:build-dkmh-schedules', (_event, req) => {
+    try {
+      const st = academicStore.getState();
+      const completedCodes = Object.values(st.courses || {})
+        .filter((c) => c && c.status === 'completed')
+        .map((c) => c.code);
+      const enrolledCodes = Object.values(st.courses || {})
+        .filter((c) => c && c.status === 'in_progress')
+        .map((c) => c.code);
+      const result = buildTimetableOptions({
+        sections: (req && req.sections) || st.dkmhSections || [],
+        targetCourses: (req && req.targetCourses) || [],
+        completedCodes,
+        enrolledCodes,
+        preferences: (req && req.preferences) || {},
+        maxOptions: (req && req.maxOptions) || 3,
+      });
+      return { ok: true, result };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể xếp lịch ĐKMH.' };
+    }
+  });
+
+  ipcMain.handle('planner:analyze-dkmh', async (_event, req) => {
+    try {
+      const apiKey = aiKeyVault.loadApiKey();
+      if (!apiKey) throw new Error('Cần cài đặt Gemini API Key trước.');
+      const progress = academicStore.computeProgressSummary();
+      const advice = await analyzeDkmhWithAi({
+        apiKey,
+        options: (req && req.options) || [],
+        bottlenecks: (progress && progress.bottleneckCourses) || [],
+        preferences: (req && req.preferences) || {},
+      });
+      return { ok: true, advice };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể phân tích ĐKMH bằng AI.' };
+    }
+  });
+
+  ipcMain.handle('planner:save-dkmh-plan', (_event, plan) => {
+    academicStore.saveDkmhPlan(plan);
+    broadcastPlannerUpdated();
+    return { ok: true, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:delete-dkmh-plan', (_event, id) => {
+    academicStore.deleteDkmhPlan(id);
+    broadcastPlannerUpdated();
+    return { ok: true, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:highlight-dkmh', async (_event, items) => {
+    try {
+      const script = buildDkmhHighlightScript(Array.isArray(items) ? items : []);
+      let applied = 0;
+      const dkmhEntry = portalViews.get('dkmh');
+      if (dkmhEntry && !dkmhEntry.view.webContents.isDestroyed()) {
+        await dkmhEntry.view.webContents.executeJavaScript(script, true);
+        applied += 1;
+      }
+      if (secondaryEntry && secondaryEntry.portalId === 'dkmh' && !secondaryEntry.view.webContents.isDestroyed()) {
+        await secondaryEntry.view.webContents.executeJavaScript(script, true);
+        applied += 1;
+      }
+      return { ok: true, applied };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('planner:export-ics', async (_event, opts) => {
+    try {
+      const st = academicStore.getState();
+      const icsText = exportToIcs({
+        calendarName: (opts && opts.calendarName) || 'MyBK Desktop TKVM',
+        timetable: (opts && opts.timetable) || st.timetable || [],
+        deadlines: st.deadlines || [],
+        dkmhWindows: st.dkmhWindows || [],
+        exams: st.exams || [],
+      });
+      const saveRes = await dialog.showSaveDialog(mainWindow, {
+        title: 'Xuất lịch sang Google / Apple Calendar (.ics)',
+        defaultPath: 'MyBK-LichHoc-Deadline.ics',
+        filters: [{ name: 'iCalendar (.ics)', extensions: ['ics'] }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { canceled: true };
+      }
+      fs.writeFileSync(saveRes.filePath, icsText, 'utf8');
+      shell.showItemInFolder(saveRes.filePath);
+      return { ok: true, filePath: saveRes.filePath };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể xuất file .ics.' };
+    }
+  });
+
+  ipcMain.handle('planner:upsert-reminder', (_event, item) => {
+    academicStore.upsertReminder(item);
+    broadcastPlannerUpdated();
+    return { ok: true, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:delete-reminder', (_event, id) => {
+    academicStore.deleteReminder(id);
+    broadcastPlannerUpdated();
+    return { ok: true, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:update-reminder-settings', (_event, patch) => {
+    academicStore.updateReminderSettings(patch || {});
+    broadcastPlannerUpdated();
+    return { ok: true, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:save-telegram', (_event, cfg) => {
+    try {
+      const status = telegramVault.saveConfig(cfg || {});
+      broadcastPlannerUpdated();
+      return { ok: true, status, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('planner:clear-telegram', () => {
+    const status = telegramVault.clearConfig();
+    broadcastPlannerUpdated();
+    return { ok: true, status, data: buildPlannerFullState() };
+  });
+
+  ipcMain.handle('planner:test-mobile-push', async (_event, channel) => {
+    if (!reminderEngine) return { ok: false, error: 'Reminder engine chưa sẵn sàng.' };
+    return reminderEngine.sendTestMobile(channel || 'both');
+  });
+
   ipcMain.handle('ui:set-modal-open', (_event, open) => {
     isModalOpen = Boolean(open);
     layoutActiveView();
@@ -1468,6 +1847,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (reminderEngine) reminderEngine.stop();
   });
 
   app.whenReady().then(() => {
@@ -1477,6 +1857,35 @@ if (!gotLock) {
     examsStore = createExamsStore(userDataDir);
     notesStore = createNotesStore(userDataDir);
     aiKeyVault = createAiKeyVault(userDataDir, safeStorage);
+    academicStore = createAcademicStore(path.join(userDataDir, 'academic-db.json'));
+    telegramVault = createTelegramVault(path.join(userDataDir, 'telegram-vault.json'), safeStorage);
+
+    reminderEngine = createReminderEngine({
+      store: academicStore,
+      telegramVault,
+      onDesktopNotify: (alert) => {
+        try {
+          if (Notification && Notification.isSupported()) {
+            const n = new Notification({ title: alert.title, body: alert.body });
+            n.on('click', () => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.show();
+                mainWindow.focus();
+                setAppMode('planner');
+              }
+            });
+            n.show();
+          }
+        } catch {
+          // Ignore notification errors
+        }
+      },
+      onInAppNotify: (alert) => {
+        sendToShell('planner:alert', alert);
+        sendToShell('app:toast', { message: `${alert.title}: ${alert.body}`, type: alert.urgent ? 'warning' : 'info' });
+      },
+    });
+    reminderEngine.start(60000);
 
     currentSettings = settingsStore.load();
     activePortalId = currentSettings.lastTab || 'lms';

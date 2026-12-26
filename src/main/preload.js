@@ -63,6 +63,27 @@ contextBridge.exposeInMainWorld('mybk', {
   createMistakeExam: (subjectId) => ipcRenderer.invoke('exam:create-mistake-exam', subjectId),
   exportExamPdf: (payload) => ipcRenderer.invoke('exam:export-pdf', payload),
 
+  // Study Planner, MyBK Sync, ĐKMH Scheduler & Mobile Reminders (v4.0)
+  plannerGetState: () => ipcRenderer.invoke('planner:get-state'),
+  plannerUpdateCourse: (code, patch) => ipcRenderer.invoke('planner:update-course', { code, patch }),
+  plannerSyncPortal: (portalId) => ipcRenderer.invoke('planner:sync-portal', portalId || 'all'),
+  plannerAiExtractCurrentPage: () => ipcRenderer.invoke('planner:ai-extract-current-page'),
+  plannerImportManual: (kind, text) => ipcRenderer.invoke('planner:import-manual', { kind, text }),
+  plannerSummarizeCourse: (code, filePaths) => ipcRenderer.invoke('planner:summarize-course', { code, filePaths }),
+  plannerGenerateRoadmap: (opts) => ipcRenderer.invoke('planner:generate-roadmap', opts || {}),
+  plannerBuildDkmhSchedules: (req) => ipcRenderer.invoke('planner:build-dkmh-schedules', req || {}),
+  plannerAnalyzeDkmh: (req) => ipcRenderer.invoke('planner:analyze-dkmh', req || {}),
+  plannerSaveDkmhPlan: (plan) => ipcRenderer.invoke('planner:save-dkmh-plan', plan),
+  plannerDeleteDkmhPlan: (id) => ipcRenderer.invoke('planner:delete-dkmh-plan', id),
+  plannerHighlightDkmh: (items) => ipcRenderer.invoke('planner:highlight-dkmh', items || []),
+  plannerExportIcs: (opts) => ipcRenderer.invoke('planner:export-ics', opts || {}),
+  plannerUpsertReminder: (item) => ipcRenderer.invoke('planner:upsert-reminder', item),
+  plannerDeleteReminder: (id) => ipcRenderer.invoke('planner:delete-reminder', id),
+  plannerUpdateReminderSettings: (patch) => ipcRenderer.invoke('planner:update-reminder-settings', patch || {}),
+  plannerSaveTelegram: (cfg) => ipcRenderer.invoke('planner:save-telegram', cfg || {}),
+  plannerClearTelegram: () => ipcRenderer.invoke('planner:clear-telegram'),
+  plannerTestMobilePush: (channel) => ipcRenderer.invoke('planner:test-mobile-push', channel || 'both'),
+
   setModalOpen: (isOpen) => ipcRenderer.invoke('ui:set-modal-open', isOpen),
   windowControl: (action) => ipcRenderer.invoke('window:control', action),
 
@@ -121,5 +142,20 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('updater:status', handler);
     return () => ipcRenderer.removeListener('updater:status', handler);
+  },
+  onPlannerUpdated: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('planner:updated', handler);
+    return () => ipcRenderer.removeListener('planner:updated', handler);
+  },
+  onPlannerSyncStatus: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('planner:sync-status', handler);
+    return () => ipcRenderer.removeListener('planner:sync-status', handler);
+  },
+  onPlannerAlert: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('planner:alert', handler);
+    return () => ipcRenderer.removeListener('planner:alert', handler);
   },
 });

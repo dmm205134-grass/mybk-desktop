@@ -37,3 +37,10 @@
 2. Bật công tắc **Tự động đăng nhập HCMUT SSO**.
 3. Nhập **Tên đăng nhập BKNetID** và **Mật khẩu**, sau đó bấm **Lưu tài khoản mã hóa**.
 4. Từ giờ mỗi khi phiên SSO hết hạn, app sẽ tự điền và đăng nhập lại giúp bạn.
+
+
+## Có gì mới ở bản v4.0.0
+- **🎓 Lộ trình & ĐKMH (`Ctrl+7`)**: 5 tab chuyên sâu (Tổng quan & Đồng bộ, Tóm tắt môn, Lộ trình 8 kỳ TKVM K2024 132 TC, Xếp lịch ĐKMH, Nhắc nhở & Điện thoại).
+- **Tự đọc dữ liệu MyBK 3 tầng**: tự động quét DOM khi duyệt `Thông tin SV` / `BK-LMS` / `ĐKMH`, kết hợp nút `✨ AI đọc trang hiện tại` và nhập thủ công dự phòng.
+- **Bộ xếp lịch ĐKMH không trùng**: sinh 2–3 phương án TKB trên lưới tuần Thứ 2–Thứ 7 (Tiết 1–16), cảnh báo môn nút cổ chai (`TQ`/`SHT`/`KN`), tô sáng trực tiếp lên bảng ĐKMH và xuất lịch `.ics`.
+- **Nhắc nhở Windows & Điện thoại**: hỗ trợ cả `ntfy.sh` và `Telegram Bot` (mã hóa Windows DPAPI), nhắc trước 3 ngày / 24h / 3h cho deadline BK-LMS, giờ yên tĩnh `23:00–06:30`.
