@@ -582,13 +582,35 @@ function convertGrade(rawGrade10, rawLetter) {
     };
   }
 
-  // Explicitly incomplete / withdrawn / in-progress
-  if (upperLetter === 'I' || upperLetter === 'W' || upperLetter === 'VT') {
+  // Explicitly incomplete / withdrawn
+  if (upperLetter === 'I' || upperLetter === 'W') {
     return {
-      grade10,
+      grade10: null,
       grade4: null,
       letter: upperLetter,
       status: 'in_progress',
+    };
+  }
+
+  // HCMUT special numeric grade codes on StInfo:
+  // 12 = Miễn học (MT) -> completed, counts toward credits, excluded from GPA
+  // 21 = Đạt (DT) -> completed, excluded from GPA
+  // 11 = Rớt môn (F) -> failed, 0.0 in semester GPA
+  // 13 = Vắng thi (VT) -> failed, 0.0 in semester GPA
+  if (grade10 === 12 || grade10 === 21) {
+    return {
+      grade10: null,
+      grade4: null,
+      letter: upperLetter || (grade10 === 12 ? 'MT' : 'DT'),
+      status: 'completed',
+    };
+  }
+  if (grade10 === 11 || grade10 === 13 || upperLetter === 'VT') {
+    return {
+      grade10: 0,
+      grade4: 0.0,
+      letter: upperLetter || (grade10 === 13 ? 'VT' : 'F'),
+      status: 'failed',
     };
   }
 
@@ -892,11 +914,29 @@ function buildStInfoExtractScript() {
           const cells = grid.getCells(tr).map((c) => getText(c));
           if (!cells.length) continue;
 
-          // Detect semester banner row inside table
+          // Detect semester banner & official "Tích lũy chung" / "Tích lũy học kỳ" rows inside table
           const rowText = cells.join(' ');
-          if (cells.length <= 3 && !/[A-Z]{2}\\d{4}/i.test(rowText) && /(hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(fold(rowText))) {
-            currentSemester = clean(rowText);
-            continue;
+          const foldedRow = fold(rowText);
+          if (!/[A-Z]{2}\\d{4}/i.test(rowText)) {
+            if (/tich\\s*luy\\s*hoc\\s*ky/i.test(foldedRow)) {
+              continue;
+            }
+            if (/(nam\\s*hoc|hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(foldedRow)) {
+              // Extract just the semester label cell if multiple cells exist (e.g. ["Năm học 2025 - 2026 / Học kỳ 3", "3.8", "42", "Tích lũy chung"])
+              const semCell = cells.find((c) => /(nam\\s*hoc|hoc\\s*ky|hk\\s*\\d{3}|semester)/i.test(fold(c))) || rowText;
+              currentSemester = clean(semCell);
+            }
+            if (/tich\\s*luy\\s*chung/i.test(foldedRow)) {
+              const nums = cells.map((c) => Number(String(c).replace(',', '.'))).filter((n) => Number.isFinite(n));
+              if (nums.length >= 2 && !profile.gpa4) {
+                if (nums[0] >= 0 && nums[0] <= 4) profile.gpa4 = String(nums[0]);
+                if (nums[1] >= 0 && nums[1] <= 300) profile.completedCredits = String(nums[1]);
+              }
+              continue;
+            }
+            if (cells.length <= 3 && /(hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(foldedRow)) {
+              continue;
+            }
           }
 
           const cellAt = (idx) => (idx >= 0 && idx < cells.length ? cells[idx] : '');
@@ -904,11 +944,25 @@ function buildStInfoExtractScript() {
           if (isTranscriptTable) {
             const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /ma\\s*hoc\\s*phan/, /course\\s*id/, /course\\s*code/]);
             const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /ten\\s*hoc\\s*phan/, /course\\s*name/, /subject/]);
-            const credIdx = findCol([/tin\\s*chi/, /\\btc\\b/, /so\\s*tc/, /credit/]);
+            let credIdx = findCol([/tin\\s*chi/, /\\btc\\b/, /so\\s*tc/, /credit/]);
             const g10Idx = findCol([/diem\\s*tk/, /tong\\s*ket/, /diem\\s*10/, /he\\s*10/, /^diem$/, /score/, /grade/]);
             const g4Idx = findCol([/he\\s*4/, /diem\\s*4/, /gpa/]);
-            const letterIdx = findCol([/diem\\s*chu/, /chu/, /ket\\s*qua/, /letter/]);
+            let letterIdx = findCol([/diem\\s*chu/, /^chu$/, /ket\\s*qua/, /letter/]);
             const semIdx = findCol([/hoc\\s*ky/, /\\bhk\\b/, /nam\\s*hoc/, /semester/]);
+
+            // Fix HCMUT StInfo colspan="2" on "Điểm tổng kết" header:
+            // When the header has 1 "Điểm tổng kết" cell but data rows have 2 cells (numeric score + letter grade),
+            // every column after g10Idx (especially "Tín chỉ") is shifted right by 1!
+            const nextAfterG10 = g10Idx >= 0 ? cellAt(g10Idx + 1) : '';
+            const hasSplitGradeCol =
+              g10Idx >= 0 &&
+              letterIdx < 0 &&
+              cells.length > headerCells.length &&
+              /^(A\\+|A|B\\+|B|C\\+|C|D\\+|D|F|DT|MT|M|P|R|W|I|VT|Đ|ĐẠT)$/i.test(nextAfterG10);
+            if (hasSplitGradeCol) {
+              letterIdx = g10Idx + 1;
+              if (credIdx > g10Idx) credIdx += 1;
+            }
 
             const code = cellAt(codeIdx) || rowText;
             if (!/[A-Z]{2}\\d{4}/i.test(code)) continue;
@@ -1706,7 +1760,8 @@ function normalizeStInfoPayload(raw) {
     if (!code) continue;
 
     const converted = convertGrade(row.grade10, row.letter);
-    const credits = parseNumberOrNull(row.credits);
+    const rawCred = parseNumberOrNull(row.credits);
+    const credits = rawCred != null && Number.isInteger(rawCred) && rawCred >= 0 && rawCred <= 10 ? rawCred : null;
 
     const candidate = {
       code,

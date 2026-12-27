@@ -67,3 +67,79 @@ test('v5.2.0: normalizeLmsPayload skips LCN (Lớp Chủ nhiệm), keeps only cu
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('v5.2.1: StInfo colspan="2" on Điểm tổng kết, 4-cell semester summary, and HCMUT codes 11/12/13/21', () => {
+  const vm = require('vm');
+  const { buildStInfoExtractScript, normalizeStInfoPayload } = require('../src/main/portal-sync');
+
+  // Replicate exact table from user screenshot (image_2.png):
+  // Header has 9 columns ("Điểm tổng kết" is 1 header cell spanning 2 data cells: score + letter)
+  // Data rows have 10 cells!
+  const makeRow = (texts, tag = 'td') => ({
+    querySelectorAll: (sel) =>
+      sel.includes(tag) || sel.includes('td') || sel.includes('th')
+        ? texts.map((t) => ({ innerText: t, textContent: t, getAttribute: () => null }))
+        : [],
+    innerText: texts.join(' '),
+    textContent: texts.join(' '),
+  });
+
+  const headerRow = makeRow(['Stt', 'Mã môn học', 'Tên môn học', 'Điểm tổng kết', 'Tín chỉ', 'Đạt', 'Tình trạng', 'Nhóm', 'Ghi chú'], 'th');
+  const dataRows = [
+    makeRow(['Năm học 2025 - 2026 / Học kỳ 3', '3.8', '42', 'Tích lũy chung']),
+    makeRow(['4.0', '5', 'Tích lũy học kỳ']),
+    makeRow(['1', 'SP1031', 'Triết học Mác - Lênin', '8.5', 'A', '3', '✓', '', 'DT03', '']),
+    makeRow(['2', 'SP1007', 'Pháp luật Việt Nam Đại cương', '8.7', 'A', '2', '✓', '', 'DT05', '']),
+    makeRow(['Năm học 2025 - 2026 / Học kỳ 2', '3.8', '37', 'Tích lũy chung']),
+    makeRow(['4', 'EE1007', 'Vật lý Bán dẫn', '8.3', 'B+', '4', '✓', '', 'CC02', '']),
+    makeRow(['6', 'MI1003', 'Giáo dục Quốc phòng', '21', 'DT', '0', '✓', '', '', '']),
+    makeRow(['7', 'LA1003', 'Anh văn 1', '12', 'MT', '2', '✓', '', '', '']),
+    makeRow(['8', 'EE2099', 'Môn rớt', '11', 'F', '3', '', '', '', '']),
+    makeRow(['9', 'EE2098', 'Môn vắng thi', '13', 'VT', '3', '', '', '', '']),
+  ];
+
+  const fakeTable = {
+    querySelectorAll: (sel) => (sel.includes('tr') ? [headerRow, ...dataRows] : []),
+    querySelector: () => null,
+    parentElement: null,
+  };
+  const sandbox = {
+    location: { href: 'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/ket-qua-hoc-tap' },
+    document: {
+      title: 'Kết quả học tập',
+      body: { innerText: 'Kết quả học tập' },
+      querySelectorAll: (sel) => (sel.includes('table') ? [fakeTable] : []),
+    },
+  };
+
+  const raw = vm.runInNewContext(buildStInfoExtractScript(), sandbox);
+  const norm = normalizeStInfoPayload(raw);
+
+  assert.equal(norm.profile.gpa4, 3.8);
+  assert.equal(norm.profile.completedCredits, 42);
+
+  const byCode = Object.fromEntries(norm.courses.map((c) => [c.code, c]));
+  // Credits must NOT be shifted to letter or grade!
+  assert.equal(byCode.SP1031.credits, 3);
+  assert.equal(byCode.SP1031.grade10, 8.5);
+  assert.equal(byCode.SP1031.letter, 'A');
+  assert.equal(byCode.SP1031.semesterTaken, 'HK253');
+
+  assert.equal(byCode.EE1007.credits, 4);
+  assert.equal(byCode.EE1007.grade10, 8.3);
+  assert.equal(byCode.EE1007.semesterTaken, 'HK252');
+
+  // 12 (MT) & 21 (DT) -> completed, excluded from GPA (grade10=null, grade4=null)
+  assert.equal(byCode.LA1003.credits, 2);
+  assert.equal(byCode.LA1003.status, 'completed');
+  assert.equal(byCode.LA1003.grade10, null);
+  assert.equal(byCode.MI1003.status, 'completed');
+  assert.equal(byCode.MI1003.grade10, null);
+
+  // 11 (F) & 13 (VT) -> failed, 0.0
+  assert.equal(byCode.EE2099.status, 'failed');
+  assert.equal(byCode.EE2099.grade10, 0);
+  assert.equal(byCode.EE2098.status, 'failed');
+  assert.equal(byCode.EE2098.grade10, 0);
+});
+
