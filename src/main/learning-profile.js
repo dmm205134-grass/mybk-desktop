@@ -392,19 +392,21 @@ function analyzeLearningStyle(academicState = {}) {
 
     if (tc > 0 && c.status === 'completed') {
       bucket.totalCredits += tc;
-      if (g10 !== null && g4 !== null) {
-        bucket.sum10 += g10 * tc;
-        bucket.sum4 += g4 * tc;
-        bucket.gpaCredits += tc;
-        if (!parsed) {
-          unassignedGpaCourses.push({
-            code,
-            name: c.name || (cat && cat.name) || code,
-            credits: tc,
-            grade10: g10,
-            grade4: g4,
-          });
-        }
+    }
+    // Only courses with credits > 0 and numeric grades (excluding creditless/pass-only "Đã đạt")
+    // contribute to weighted semester GPA (including real failed courses in that semester).
+    if (tc > 0 && g10 !== null && g4 !== null) {
+      bucket.sum10 += g10 * tc;
+      bucket.sum4 += g4 * tc;
+      bucket.gpaCredits += tc;
+      if (!parsed) {
+        unassignedGpaCourses.push({
+          code,
+          name: c.name || (cat && cat.name) || code,
+          credits: tc,
+          grade10: g10,
+          grade4: g4,
+        });
       }
     }
     bucket.courses.push({

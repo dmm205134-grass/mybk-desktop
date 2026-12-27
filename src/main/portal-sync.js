@@ -572,12 +572,12 @@ function convertGrade(rawGrade10, rawLetter) {
   const upperLetter = rawLetterTrimmed.toUpperCase();
 
   // Pass / exempt codes (must check Vietnamese 'Đ' BEFORE stripping diacritics so 'Đ' != 'D')
-  const PASS_EXEMPT = new Set(['Đ', 'P', 'DT', 'M', 'MT', 'R', 'DAT', 'ĐẠT', 'PASS']);
+  const PASS_EXEMPT = new Set(['Đ', 'P', 'DT', 'M', 'MT', 'R', 'DAT', 'ĐẠT', 'ĐÃ ĐẠT', 'DA DAT', 'PASS']);
   if (PASS_EXEMPT.has(upperLetter)) {
     return {
-      grade10,
+      grade10: null,
       grade4: null,
-      letter: upperLetter === 'ĐẠT' || upperLetter === 'DAT' ? 'Đ' : upperLetter,
+      letter: upperLetter === 'ĐẠT' || upperLetter === 'DAT' || upperLetter === 'ĐÃ ĐẠT' || upperLetter === 'DA DAT' ? 'Đ' : upperLetter,
       status: 'completed',
     };
   }
@@ -1707,6 +1707,11 @@ function normalizeStInfoPayload(raw) {
 
     const converted = convertGrade(row.grade10, row.letter);
     const credits = parseNumberOrNull(row.credits);
+    const hasCredits = credits !== null && credits > 0;
+    const isPassOnly = converted.grade10 === null && converted.grade4 === null && converted.status === 'completed';
+    // Skip courses with no displayed credits that are pass-only ("Đã đạt" / "Đạt")
+    if (!hasCredits && isPassOnly) continue;
+
     const candidate = {
       code,
       name: normalizeWhitespace(row.name || ''),
@@ -1817,12 +1822,14 @@ function normalizeStInfoPayload(raw) {
     }
   }
 
+  const coursesList = Array.from(courseMap.values());
   return {
     source: 'stinfo',
     extractedAt,
     pageUrl,
     profile,
-    courses: Array.from(courseMap.values()),
+    courses: coursesList,
+    replaceStaleTranscript: coursesList.some((c) => Boolean(c.semesterTaken)),
     timetable: Array.from(timetableMap.values()),
     exams: Array.from(examMap.values()),
   };

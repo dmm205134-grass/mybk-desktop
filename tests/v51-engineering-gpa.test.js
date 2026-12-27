@@ -93,3 +93,46 @@ test('v5.1.1: phantom 0.0 grades without letter F are not marked failed and fail
   assert.equal(khac.gpa10, 8.5);
 });
 
+test('v5.1.2: semester transcript skips creditless Đã đạt rows, wipes stale non-manual data, and weights credit-bearing grades', () => {
+  const os = require('os');
+  const { normalizeStInfoPayload } = require('../src/main/portal-sync');
+  const { createAcademicStore } = require('../src/main/academic-store');
+  const { analyzeLearningStyle } = require('../src/main/learning-profile');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-v512-'));
+  try {
+    const store = createAcademicStore(path.join(tmpDir, 'academic-db.json'));
+    // Seed stale corrupt course + manual override course
+    store.mergeSyncedData('stinfo', {
+      courses: [{ code: 'STALE999', name: 'Stale', credits: 3, status: 'failed', grade10: 0 }],
+    });
+    store.mergeSyncedData('manual', {
+      courses: [{ code: 'MAN101', name: 'Manual', credits: 2, status: 'completed', grade10: 9.0, manualOverride: true }],
+    });
+
+    const payload = normalizeStInfoPayload({
+      courses: [
+        { code: 'PE1003', name: 'GDTC', credits: '', grade10: '', letter: 'Đã đạt', semesterTaken: 'HK251' },
+        { code: 'MT1003', name: 'Giai tich 1', credits: 4, grade10: '8.0', letter: 'B+', semesterTaken: 'HK251' },
+        { code: 'PH1003', name: 'Vat ly 1', credits: 4, grade10: '2.0', letter: 'F', semesterTaken: 'HK251' },
+      ],
+    });
+    assert.equal(payload.replaceStaleTranscript, true);
+    assert.equal(payload.courses.some((c) => c.code === 'PE1003'), false);
+
+    store.mergeSyncedData('stinfo', payload);
+    const state = store.getState();
+    assert.equal(Boolean(state.courses.STALE999), false, 'Stale automated course must be wiped');
+    assert.equal(Boolean(state.courses.MAN101), true, 'Manual override course must be preserved');
+
+    const analysis = analyzeLearningStyle(state);
+    const hk251 = analysis.gpaHistory.find((s) => s.semester === 'HK251');
+    assert.ok(hk251);
+    // Weighted average of 4*8.0 + 4*2.0 / 8 = 5.0
+    assert.equal(hk251.gpa10, 5.0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

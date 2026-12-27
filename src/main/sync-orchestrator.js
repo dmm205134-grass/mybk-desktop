@@ -534,7 +534,7 @@ function createSyncOrchestrator({
       const stRes = await navigateAndExtract(win, runState, getCfg().portals.stinfoUrl, portalSync.buildStInfoExtractScript(), {
         spaTabs: [
           ['thoi khoa bieu', 'lich hoc'],
-          ['bang diem', 'ket qua hoc tap'],
+          ['bang diem hoc ky', 'ket qua hoc tap', 'bang diem'],
           ['lich thi'],
         ],
       });

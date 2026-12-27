@@ -577,6 +577,22 @@ function createAcademicStore(filePath) {
             ...(val && typeof val === 'object' ? val : {}),
           }));
 
+      // If this is a semester transcript sync from StInfo (with valid semester tags),
+      // remove stale automated records that were previously mis-parsed (e.g. "Chưa rõ HK" / phantom F)
+      if (normalizedSource === 'stinfo' && data.replaceStaleTranscript === true) {
+        const incomingCodes = new Set(
+          courseEntries.map((e) => (e && typeof e === 'object' ? normalizeCode(e.code) : '')).filter(Boolean)
+        );
+        if (incomingCodes.size > 0) {
+          for (const [oldCode, oldEntry] of Object.entries(state.courses)) {
+            if (oldEntry && oldEntry.manualOverride === true) continue;
+            if (!incomingCodes.has(oldCode)) {
+              delete state.courses[oldCode];
+            }
+          }
+        }
+      }
+
       for (const entry of courseEntries) {
         if (!entry || typeof entry !== 'object') continue;
         const code = normalizeCode(entry.code);
