@@ -194,3 +194,59 @@ test('v5: CSP-safe recursive-descent scientific calculator evaluates expressions
   assert.throws(() => evalMath('1 / 0'), /Chia cho 0/);
   assert.throws(() => evalMath('alert(1)'), /không hỗ trợ/i);
 });
+
+test('v5.0.1: academic-store normalizes common course status aliases without aborting sync', () => {
+  const { createAcademicStore } = require('../src/main/academic-store');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-v501-alias-'));
+  try {
+    const store = createAcademicStore(path.join(tmpDir, 'academic-db.json'));
+    store.mergeSyncedData('stinfo', {
+      courses: [
+        { code: 'MT1003', status: 'passed', grade10: 8.5 },
+        { code: 'CO1005', status: 'đang học' },
+        { code: 'EE1001', status: 'rớt', grade10: 3.0 },
+        { code: 'PH1003', status: 'chưa học' },
+      ],
+    });
+    const st = store.getState();
+    assert.equal(st.courses.MT1003.status, 'completed');
+    assert.equal(st.courses.CO1005.status, 'in_progress');
+    assert.equal(st.courses.EE1001.status, 'failed');
+    assert.equal(st.courses.PH1003.status, 'not_started');
+    assert.throws(
+      () => store.mergeSyncedData('stinfo', { courses: [{ code: 'XX9999', status: 'invalid_xyz' }] }),
+      /không hợp lệ/i
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v5.0.1: every renderer window.mybk.* call exists in preload and every preload IPC channel has a main handler', () => {
+  const root = path.join(__dirname, '..');
+  const preloadSrc = fs.readFileSync(path.join(root, 'src', 'main', 'preload.js'), 'utf8');
+  const mainSrc = fs
+    .readdirSync(path.join(root, 'src', 'main'))
+    .filter((f) => f.endsWith('.js') && f !== 'preload.js')
+    .map((f) => fs.readFileSync(path.join(root, 'src', 'main', f), 'utf8'))
+    .join('\n');
+
+  const exported = new Set([...preloadSrc.matchAll(/^\s*([A-Za-z0-9_]+)\s*:/gm)].map((m) => m[1]));
+  const missingInPreload = [];
+  for (const f of fs.readdirSync(path.join(root, 'src', 'renderer')).filter((n) => n.endsWith('.js'))) {
+    const s = fs.readFileSync(path.join(root, 'src', 'renderer', f), 'utf8');
+    for (const m of s.matchAll(/window\.mybk\??\.([A-Za-z0-9_]+)/g)) {
+      if (!exported.has(m[1])) missingInPreload.push(`${f}:${m[1]}`);
+    }
+  }
+  assert.deepEqual(missingInPreload, [], 'Renderer calls missing in preload.js');
+
+  const handled = new Set([...mainSrc.matchAll(/ipcMain\.(?:handle|on)\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]));
+  const invoked = [...preloadSrc.matchAll(/ipcRenderer\.(?:invoke|send)\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  assert.deepEqual(
+    invoked.filter((ch) => !handled.has(ch)),
+    [],
+    'Preload IPC channels missing in main process'
+  );
+});
+

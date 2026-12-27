@@ -29,6 +29,22 @@ const VALID_COURSE_STATUSES = Object.freeze([
   'failed',
 ]);
 
+// Aliases emitted by portal scrapers / AI extraction → canonical status.
+const COURSE_STATUS_ALIASES = Object.freeze({
+  passed: 'completed', pass: 'completed', done: 'completed', complete: 'completed',
+  'đạt': 'completed', 'hoàn thành': 'completed', 'đã học': 'completed',
+  studying: 'in_progress', enrolled: 'in_progress', ongoing: 'in_progress', current: 'in_progress',
+  'đang học': 'in_progress', inprogress: 'in_progress', 'in-progress': 'in_progress',
+  fail: 'failed', 'không đạt': 'failed', 'rớt': 'failed',
+  pending: 'not_started', planned: 'not_started', todo: 'not_started', 'chưa học': 'not_started',
+  'not-started': 'not_started', notstarted: 'not_started',
+});
+
+function canonicalCourseStatus(raw) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  return COURSE_STATUS_ALIASES[s] || s;
+}
+
 const VALID_SYNC_SOURCES = Object.freeze(['stinfo', 'lms', 'dkmh', 'manual']);
 
 const SEMESTER_ORDER = new Map(SEMESTERS.map((s) => [s.id, s.order]));
@@ -382,7 +398,7 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
 
   let status = base.status;
   if (patch.status !== undefined) {
-    const candidate = String(patch.status).trim().toLowerCase();
+    const candidate = canonicalCourseStatus(patch.status);
     if (!VALID_COURSE_STATUSES.includes(candidate)) {
       throw new Error(`Trạng thái môn học không hợp lệ: ${patch.status}`);
     }
