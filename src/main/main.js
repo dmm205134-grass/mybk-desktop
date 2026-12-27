@@ -168,21 +168,28 @@ function getContentBounds(sidebarWidthOverride = null) {
   };
 }
 
+let musicViewOnTop = false;
+let musicPollInFlight = false;
+
 function layoutMusicView() {
   if (!musicView || !mainWindow || mainWindow.isDestroyed()) return;
   if (musicView.webContents.isDestroyed()) {
     musicView = null;
+    musicViewOnTop = false;
     return;
   }
   const [winW] = mainWindow.getContentSize();
   const w = Math.min(344, Math.max(280, winW - 40));
   const h = musicCompactHeight || 156;
   if (isMusicDrawerOpen && !isModalOpen) {
-    try {
-      mainWindow.contentView.removeChildView(musicView);
-      mainWindow.contentView.addChildView(musicView);
-    } catch {
-      // Ignore if already top-most
+    if (!musicViewOnTop) {
+      try {
+        mainWindow.contentView.removeChildView(musicView);
+        mainWindow.contentView.addChildView(musicView);
+        musicViewOnTop = true;
+      } catch {
+        // Ignore if already top-most
+      }
     }
     // Compact top-right micro-drawer directly below the Titlebar Music button
     musicView.setBounds({
@@ -193,6 +200,7 @@ function layoutMusicView() {
     });
     musicView.setVisible(true);
   } else {
+    musicViewOnTop = false;
     musicView.setBounds({ x: -2000, y: -2000, width: w, height: h });
     musicView.setVisible(false);
   }
@@ -214,15 +222,21 @@ function stopMusicPolling() {
     clearInterval(musicPollTimer);
     musicPollTimer = null;
   }
+  musicPollInFlight = false;
 }
 
 function startMusicPolling() {
   stopMusicPolling();
   musicPollTimer = setInterval(async () => {
+    if (musicPollInFlight) return;
     if (!musicView || musicView.webContents.isDestroyed()) {
       stopMusicPolling();
       return;
     }
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized() || !mainWindow.isVisible()) {
+      return;
+    }
+    musicPollInFlight = true;
     try {
       const st = await musicView.webContents.executeJavaScript(buildMusicStateReadScript(), true);
       if (st) {
@@ -230,6 +244,8 @@ function startMusicPolling() {
       }
     } catch {
       // Ignore transient navigation errors
+    } finally {
+      musicPollInFlight = false;
     }
   }, 1000);
 }
@@ -688,6 +704,16 @@ function handleKeyboardShortcut(event, input) {
   if (input.type !== 'keyDown') return;
 
   const ctrl = input.control || input.meta;
+  // Command Palette (Ctrl+K) works anytime
+  if (ctrl && !input.alt && !input.shift && input.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    sendToShell('ui:toggle-command-palette');
+    return;
+  }
+
+  // Do not hijack shortcuts while Settings modal or Command Palette is open
+  if (isModalOpen) return;
+
   if (ctrl && !input.alt && !input.shift) {
     if (input.key === '1') { event.preventDefault(); switchPortal('lms'); return; }
     if (input.key === '2') { event.preventDefault(); switchPortal('stinfo'); return; }
@@ -696,6 +722,11 @@ function handleKeyboardShortcut(event, input) {
     if (input.key === '5') { event.preventDefault(); switchPortal('bkpay'); return; }
     if (input.key === '6') { event.preventDefault(); setAppMode('exam'); return; }
     if (input.key === '7') { event.preventDefault(); setAppMode('planner'); return; }
+    if (input.key === '\\') {
+      event.preventDefault();
+      sendToShell('ui:toggle-split');
+      return;
+    }
     if (input.key.toLowerCase() === 'b') {
       event.preventDefault();
       toggleSidebarHidden();
@@ -729,7 +760,7 @@ function handleKeyboardShortcut(event, input) {
     const order = ['dark', 'light', 'original'];
     const next = order[(order.indexOf(currentSettings.theme) + 1) % order.length];
     currentSettings = settingsStore.save({ theme: next });
-    applyThemeToAllViews();
+    applyThemeToAllViews().catch(() => {});
     sendToShell('settings:theme-changed', { theme: next });
     return;
   }
@@ -737,19 +768,29 @@ function handleKeyboardShortcut(event, input) {
   if (input.alt && !ctrl && activeMode === 'portal') {
     const entry = portalViews.get(activePortalId);
     if (!entry || entry.view.webContents.isDestroyed()) return;
+    const wc = entry.view.webContents;
+    const nav = wc.navigationHistory;
     if (input.key === 'ArrowLeft') {
       event.preventDefault();
-      if (entry.view.webContents.canGoBack()) entry.view.webContents.goBack();
+      if (nav ? nav.canGoBack() : wc.canGoBack()) {
+        if (nav) nav.goBack(); else wc.goBack();
+      }
     } else if (input.key === 'ArrowRight') {
       event.preventDefault();
-      if (entry.view.webContents.canGoForward()) entry.view.webContents.goForward();
+      if (nav ? nav.canGoForward() : wc.canGoForward()) {
+        if (nav) nav.goForward(); else wc.goForward();
+      }
     }
   }
 }
 
 function getOrCreatePortalView(portalId) {
-  if (portalViews.has(portalId)) {
-    return portalViews.get(portalId);
+  const existing = portalViews.get(portalId);
+  if (existing && existing.view && !existing.view.webContents.isDestroyed()) {
+    return existing;
+  }
+  if (existing) {
+    portalViews.delete(portalId);
   }
 
   const portal = getPortalById(portalId);
@@ -772,7 +813,9 @@ function getOrCreatePortalView(portalId) {
   };
   portalViews.set(portalId, entry);
 
-  mainWindow.contentView.addChildView(view);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.contentView.addChildView(view);
+  }
   view.setVisible(false);
 
   const wc = view.webContents;
@@ -786,7 +829,7 @@ function getOrCreatePortalView(portalId) {
       if (targetPortal && targetPortal !== portalId) {
         switchPortal(targetPortal, url);
       } else {
-        wc.loadURL(url);
+        wc.loadURL(url).catch(() => {});
       }
       return { action: 'deny' };
     }
@@ -800,23 +843,35 @@ function getOrCreatePortalView(portalId) {
   wc.on('did-navigate', () => emitPortalState(portalId));
   wc.on('did-navigate-in-page', () => emitPortalState(portalId));
 
-  wc.on('dom-ready', async () => {
-    await applyThemeToEntry(entry);
-    emitPortalState(portalId);
-  });
+  let passiveSyncTimer = null;
 
-  wc.on('did-finish-load', async () => {
-    await applyThemeToEntry(entry);
-    await maybeHandleSso(portalId, entry);
-    emitPortalState(portalId);
-    if (portalId === 'stinfo' || portalId === 'lms' || portalId === 'dkmh') {
-      setTimeout(() => {
-        syncPortalView(portalId, entry, true).catch(() => {});
-      }, 1500);
+  wc.on('dom-ready', async () => {
+    try {
+      await applyThemeToEntry(entry);
+      emitPortalState(portalId);
+    } catch {
+      // Ignore transient load errors
     }
   });
 
-  wc.loadURL(portal.url);
+  wc.on('did-finish-load', async () => {
+    try {
+      await applyThemeToEntry(entry);
+      await maybeHandleSso(portalId, entry);
+      emitPortalState(portalId);
+      if (portalId === 'stinfo' || portalId === 'lms' || portalId === 'dkmh') {
+        if (passiveSyncTimer) clearTimeout(passiveSyncTimer);
+        passiveSyncTimer = setTimeout(() => {
+          passiveSyncTimer = null;
+          syncPortalView(portalId, entry, true).catch(() => {});
+        }, 1600);
+      }
+    } catch {
+      // Ignore transient load errors
+    }
+  });
+
+  wc.loadURL(portal.url).catch(() => {});
   return entry;
 }
 
@@ -834,7 +889,12 @@ function switchPortal(portalId, overrideUrl = null) {
 
   isTransitioning = true;
   for (const entry of portalViews.values()) {
-    entry.view.setVisible(false);
+    if (entry.view && !entry.view.webContents.isDestroyed()) {
+      entry.view.setVisible(false);
+    }
+  }
+  if (secondaryEntry && secondaryEntry.view && !secondaryEntry.view.webContents.isDestroyed()) {
+    secondaryEntry.view.setVisible(false);
   }
 
   sendToShell('app:mode-changed', { mode: 'portal' });
@@ -846,10 +906,10 @@ function switchPortal(portalId, overrideUrl = null) {
 
   const entry = getOrCreatePortalView(portal.id);
   if (overrideUrl) {
-    entry.view.webContents.loadURL(overrideUrl);
+    entry.view.webContents.loadURL(overrideUrl).catch(() => {});
   }
 
-  const delayMs = wasNewView ? 420 : 250;
+  const delayMs = wasNewView ? 380 : 220;
   portalRevealTimer = setTimeout(() => {
     portalRevealTimer = null;
     isTransitioning = false;
@@ -867,6 +927,7 @@ function updateZoom(delta) {
     : Math.round((currentSettings.zoomFactor + delta) * 10) / 10;
   currentSettings = settingsStore.save({ zoomFactor: nextZoom });
   applyZoomToAllViews();
+  sendToShell('settings:zoom-changed', { zoomFactor: currentSettings.zoomFactor });
   return currentSettings;
 }
 
@@ -995,10 +1056,18 @@ function createMainWindow() {
 
   mainWindow.webContents.on('before-input-event', handleKeyboardShortcut);
 
+  let resizeSaveTimer = null;
+
   mainWindow.on('close', (event) => {
     if (!isQuitting && currentSettings && currentSettings.minimizeToTray && tray) {
       event.preventDefault();
       mainWindow.hide();
+    } else {
+      isQuitting = true;
+      if (resizeSaveTimer) {
+        clearTimeout(resizeSaveTimer);
+        resizeSaveTimer = null;
+      }
     }
   });
 
@@ -1006,8 +1075,13 @@ function createMainWindow() {
     animatedSidebarWidth = getTargetSidebarWidth();
     layoutActiveView(animatedSidebarWidth);
     if (!mainWindow.isMaximized()) {
-      const [width, height] = mainWindow.getSize();
-      currentSettings = settingsStore.save({ windowBounds: { width, height } });
+      if (resizeSaveTimer) clearTimeout(resizeSaveTimer);
+      resizeSaveTimer = setTimeout(() => {
+        resizeSaveTimer = null;
+        if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMaximized()) return;
+        const [width, height] = mainWindow.getSize();
+        currentSettings = settingsStore.save({ windowBounds: { width, height } });
+      }, 300);
     }
   });
 
@@ -1049,10 +1123,13 @@ function registerIpcHandlers() {
     const entry = portalViews.get(activePortalId);
     if (!entry || entry.view.webContents.isDestroyed()) return;
     const wc = entry.view.webContents;
-    if (action === 'back' && wc.canGoBack()) wc.goBack();
-    else if (action === 'forward' && wc.canGoForward()) wc.goForward();
-    else if (action === 'reload') wc.reload();
-    else if (action === 'home') wc.loadURL(getPortalById(activePortalId).url);
+    const nav = wc.navigationHistory;
+    if (action === 'back' && (nav ? nav.canGoBack() : wc.canGoBack())) {
+      if (nav) nav.goBack(); else wc.goBack();
+    } else if (action === 'forward' && (nav ? nav.canGoForward() : wc.canGoForward())) {
+      if (nav) nav.goForward(); else wc.goForward();
+    } else if (action === 'reload') wc.reload();
+    else if (action === 'home') wc.loadURL(getPortalById(activePortalId).url).catch(() => {});
   });
 
   ipcMain.handle('nav:open-external', () => {
@@ -1311,8 +1388,9 @@ function registerIpcHandlers() {
     };
   });
 
-  ipcMain.handle('exam:import', async (_event, { subjectId, title, filePaths, pastedText }) => {
+  ipcMain.handle('exam:import', async (_event, payload = {}) => {
     try {
+      const { subjectId, title, filePaths, pastedText } = payload || {};
       const apiKey = aiKeyVault.loadApiKey();
       const currentDb = examsStore.getState();
       const extracted = await extractExamWithAi({
@@ -1324,8 +1402,9 @@ function registerIpcHandlers() {
       });
 
       const isAuto = !subjectId || subjectId === 'AUTO';
+      const fallbackSubjectId = (currentDb.subjects && currentDb.subjects[0] && currentDb.subjects[0].id) || 'general';
       const resolvedSubjectId = isAuto
-        ? (extracted.detectedSubjectId || currentDb.subjects[0].id)
+        ? (extracted.detectedSubjectId || fallbackSubjectId)
         : subjectId;
 
       const { exam, db } = examsStore.addExam({
@@ -1345,8 +1424,9 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('exam:move', (_event, { examId, subjectId }) => {
+  ipcMain.handle('exam:move', (_event, payload = {}) => {
     try {
+      const { examId, subjectId } = payload || {};
       const db = examsStore.moveExam(examId, subjectId);
       return { ok: true, db };
     } catch (err) {
@@ -1363,8 +1443,9 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('exam:submit', async (_event, { examId, userAnswers, elapsedSeconds }) => {
+  ipcMain.handle('exam:submit', async (_event, payload = {}) => {
     try {
+      const { examId, userAnswers, elapsedSeconds } = payload || {};
       const db = examsStore.getState();
       const exam = db.exams.find((e) => e.id === examId);
       if (!exam) throw new Error('Không tìm thấy đề thi.');
@@ -1400,8 +1481,10 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle('exam:export-pdf', async (_event, { title, html }) => {
+  ipcMain.handle('exam:export-pdf', async (_event, payload = {}) => {
+    let printWin = null;
     try {
+      const { title, html } = payload || {};
       const safeName = String(title || 'Loi-giai-AI')
         .replace(/[<>:"/\\|?*]+/g, '')
         .trim()
@@ -1415,7 +1498,7 @@ function registerIpcHandlers() {
         return { canceled: true };
       }
 
-      const printWin = new BrowserWindow({
+      printWin = new BrowserWindow({
         show: false,
         width: 900,
         height: 1200,
@@ -1461,11 +1544,14 @@ function registerIpcHandlers() {
         margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
       });
       fs.writeFileSync(saveRes.filePath, pdfBuf);
-      printWin.close();
       shell.showItemInFolder(saveRes.filePath);
       return { ok: true, filePath: saveRes.filePath };
     } catch (err) {
       return { ok: false, error: err.message || 'Không thể xuất PDF.' };
+    } finally {
+      if (printWin && !printWin.isDestroyed()) {
+        try { printWin.close(); } catch {}
+      }
     }
   });
 
@@ -1517,6 +1603,11 @@ function registerIpcHandlers() {
   // Tray & Quit IPC
   ipcMain.handle('settings:set-minimize-to-tray', (_event, enabled) => {
     currentSettings = settingsStore.save({ minimizeToTray: Boolean(enabled) });
+    return currentSettings;
+  });
+
+  ipcMain.handle('settings:set-pomodoro', (_event, pomodoro) => {
+    currentSettings = settingsStore.save({ pomodoro: pomodoro || {} });
     return currentSettings;
   });
 
@@ -1709,7 +1800,8 @@ function registerIpcHandlers() {
     try {
       if (!syncOrchestrator) throw new Error('Bộ đồng bộ nền chưa sẵn sàng.');
       const mode = opts && opts.mode === 'deep' ? 'deep' : 'quick';
-      const res = await syncOrchestrator.syncAll({ mode });
+      const showWindow = Boolean(opts && opts.showWindow);
+      const res = await syncOrchestrator.syncAll({ mode, showWindow });
       broadcastPlannerUpdated();
       if (reminderEngine) {
         reminderEngine.checkNow().catch(() => {});
@@ -1963,6 +2055,21 @@ if (!gotLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     if (reminderEngine) reminderEngine.stop();
+    if (syncOrchestrator && syncOrchestrator.isRunning()) {
+      try { syncOrchestrator.cancel(); } catch {}
+    }
+    if (musicPollTimer) {
+      clearInterval(musicPollTimer);
+      musicPollTimer = null;
+    }
+    if (sidebarAnimTimer) {
+      clearInterval(sidebarAnimTimer);
+      sidebarAnimTimer = null;
+    }
+    if (portalRevealTimer) {
+      clearTimeout(portalRevealTimer);
+      portalRevealTimer = null;
+    }
   });
 
   app.whenReady().then(() => {
@@ -2040,10 +2147,14 @@ if (!gotLock) {
 
     // Background update check 5s after launch
     setTimeout(async () => {
-      const res = await checkForUpdates({ currentVersion: app.getVersion() });
-      if (res.ok && res.hasUpdate) {
-        latestUpdateInfo = res;
-        sendToShell('updater:status', { state: 'available', info: res });
+      try {
+        const res = await checkForUpdates({ currentVersion: app.getVersion() });
+        if (res && res.ok && res.hasUpdate) {
+          latestUpdateInfo = res;
+          sendToShell('updater:status', { state: 'available', info: res });
+        }
+      } catch {
+        // Non-fatal offline/network error
       }
     }, 5000);
 
@@ -2076,7 +2187,7 @@ if (!gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' && isQuitting) {
+    if (process.platform !== 'darwin') {
       app.quit();
     }
   });

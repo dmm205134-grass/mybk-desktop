@@ -30,7 +30,7 @@
     <!-- Custom Frameless Titlebar -->
     <header class="titlebar">
       <div class="titlebar-left">
-        <button id="btn-toggle-sidebar" class="icon-btn sidebar-toggle-btn" title="Ẩn / Hiện thanh bên (Ctrl+B)">
+        <button id="btn-toggle-sidebar" class="icon-btn sidebar-toggle-btn" title="Ẩn / Hiện thanh bên (Ctrl+B)" aria-label="Ẩn hoặc hiện thanh bên">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="9" y1="4" x2="9" y2="20" /></svg>
         </button>
 
@@ -41,26 +41,27 @@
         </div>
 
         <div class="nav-controls" id="nav-controls">
-          <button id="btn-back" class="icon-btn" title="Quay lại (Alt+←)" disabled>
+          <button id="btn-back" class="icon-btn" title="Quay lại (Alt+←)" aria-label="Quay lại" disabled>
             <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
-          <button id="btn-forward" class="icon-btn" title="Tiến tới (Alt+→)" disabled>
+          <button id="btn-forward" class="icon-btn" title="Tiến tới (Alt+→)" aria-label="Tiến tới" disabled>
             <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6" /></svg>
           </button>
-          <button id="btn-reload" class="icon-btn" title="Tải lại (Ctrl+R)">
+          <button id="btn-reload" class="icon-btn" title="Tải lại (Ctrl+R)" aria-label="Tải lại trang">
             <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" /></svg>
           </button>
-          <button id="btn-home" class="icon-btn" title="Về trang chủ mục hiện tại">
+          <button id="btn-home" class="icon-btn" title="Về trang chủ mục hiện tại" aria-label="Về trang chủ">
             <svg viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5" /><path d="M5 9.5V20h14V9.5" /></svg>
           </button>
         </div>
       </div>
 
       <div class="titlebar-center">
-        <div class="address-pill" id="address-pill" title="Địa chỉ hiện tại">
+        <div class="address-pill" id="address-pill" title="Bấm hoặc nhấn Ctrl+K để mở Bảng lệnh nhanh">
           <span class="lock-dot" aria-hidden="true"></span>
           <span class="page-title" id="page-title">My Bach Khoa</span>
           <span class="page-url" id="page-url">mybk.hcmut.edu.vn</span>
+          <button type="button" id="btn-cmd-palette" class="cmd-kbd-pill" title="Mở Bảng lệnh nhanh (Ctrl+K)" aria-label="Mở bảng lệnh nhanh">⌘K</button>
         </div>
       </div>
 
@@ -70,40 +71,40 @@
         </button>
 
         <div class="pomo-controls">
-          <button id="btn-pomo-toggle" class="pill-btn pomo-pill" title="Pomodoro 25p — Bấm để chạy/dừng, chuột phải để đổi Nghỉ/Học">
+          <button id="btn-pomo-toggle" class="pill-btn pomo-pill" title="Pomodoro 25p — Bấm để chạy/dừng, chuột phải tuỳ chỉnh">
             <span>🍅</span>
             <span id="pomo-label">25:00</span>
           </button>
-          <button id="btn-pomo-reset" class="mini-music-btn" title="Đặt lại Pomodoro">
+          <button id="btn-pomo-reset" class="mini-music-btn" title="Đặt lại Pomodoro" aria-label="Đặt lại Pomodoro">
             <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><polyline points="3 3 3 8 8 8" /></svg>
           </button>
         </div>
 
         <div class="music-bar-controls" id="music-bar-controls">
-          <button id="btn-music-prev" class="mini-music-btn" title="Bài trước">
+          <button id="btn-music-prev" class="mini-music-btn" title="Bài trước" aria-label="Bài trước">
             <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" /><line x1="5" y1="19" x2="5" y2="5" /></svg>
           </button>
           <button id="btn-music-toggle" class="pill-btn music-pill" title="Bật / Tắt nhạc nền">
             <span class="music-dot" id="music-dot"></span>
             <span id="music-btn-label">Nhạc</span>
           </button>
-          <button id="btn-music-next" class="mini-music-btn" title="Bài tiếp theo">
+          <button id="btn-music-next" class="mini-music-btn" title="Bài tiếp theo" aria-label="Bài tiếp theo">
             <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" y1="5" x2="19" y2="19" /></svg>
           </button>
           <div class="mini-seek-wrap" id="mini-seek-wrap" title="Kéo để tua thời lượng">
-            <input type="range" id="mini-music-seek" min="0" max="180" step="1" value="0" />
+            <input type="range" id="mini-music-seek" min="0" max="180" step="1" value="0" aria-label="Tua thời lượng nhạc" />
             <span class="mini-seek-time" id="mini-music-time">0:00</span>
           </div>
-          <button id="btn-music-drawer" class="mini-music-btn hidden" title="Mở / Ẩn trình phát nhỏ góc trên">
+          <button id="btn-music-drawer" class="mini-music-btn hidden" title="Mở / Ẩn trình phát nhỏ góc trên" aria-label="Mở trình phát nhạc">
             <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" /></svg>
           </button>
         </div>
 
-        <button id="btn-split-toggle" class="icon-btn" title="Chia đôi màn hình (Ghi chú / Cổng thứ 2)">
+        <button id="btn-split-toggle" class="icon-btn" title="Chia đôi màn hình (Ctrl+\)" aria-label="Chia đôi màn hình">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="12" y1="4" x2="12" y2="20" /></svg>
         </button>
 
-        <button id="btn-downloads" class="icon-btn dl-icon-btn" title="Tệp đã tải xuống">
+        <button id="btn-downloads" class="icon-btn dl-icon-btn" title="Tệp đã tải xuống" aria-label="Tệp đã tải xuống">
           <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
           <span class="dl-badge-dot hidden" id="downloads-dot"></span>
         </button>
@@ -113,22 +114,22 @@
           <span id="theme-label">Tối</span>
         </button>
 
-        <button id="btn-external" class="icon-btn" title="Mở trang hiện tại bằng trình duyệt mặc định">
+        <button id="btn-external" class="icon-btn" title="Mở trang hiện tại bằng trình duyệt mặc định" aria-label="Mở bằng trình duyệt ngoài">
           <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
         </button>
 
-        <button id="btn-settings" class="icon-btn" title="Cài đặt & Tự động đăng nhập">
+        <button id="btn-settings" class="icon-btn" title="Cài đặt & Tự động đăng nhập" aria-label="Cài đặt">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
         </button>
 
         <div class="window-controls">
-          <button id="win-min" class="win-btn" title="Thu nhỏ">
+          <button id="win-min" class="win-btn" title="Thu nhỏ" aria-label="Thu nhỏ cửa sổ">
             <svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6" /></svg>
           </button>
-          <button id="win-max" class="win-btn" title="Phóng to / Khôi phục">
+          <button id="win-max" class="win-btn" title="Phóng to / Khôi phục" aria-label="Phóng to hoặc khôi phục cửa sổ">
             <svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>
           </button>
-          <button id="win-close" class="win-btn win-close" title="Đóng">
+          <button id="win-close" class="win-btn win-close" title="Đóng" aria-label="Đóng cửa sổ">
             <svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5" /><line x1="9.5" y1="2.5" x2="2.5" y2="9.5" /></svg>
           </button>
         </div>
@@ -496,12 +497,58 @@
     </div>
   </div>
 
+  <!-- Pomodoro Settings Popover -->
+  <div class="pomo-popover hidden" id="pomo-popover" role="dialog" aria-label="Tuỳ chỉnh Pomodoro">
+    <div class="dl-header">
+      <strong>🍅 Pomodoro · Hôm nay: <span id="pomo-today-count">0</span> phiên</strong>
+      <button type="button" id="btn-close-pomo" class="icon-btn" title="Đóng" aria-label="Đóng Pomodoro">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+      </button>
+    </div>
+    <div class="pomo-popover-body">
+      <button type="button" id="btn-pomo-switch-mode" class="secondary-btn small-btn pomo-switch-btn">☕ Chuyển sang Nghỉ</button>
+      <div class="pomo-presets">
+        <button type="button" class="ghost-btn small-btn" data-pomo-preset="25-5">25 / 5</button>
+        <button type="button" class="ghost-btn small-btn" data-pomo-preset="45-10">45 / 10</button>
+        <button type="button" class="ghost-btn small-btn" data-pomo-preset="50-10">50 / 10</button>
+      </div>
+      <div class="pomo-inputs">
+        <label>
+          <span>Học (phút)</span>
+          <input type="number" id="pomo-focus-min" min="5" max="120" value="25" />
+        </label>
+        <label>
+          <span>Nghỉ (phút)</span>
+          <input type="number" id="pomo-break-min" min="1" max="60" value="5" />
+        </label>
+      </div>
+      <button type="button" id="btn-pomo-save" class="primary-btn small-btn">Lưu thời lượng</button>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal (Ctrl+K) -->
+  <div class="cmd-palette-backdrop hidden" id="cmd-palette-backdrop" role="dialog" aria-modal="true" aria-label="Bảng lệnh nhanh">
+    <div class="cmd-palette-card">
+      <div class="cmd-palette-input-row">
+        <span class="cmd-search-icon" aria-hidden="true">⌘</span>
+        <input type="text" id="cmd-palette-input" placeholder="Tìm nhanh cổng MyBK, Lộ trình, ĐKMH, Thi thử, Cài đặt..." autocomplete="off" />
+        <kbd class="cmd-esc-hint">Esc</kbd>
+      </div>
+      <div class="cmd-palette-list" id="cmd-palette-list" role="listbox"></div>
+      <div class="cmd-palette-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> Chọn</span>
+        <span><kbd>Enter</kbd> Mở</span>
+        <span><kbd>Esc</kbd> Đóng</span>
+      </div>
+    </div>
+  </div>
+
   <!-- Settings & Auto-Login Modal -->
   <div class="modal-backdrop hidden" id="settings-modal">
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-header">
         <h2 id="modal-title">Cài đặt</h2>
-        <button id="btn-close-modal" class="icon-btn" title="Đóng">
+        <button id="btn-close-modal" class="icon-btn" title="Đóng" aria-label="Đóng cài đặt">
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
       </div>
@@ -685,12 +732,17 @@
         <section class="setting-group shortcuts-box">
           <h3>Phím tắt</h3>
           <div class="shortcut-list">
-            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> MyBK</span>
+            <span><kbd>Ctrl</kbd>+<kbd>K</kbd> Bảng lệnh nhanh</span>
+            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> Cổng MyBK</span>
             <span><kbd>Ctrl</kbd>+<kbd>6</kbd> Thi thử AI</span>
             <span><kbd>Ctrl</kbd>+<kbd>7</kbd> Lộ trình & ĐKMH</span>
+            <span><kbd>Ctrl</kbd>+<kbd>\</kbd> Chia đôi màn hình</span>
             <span><kbd>Ctrl</kbd>+<kbd>B</kbd> Ẩn / Hiện thanh bên</span>
-            <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại</span>
+            <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại trang</span>
             <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Đổi giao diện</span>
+            <span><kbd>Ctrl</kbd>+<kbd>+</kbd>/<kbd>-</kbd>/<kbd>0</kbd> Thu phóng</span>
+            <span><kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> Lùi / Tiến trang</span>
+            <span><kbd>Alt</kbd>+<kbd>N</kbd>/<kbd>P</kbd>/<kbd>F</kbd> Điều hướng & cờ câu thi</span>
           </div>
         </section>
       </div>

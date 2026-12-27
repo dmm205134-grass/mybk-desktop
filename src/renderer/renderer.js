@@ -49,12 +49,15 @@ let state = {
     encryptionAvailable: true,
   },
   modalOpen: false,
+  cmdPaletteOpen: false,
+  popoverOpen: false,
   musicPlaying: false,
   musicDrawerOpen: false,
 };
 
 let examStudio = null;
 let studyPlanner = null;
+let studyToolsRef = null;
 let ambientEngine = null;
 let pendingAutoLandscape = false;
 
@@ -82,6 +85,11 @@ const el = {
   btnForward: document.getElementById('btn-forward'),
   btnReload: document.getElementById('btn-reload'),
   btnHome: document.getElementById('btn-home'),
+  addressPill: document.getElementById('address-pill'),
+  btnCmdPalette: document.getElementById('btn-cmd-palette'),
+  cmdPaletteBackdrop: document.getElementById('cmd-palette-backdrop'),
+  cmdPaletteInput: document.getElementById('cmd-palette-input'),
+  cmdPaletteList: document.getElementById('cmd-palette-list'),
   btnMusicPrev: document.getElementById('btn-music-prev'),
   btnMusicToggle: document.getElementById('btn-music-toggle'),
   musicBtnLabel: document.getElementById('music-btn-label'),
@@ -148,6 +156,11 @@ const el = {
   winClose: document.getElementById('win-close'),
   toastContainer: document.getElementById('toast-container'),
 };
+
+function syncModalOverlayState() {
+  const anyOverlay = Boolean(state.modalOpen || state.cmdPaletteOpen || state.popoverOpen);
+  return window.mybk.setModalOpen(anyOverlay);
+}
 
 function showToast(message, type = 'info') {
   const node = document.createElement('div');
@@ -530,16 +543,18 @@ function applyCredentialUI(creds) {
 }
 
 async function openSettingsModal() {
+  if (state.cmdPaletteOpen) await closeCommandPalette();
+  if (studyToolsRef) studyToolsRef.closePopovers();
   state.modalOpen = true;
   el.modal.classList.remove('hidden');
-  await window.mybk.setModalOpen(true);
+  await syncModalOverlayState();
 }
 
 async function closeSettingsModal() {
   state.modalOpen = false;
   el.modal.classList.add('hidden');
   el.inputPassword.value = '';
-  await window.mybk.setModalOpen(false);
+  await syncModalOverlayState();
 }
 
 function bindEvents() {
@@ -562,7 +577,7 @@ function bindEvents() {
       applyMyBkExpandedUI(nextExpanded);
       await window.mybk.setMyBkExpanded(nextExpanded);
     }
-    if (state.activeMode === 'exam') {
+    if (state.activeMode !== 'portal') {
       applyModeUI('portal');
       await window.mybk.setAppMode('portal');
     }
@@ -841,6 +856,7 @@ function bindEvents() {
   };
 
   let isSeekingMini = false;
+  let lastAmbientTitle = '';
   const syncMiniSeekUI = (currentTime, duration, title) => {
     const dur = Math.max(1, Math.floor(Number(duration) || 180));
     const cur = Math.min(dur, Math.max(0, Math.floor(Number(currentTime) || 0)));
@@ -858,10 +874,15 @@ function bindEvents() {
   };
 
   setInterval(() => {
+    if (!state.musicPlaying) return;
     const isCustom = state.settings.music && state.settings.music.mode === 'custom' && state.settings.music.customUrl;
     if (!isCustom && ambientEngine) {
       const st = ambientEngine.getState();
       syncMiniSeekUI(st.currentTime, st.duration, st.playing ? st.title : '');
+      if (st.title && st.title !== lastAmbientTitle) {
+        lastAmbientTitle = st.title;
+        if (el.musicSourceBadge) el.musicSourceBadge.textContent = st.title;
+      }
     }
   }, 500);
 
@@ -880,6 +901,7 @@ function bindEvents() {
       } else if (ambientEngine) {
         ambientEngine.prevTrack();
         const st = ambientEngine.getState();
+        lastAmbientTitle = st.title;
         syncMiniSeekUI(st.currentTime, st.duration, st.playing ? st.title : '');
         if (el.musicSourceBadge) el.musicSourceBadge.textContent = st.title;
       }
@@ -893,6 +915,7 @@ function bindEvents() {
       } else if (ambientEngine) {
         ambientEngine.nextTrack();
         const st = ambientEngine.getState();
+        lastAmbientTitle = st.title;
         syncMiniSeekUI(st.currentTime, st.duration, st.playing ? st.title : '');
         if (el.musicSourceBadge) el.musicSourceBadge.textContent = st.title;
       }
@@ -913,7 +936,9 @@ function bindEvents() {
         ambientEngine.seek(sec);
       }
     });
-    el.miniMusicSeek.addEventListener('pointerup', () => { isSeekingMini = false; });
+    const clearSeeking = () => { isSeekingMini = false; };
+    window.addEventListener('pointerup', clearSeeking);
+    window.addEventListener('pointercancel', clearSeeking);
   }
 
   window.mybk.onMusicState((st) => {
@@ -1066,14 +1091,22 @@ function bindEvents() {
 
   window.addEventListener('resize', () => requestAnimationFrame(syncPortalIndicator));
 
+  // rAF-throttled Liquid Glass specular cursor tracking (avoids layout thrashing at 120Hz+)
+  let specularRaf = 0;
+  let lastSpecularEvent = null;
   document.addEventListener('pointermove', (e) => {
-    const item = e.target && e.target.closest
-      ? e.target.closest('.portal-item, .group-toggle-btn, .exam-nav-btn, .theme-option, .pill-btn, .exam-card, .mcq-option')
-      : null;
-    if (!item) return;
-    const rect = item.getBoundingClientRect();
-    item.style.setProperty('--mx', `${e.clientX - rect.left}px`);
-    item.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    lastSpecularEvent = e;
+    if (specularRaf) return;
+    specularRaf = requestAnimationFrame(() => {
+      specularRaf = 0;
+      const ev = lastSpecularEvent;
+      if (!ev || !ev.target || !ev.target.closest) return;
+      const item = ev.target.closest('.portal-item, .group-toggle-btn, .exam-nav-btn, .theme-option, .pill-btn, .exam-card, .mcq-option');
+      if (!item) return;
+      const rect = item.getBoundingClientRect();
+      item.style.setProperty('--mx', `${ev.clientX - rect.left}px`);
+      item.style.setProperty('--my', `${ev.clientY - rect.top}px`);
+    });
   }, { passive: true });
 
   document.addEventListener('pointerdown', (e) => {
@@ -1086,22 +1119,407 @@ function bindEvents() {
     }
   }, { passive: true });
 
+  // Address pill & Ctrl+K trigger for Command Palette
+  if (el.btnCmdPalette) {
+    el.btnCmdPalette.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleCommandPalette();
+    });
+  }
+  if (el.addressPill) {
+    el.addressPill.addEventListener('click', () => {
+      toggleCommandPalette();
+    });
+  }
+
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.modalOpen) {
-      closeSettingsModal();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      toggleCommandPalette();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
+      e.preventDefault();
+      if (studyToolsRef) studyToolsRef.toggleSplit();
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (state.cmdPaletteOpen) {
+        e.preventDefault();
+        closeCommandPalette();
+      } else if (state.modalOpen) {
+        e.preventDefault();
+        closeSettingsModal();
+      } else if (studyToolsRef && studyToolsRef.closePopovers()) {
+        e.preventDefault();
+      } else if (examStudio && examStudio.closePanels()) {
+        e.preventDefault();
+      } else if (studyToolsRef) {
+        studyToolsRef.toggleCalcPanel(false);
+      }
     }
   });
 }
 
+// --- COMMAND PALETTE (Ctrl+K) ---
+let cmdSelectedIndex = 0;
+let cmdFilteredItems = [];
+
+function normalizeSearchText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function buildCommandCatalog() {
+  const openPortal = async (portalId) => {
+    const portal = state.portals.find((p) => p.id === portalId);
+    applyModeUI('portal');
+    updateActivePortalUI(portalId, true);
+    if (portal) playPortalTransition(portal);
+    await window.mybk.switchPortal(portalId);
+  };
+  const openPlannerTab = async (tabId, panelKey = null) => {
+    applyModeUI('planner');
+    await window.mybk.setAppMode('planner');
+    if (studyPlanner && typeof studyPlanner.openTab === 'function') {
+      studyPlanner.openTab(tabId, panelKey);
+    }
+  };
+
+  const items = [];
+  for (const p of state.portals || []) {
+    items.push({
+      id: `portal:${p.id}`,
+      group: 'Cổng MyBK',
+      icon: PORTAL_ICONS[p.id] || '🔗',
+      title: p.name,
+      subtitle: p.description || p.url,
+      shortcut: p.shortcut || '',
+      keywords: `${p.id} ${p.name} ${p.description || ''} mybk portal`,
+      run: () => openPortal(p.id),
+    });
+  }
+
+  items.push(
+    {
+      id: 'mode:exam',
+      group: 'Không gian học tập',
+      icon: '✨',
+      title: 'Phòng Thi Thử AI',
+      subtitle: 'Tải đề thi, làm bài bấm giờ & AI giải chi tiết',
+      shortcut: 'Ctrl+6',
+      keywords: 'thi thu ai exam studio de thi',
+      run: async () => {
+        applyModeUI('exam');
+        await window.mybk.setAppMode('exam');
+      },
+    },
+    {
+      id: 'planner:overview',
+      group: 'Lộ trình & ĐKMH',
+      icon: '🎓',
+      title: 'Lộ trình & ĐKMH — Tổng quan',
+      subtitle: 'KPI học tập, GPA, TKB tuần & Deadline',
+      shortcut: 'Ctrl+7',
+      keywords: 'lo trinh tong quan overview gpa deadline',
+      run: () => openPlannerTab('overview'),
+    },
+    {
+      id: 'planner:gpa',
+      group: 'Lộ trình & ĐKMH',
+      icon: '📈',
+      title: 'Biểu đồ GPA theo từng học kỳ',
+      subtitle: 'Xem xu hướng GPA học kỳ & mô phỏng What-if',
+      shortcut: '',
+      keywords: 'gpa bieu do diem so chart',
+      run: () => openPlannerTab('overview', 'gpa'),
+    },
+    {
+      id: 'planner:tkb',
+      group: 'Lộ trình & ĐKMH',
+      icon: '📅',
+      title: 'Thời khóa biểu theo tuần (Google Calendar)',
+      subtitle: 'Xem lịch học từng tuần & lọc môn đang học',
+      shortcut: '',
+      keywords: 'thoi khoa bieu tkb lich hoc tuan calendar',
+      run: () => openPlannerTab('overview', 'schedule'),
+    },
+    {
+      id: 'planner:courses',
+      group: 'Lộ trình & ĐKMH',
+      icon: '📚',
+      title: 'Danh sách môn học & Tóm tắt AI',
+      subtitle: 'Tra cứu CTĐT, điểm số & tóm tắt từng môn',
+      shortcut: '',
+      keywords: 'mon hoc courses tom tat ctdt',
+      run: () => openPlannerTab('courses'),
+    },
+    {
+      id: 'planner:roadmap',
+      group: 'Lộ trình & ĐKMH',
+      icon: '🧭',
+      title: 'Lộ trình học kéo thả (Custom + AI)',
+      subtitle: 'Kéo thả môn vào học kỳ chính / hè, kiểm tra tiên quyết',
+      shortcut: '',
+      keywords: 'lo trinh roadmap keo tha hoc ky he tien quyet',
+      run: () => openPlannerTab('roadmap'),
+    },
+    {
+      id: 'planner:dkmh',
+      group: 'Lộ trình & ĐKMH',
+      icon: '🗓️',
+      title: 'Xếp lịch ĐKMH thông minh',
+      subtitle: 'Sinh phương án TKB không trùng & highlight trực tiếp trên trang ĐKMH',
+      shortcut: '',
+      keywords: 'dkmh dang ky mon hoc xep lich schedule',
+      run: () => openPlannerTab('dkmh'),
+    },
+    {
+      id: 'planner:reminders',
+      group: 'Lộ trình & ĐKMH',
+      icon: '🔔',
+      title: 'Nhắc nhở & Đẩy thông báo điện thoại',
+      subtitle: 'Cấu hình ntfy / Telegram, giờ yên lặng & nhắc lịch thi',
+      shortcut: '',
+      keywords: 'nhac nho reminder telegram ntfy thong bao',
+      run: () => openPlannerTab('reminders'),
+    },
+    {
+      id: 'sync:quick',
+      group: 'Hành động nhanh',
+      icon: '⚡',
+      title: 'Đồng bộ nhanh MyBK (StInfo + LMS + ĐKMH)',
+      subtitle: 'Cập nhật điểm, TKB tuần & deadline mới nhất (~15 giây)',
+      shortcut: '',
+      keywords: 'dong bo nhanh sync quick mybk',
+      run: async () => {
+        await openPlannerTab('overview');
+        if (studyPlanner && typeof studyPlanner.triggerSync === 'function') {
+          studyPlanner.triggerSync('quick');
+        }
+      },
+    },
+    {
+      id: 'sync:deep',
+      group: 'Hành động nhanh',
+      icon: '🧠',
+      title: 'Đồng bộ sâu + AI phân tích từng môn LMS',
+      subtitle: 'Quét sâu dữ liệu LMS và cập nhật tóm tắt học tập',
+      shortcut: '',
+      keywords: 'dong bo sau deep sync ai lms',
+      run: async () => {
+        await openPlannerTab('overview');
+        if (studyPlanner && typeof studyPlanner.triggerSync === 'function') {
+          studyPlanner.triggerSync('deep');
+        }
+      },
+    },
+    {
+      id: 'tool:split',
+      group: 'Công cụ học tập',
+      icon: '🧩',
+      title: 'Bật / Tắt Chia đôi màn hình (Ghi chú / Cổng 2)',
+      subtitle: 'Ghi chú Markdown/KaTeX song song bài giảng',
+      shortcut: 'Ctrl+\\',
+      keywords: 'chia doi split view ghi chu notes',
+      run: () => studyToolsRef && studyToolsRef.toggleSplit(),
+    },
+    {
+      id: 'tool:pomo',
+      group: 'Công cụ học tập',
+      icon: '🍅',
+      title: 'Bắt đầu / Tạm dừng Pomodoro',
+      subtitle: 'Đồng hồ tập trung chuẩn thời gian thực',
+      shortcut: '',
+      keywords: 'pomodoro hen gio tap trung focus',
+      run: () => studyToolsRef && studyToolsRef.togglePomo(),
+    },
+    {
+      id: 'tool:music',
+      group: 'Công cụ học tập',
+      icon: '🎵',
+      title: 'Bật / Tắt Nhạc nền học bài',
+      subtitle: 'Lo-Fi Piano hoặc playlist Spotify / YouTube Music',
+      shortcut: '',
+      keywords: 'nhac nen music lofi spotify youtube',
+      run: () => toggleMusicPlayback(),
+    },
+    {
+      id: 'theme:cycle',
+      group: 'Giao diện & Cài đặt',
+      icon: '🎨',
+      title: 'Đổi giao diện (Tối / Sáng dịu / Bản gốc)',
+      subtitle: 'Chuyển nhanh chế độ màu cho toàn bộ app & cổng MyBK',
+      shortcut: 'Ctrl+Shift+T',
+      keywords: 'giao dien theme toi sang dark light',
+      run: async () => {
+        const idx = THEME_ORDER.indexOf(state.settings.theme);
+        const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+        const updated = await window.mybk.setTheme(next);
+        applyThemeUI(updated.theme);
+        showToast(`Đã chuyển giao diện: ${THEME_META[updated.theme].label}`, 'info');
+      },
+    },
+    {
+      id: 'app:settings',
+      group: 'Giao diện & Cài đặt',
+      icon: '⚙️',
+      title: 'Mở Cài đặt (Hình nền 4K, SSO, Nhạc nền)',
+      subtitle: 'Tuỳ chỉnh nền tối, hình nền, tự động đăng nhập & cập nhật',
+      shortcut: '',
+      keywords: 'cai dat settings hinh nen sso wallpaper',
+      run: () => openSettingsModal(),
+    }
+  );
+  return items;
+}
+
+function renderCommandPaletteList() {
+  if (!el.cmdPaletteList) return;
+  const q = normalizeSearchText(el.cmdPaletteInput ? el.cmdPaletteInput.value : '').trim();
+  const catalog = buildCommandCatalog();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+  cmdFilteredItems = catalog.filter((item) => {
+    if (tokens.length === 0) return true;
+    const hay = normalizeSearchText(`${item.group} ${item.title} ${item.subtitle} ${item.keywords}`);
+    return tokens.every((tk) => hay.includes(tk));
+  });
+
+  if (cmdSelectedIndex >= cmdFilteredItems.length) cmdSelectedIndex = 0;
+
+  if (cmdFilteredItems.length === 0) {
+    el.cmdPaletteList.innerHTML = '<div class="cmd-empty">Không tìm thấy lệnh phù hợp.</div>';
+    return;
+  }
+
+  let html = '';
+  let lastGroup = '';
+  cmdFilteredItems.forEach((item, idx) => {
+    if (item.group !== lastGroup) {
+      lastGroup = item.group;
+      html += `<div class="cmd-group-label">${item.group}</div>`;
+    }
+    html += `
+      <button type="button" class="cmd-item${idx === cmdSelectedIndex ? ' active' : ''}" data-cmd-idx="${idx}" role="option" aria-selected="${idx === cmdSelectedIndex}">
+        <span class="cmd-item-icon">${item.icon}</span>
+        <span class="cmd-item-text">
+          <strong>${item.title}</strong>
+          <small>${item.subtitle}</small>
+        </span>
+        ${item.shortcut ? `<kbd class="cmd-item-kbd">${item.shortcut}</kbd>` : ''}
+      </button>
+    `;
+  });
+  el.cmdPaletteList.innerHTML = html;
+
+  const activeEl = el.cmdPaletteList.querySelector('.cmd-item.active');
+  if (activeEl) {
+    activeEl.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+async function openCommandPalette() {
+  if (!el.cmdPaletteBackdrop) return;
+  if (state.modalOpen) await closeSettingsModal();
+  if (studyToolsRef) studyToolsRef.closePopovers();
+  state.cmdPaletteOpen = true;
+  cmdSelectedIndex = 0;
+  el.cmdPaletteBackdrop.classList.remove('hidden');
+  if (el.cmdPaletteInput) {
+    el.cmdPaletteInput.value = '';
+  }
+  renderCommandPaletteList();
+  await syncModalOverlayState();
+  requestAnimationFrame(() => {
+    if (el.cmdPaletteInput) el.cmdPaletteInput.focus();
+  });
+}
+
+async function closeCommandPalette() {
+  if (!state.cmdPaletteOpen) return;
+  state.cmdPaletteOpen = false;
+  if (el.cmdPaletteBackdrop) el.cmdPaletteBackdrop.classList.add('hidden');
+  await syncModalOverlayState();
+}
+
+function toggleCommandPalette() {
+  if (state.cmdPaletteOpen) closeCommandPalette();
+  else openCommandPalette();
+}
+
+async function runCommandAt(idx) {
+  const item = cmdFilteredItems[idx];
+  if (!item) return;
+  await closeCommandPalette();
+  try {
+    await item.run();
+  } catch (err) {
+    showToast((err && err.message) || 'Không thể thực thi lệnh.', 'error');
+  }
+}
+
+function bindCommandPaletteEvents() {
+  if (!el.cmdPaletteBackdrop) return;
+  el.cmdPaletteBackdrop.addEventListener('click', (e) => {
+    if (e.target === el.cmdPaletteBackdrop) closeCommandPalette();
+  });
+  if (el.cmdPaletteInput) {
+    el.cmdPaletteInput.addEventListener('input', () => {
+      cmdSelectedIndex = 0;
+      renderCommandPaletteList();
+    });
+    el.cmdPaletteInput.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (cmdFilteredItems.length > 0) {
+          cmdSelectedIndex = (cmdSelectedIndex + 1) % cmdFilteredItems.length;
+          renderCommandPaletteList();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (cmdFilteredItems.length > 0) {
+          cmdSelectedIndex = (cmdSelectedIndex - 1 + cmdFilteredItems.length) % cmdFilteredItems.length;
+          renderCommandPaletteList();
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        runCommandAt(cmdSelectedIndex);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCommandPalette();
+      }
+    });
+  }
+  if (el.cmdPaletteList) {
+    el.cmdPaletteList.addEventListener('click', (e) => {
+      const btn = e.target.closest('.cmd-item[data-cmd-idx]');
+      if (!btn) return;
+      runCommandAt(Number(btn.dataset.cmdIdx));
+    });
+  }
+}
+
 async function init() {
-  const studyTools = typeof window.createStudyTools === 'function'
-    ? window.createStudyTools({ showToast, getPortals: () => state.portals })
+  studyToolsRef = typeof window.createStudyTools === 'function'
+    ? window.createStudyTools({
+        showToast,
+        getPortals: () => state.portals,
+        onOverlayChange: (open) => {
+          state.popoverOpen = Boolean(open);
+          syncModalOverlayState();
+        },
+      })
     : null;
+  const studyTools = studyToolsRef;
 
   examStudio = window.createExamStudio({
     showToast,
-    onToggleCalc: () => {
-      if (studyTools) studyTools.toggleCalcPanel();
+    onToggleCalc: (force) => {
+      if (studyTools) studyTools.toggleCalcPanel(force);
     },
   });
   if (typeof window.createStudyPlanner === 'function') {
@@ -1111,6 +1529,7 @@ async function init() {
     ambientEngine = window.createAmbientMusicEngine();
   }
   bindEvents();
+  bindCommandPaletteEvents();
 
   if (el.btnPlannerMode) {
     el.btnPlannerMode.addEventListener('click', async (event) => {
@@ -1243,6 +1662,36 @@ async function init() {
   window.mybk.onTrayMusicToggle(() => {
     toggleMusicPlayback();
   });
+
+  if (typeof window.mybk.onWindowState === 'function') {
+    window.mybk.onWindowState(({ isMaximized }) => {
+      if (!el.winMax) return;
+      el.winMax.title = isMaximized ? 'Khôi phục cửa sổ' : 'Phóng to';
+      el.winMax.innerHTML = isMaximized
+        ? '<svg viewBox="0 0 12 12"><rect x="2" y="3.5" width="6.5" height="6.5" rx="1" /><path d="M4 3.5V2.2a.7.7 0 0 1 .7-.7h5.1a.7.7 0 0 1 .7.7v5.1a.7.7 0 0 1-.7.7H8.5" /></svg>'
+        : '<svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1" /></svg>';
+    });
+  }
+
+  if (typeof window.mybk.onZoomChanged === 'function') {
+    window.mybk.onZoomChanged(({ zoomFactor }) => {
+      if (Number.isFinite(Number(zoomFactor))) {
+        applyZoomUI(Number(zoomFactor));
+      }
+    });
+  }
+
+  if (typeof window.mybk.onCommandPalette === 'function') {
+    window.mybk.onCommandPalette(() => {
+      toggleCommandPalette();
+    });
+  }
+
+  if (typeof window.mybk.onToggleSplit === 'function') {
+    window.mybk.onToggleSplit(() => {
+      if (studyTools) studyTools.toggleSplit();
+    });
+  }
 }
 
 init();

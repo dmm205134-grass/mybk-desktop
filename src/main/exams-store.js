@@ -286,7 +286,7 @@ function createExamsStore(baseDir) {
       const latest = Array.isArray(exam.attempts) && exam.attempts.length > 0 ? exam.attempts[0] : null;
       if (!latest || !Array.isArray(latest.results)) continue;
       for (const res of latest.results) {
-        if (res.status === 'wrong' || res.status === 'partial') {
+        if (res.status === 'incorrect' || res.status === 'wrong' || res.status === 'partial' || res.status === 'unanswered') {
           const q = (exam.questions || []).find((item) => item.id === res.id);
           if (q) {
             mistakes.push({

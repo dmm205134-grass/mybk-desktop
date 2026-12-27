@@ -73,4 +73,17 @@
 - **📈 Biểu đồ GPA theo từng học kỳ chuẩn xác & bỏ hoàn toàn môn Thể dục (`PE*`) / Quốc phòng (`MI*`) / `SA*` / `SK*`**: Sửa triệt để lỗi gộp điểm 1 điểm do `semesterTaken` & mã kỳ 5 chữ số (`20241`/`20252`) / tiêu đề thẻ học kỳ MyBK; đường cong chính hiển thị **GPA từng học kỳ**, kèm công tắc bật/tắt đường tích lũy, **Mục tiêu xếp loại bằng (Khá / Giỏi 3.2 / Xuất sắc 3.6)** và công cụ **Gán học kỳ nhanh** nếu dữ liệu cũ thiếu mã kỳ.
 - **➕ Thêm được cả Học kỳ chính & Học kỳ Hè trong Lộ trình**: Nút **`+ Thêm học kỳ ▾`** ngay trên thanh Lộ trình cho phép thêm bất kỳ kỳ chính (`HK261`, `HK262`, `HK281`, `HK291`...) hay kỳ Hè (`HK263 (Hè)`...) trong chế độ Tự kéo-thả cũng như AI/CTĐT mẫu, tự sắp xếp đúng thứ tự thời gian.
 
+## Tính năng mới & Tối ưu toàn diện trong v5.0.0
+- **⌘ Bảng lệnh nhanh Command Palette (`Ctrl+K`)**: Bấm `Ctrl+K` (hoặc bấm thanh địa chỉ) để mở nhanh mọi cổng MyBK, tab Study Planner (GPA, TKB tuần, Lộ trình, ĐKMH, Nhắc nhở), Thi thử AI, Đồng bộ nhanh/sâu, Chia đôi màn hình (`Ctrl+\`), Pomodoro, Nhạc nền và Cài đặt.
+- **🧮 Máy tính khoa học tương thích CSP & Tự lưu bài thi thử**: Viết lại toàn bộ bộ tính toán học thuần JS (không dùng `Function`/`eval`), hỗ trợ `sin/cos/tan/sqrt/log/ln/pi/e/^`, tự động lưu bài làm dở (`localStorage`) + khôi phục tức thì, sửa kéo-thả file trên Electron 35 (`webUtils.getPathForFile`), sửa nút **Ôn câu sai** và thêm phím tắt `Alt+N`/`Alt+P`/`Alt+F`.
+- **🍅 Pomodoro chuẩn thời gian thực & Tùy chỉnh nhanh**: Chống trôi giờ khi app chạy nền, đếm số phiên tập trung trong ngày, chuột phải để tùy chỉnh thời lượng Học/Nghỉ (preset `25/5`, `45/10`, `50/10` hoặc tự nhập) và lưu vĩnh viễn.
+- **🛡️ Sửa triệt để hàng loạt lỗi ngầm Main Process & Study Planner**:
+  - Sửa lỗi crash gửi thông báo `ntfy.sh` có tiếng Việt/emoji (chuyển sang JSON UTF-8 + timeout 10s).
+  - Nâng cấp xuất lịch `.ics` chuẩn `Asia/Ho_Chi_Minh` (`VTIMEZONE`) và đúng từng tuần học `RDATE` của Bách Khoa.
+  - Sửa nút `Dọn cũ` không bao giờ xóa nhầm deadline sắp tới; sửa lỗi mất focus khi gõ tìm môn; giữ nguyên môn 0 tín chỉ (`PE`/`MI`).
+  - Lịch Google Calendar tự chia cột khi có 2 lớp trùng khung giờ; Biểu đồ GPA hỗ trợ trọn vẹn giao diện Sáng & Tối, cập nhật trục Y mượt tại chỗ.
+  - Gắn cảnh báo `⚠️ TQ/SHT` trực tiếp lên thẻ môn trong Lộ trình; bổ sung chọn môn bằng chip và **Lưu / Xem / Xóa Phương án ĐKMH**; cho phép chỉnh giờ yên tĩnh & ngắt kết nối Telegram Bot.
+- **✨ Hiệu năng 60fps & Liquid Glass mượt mà**: Tối ưu tracking ánh sáng bằng `requestAnimationFrame`, chuyển thanh tải sang GPU `transform`, tự tắt AudioContext khi dừng nhạc, dọn sạch bộ đếm & listener khi thoát app, và hoàn thiện độ tương phản chế độ Sáng dịu.
+
+
 

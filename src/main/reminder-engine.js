@@ -29,9 +29,20 @@ const DKMH_MILESTONES = [
 const EXAM_MILESTONES = [
   { key: '3d', label: 'còn 3 ngày', ms: 3 * 24 * 3600 * 1000, urgent: false },
   { key: '1d', label: 'còn 1 ngày', ms: 24 * 3600 * 1000, urgent: false },
+  { key: '3h', label: 'còn 3 giờ', ms: 3 * 3600 * 1000, urgent: true },
 ];
 
+function getIsoWeekNumber(date) {
+  const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+}
+
 function createTelegramVault(filePath, safeStorage) {
+  let cachedStatus = null;
+
   function isEncryptionAvailable() {
     return Boolean(safeStorage && typeof safeStorage.isEncryptionAvailable === 'function' && safeStorage.isEncryptionAvailable());
   }
@@ -56,6 +67,7 @@ function createTelegramVault(filePath, safeStorage) {
     const tmp = `${filePath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
     fs.renameSync(tmp, filePath);
+    cachedStatus = null;
     return getStatus();
   }
 
@@ -79,18 +91,21 @@ function createTelegramVault(filePath, safeStorage) {
     } catch {
       // Ignore
     }
+    cachedStatus = null;
     return getStatus();
   }
 
   function getStatus() {
+    if (cachedStatus) return { ...cachedStatus };
     const cfg = loadConfig();
     const configured = Boolean(cfg && cfg.botToken && cfg.chatId);
-    return {
+    cachedStatus = {
       configured,
       hasConfig: configured,
       chatId: configured ? cfg.chatId : '',
       encryptionAvailable: isEncryptionAvailable(),
     };
+    return { ...cachedStatus };
   }
 
   return {
@@ -139,6 +154,12 @@ function pickTriggeredMilestone(msUntilDue, milestones) {
   return null;
 }
 
+function normalizeTimeIso(raw) {
+  const m = String(raw || '07:30').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return '07:30:00';
+  return `${m[1].padStart(2, '0')}:${m[2]}:${m[3] || '00'}`;
+}
+
 function parseExamDateTime(ex) {
   if (!ex) return null;
   if (ex.dateTime || ex.startAt) {
@@ -146,8 +167,8 @@ function parseExamDateTime(ex) {
     return Number.isNaN(d.getTime()) ? null : d;
   }
   if (ex.date) {
-    const tStr = String(ex.startTime || ex.time || '07:30').trim();
-    const d = new Date(`${ex.date}T${tStr.length === 5 ? `${tStr}:00` : tStr}`);
+    const tStr = normalizeTimeIso(ex.startTime || ex.time || '07:30');
+    const d = new Date(`${ex.date}T${tStr}`);
     return Number.isNaN(d.getTime()) ? null : d;
   }
   return null;
@@ -206,7 +227,7 @@ function evaluateDueReminders({ state, now = new Date() } = {}) {
     });
   }
 
-  // 3. Exam Schedule (3d / 1d)
+  // 3. Exam Schedule (3d / 1d / 3h)
   for (const ex of safeState.exams || []) {
     const exDate = parseExamDateTime(ex);
     if (!exDate) continue;
@@ -218,18 +239,25 @@ function evaluateDueReminders({ state, now = new Date() } = {}) {
       alertKey: `exam:${id}:${ms.key}`,
       category: 'exam',
       title: `📝 Lịch thi (${ms.label})`,
-      body: `${ex.courseCode ? `[${ex.courseCode}] ` : ''}${ex.title || ex.courseName || 'Thi'} — ${exDate.toLocaleString('vi-VN')}${ex.room ? ` · Phòng ${ex.room}` : ''}`,
-      urgent: msUntil < 3 * 3600 * 1000,
+      body: `${ex.courseCode ? `[${ex.courseCode}] ` : ''}${ex.title || ex.courseName || ex.name || 'Thi'} — ${exDate.toLocaleString('vi-VN')}${ex.room ? ` · Phòng ${ex.room}` : ''}`,
+      urgent: ms.urgent || msUntil < 3 * 3600 * 1000,
       dueAt: exDate.toISOString(),
       msUntilDue: msUntil,
       milestoneLabel: ms.label,
     });
   }
 
-  // 4. Today's Classes Summary (Mon=2..Sat=7)
+  // 4. Today's Classes Summary (Mon=2..Sat=7, respecting HCMUT ISO weeks[] when present)
   const todayHcmutDay = nowDate.getDay() + 1;
-  const todaysClasses = (safeState.timetable || []).filter((c) => Number(c && c.day) === todayHcmutDay);
-  if (todaysClasses.length > 0) {
+  const currentIsoWeek = getIsoWeekNumber(nowDate);
+  const todaysClasses = (safeState.timetable || []).filter((c) => {
+    if (!c || Number(c.day) !== todayHcmutDay) return false;
+    if (Array.isArray(c.weeks) && c.weeks.length > 0) {
+      return c.weeks.map(Number).includes(currentIsoWeek);
+    }
+    return true;
+  });
+  if (todaysClasses.length > 0 && settings.todayClassesEnabled !== false) {
     const dateKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
     const summaryLines = todaysClasses
       .sort((a, b) => Number(a.startPeriod || 0) - Number(b.startPeriod || 0))
@@ -253,14 +281,15 @@ function evaluateDueReminders({ state, now = new Date() } = {}) {
     const remDate = new Date(rem.remindAt);
     if (Number.isNaN(remDate.getTime())) continue;
     if (remDate.getTime() <= nowMs) {
+      const isUrgent = Boolean(rem.urgent);
       alerts.push({
         alertKey: `custom:${rem.id || rem.title}`,
         category: 'custom',
         title: `🔔 ${rem.title || 'Nhắc nhở'}`,
         body: rem.note || rem.body || 'Đã đến giờ nhắc nhở của bạn.',
-        urgent: Boolean(rem.urgent),
+        urgent: isUrgent,
         dueAt: remDate.toISOString(),
-        msUntilDue: 0,
+        msUntilDue: isUrgent ? 0 : 4 * 3600 * 1000,
         milestoneLabel: 'đến hạn',
       });
     }
@@ -269,12 +298,15 @@ function evaluateDueReminders({ state, now = new Date() } = {}) {
   return alerts;
 }
 
+const NTFY_PRIORITY_MAP = { min: 1, low: 2, default: 3, high: 4, max: 5, urgent: 5 };
+
 async function sendNtfyNotification({
   serverUrl = 'https://ntfy.sh',
   topic,
   title = 'MyBK Desktop',
   body = '',
   priority = 'default',
+  timeoutMs = 10000,
   fetchImpl = global.fetch,
 } = {}) {
   const cleanTopic = String(topic || '').trim();
@@ -285,23 +317,34 @@ async function sendNtfyNotification({
     return { ok: false, error: 'Fetch API không khả dụng.' };
   }
   const base = String(serverUrl || 'https://ntfy.sh').replace(/\/+$/, '');
-  const url = `${base}/${encodeURIComponent(cleanTopic)}`;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const priNum = typeof priority === 'number' ? priority : (NTFY_PRIORITY_MAP[String(priority || 'default').toLowerCase()] || 3);
+
   try {
-    const res = await fetchImpl(url, {
+    // Use ntfy JSON publishing API so UTF-8 Vietnamese & emoji titles never fail Node fetch ByteString header validation
+    const res = await fetchImpl(base, {
       method: 'POST',
       headers: {
-        Title: String(title || 'MyBK Desktop').replace(/[\r\n]+/g, ' '),
-        Priority: String(priority || 'default'),
-        Tags: 'mortar_board',
+        'Content-Type': 'application/json; charset=utf-8',
       },
-      body: String(body || title || 'Thông báo từ MyBK Desktop'),
+      body: JSON.stringify({
+        topic: cleanTopic,
+        title: String(title || 'MyBK Desktop').replace(/[\r\n]+/g, ' '),
+        message: String(body || title || 'Thông báo từ MyBK Desktop'),
+        priority: priNum,
+        tags: ['mortar_board'],
+      }),
+      signal: controller ? controller.signal : undefined,
     });
     if (!res.ok) {
       return { ok: false, status: res.status, error: `ntfy lỗi HTTP ${res.status}` };
     }
     return { ok: true, channel: 'ntfy' };
   } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : 'Gửi ntfy thất bại.' };
+    return { ok: false, error: err && err.name === 'AbortError' ? 'ntfy quá thời gian chờ.' : (err && err.message ? err.message : 'Gửi ntfy thất bại.') };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -310,6 +353,7 @@ async function sendTelegramNotification({
   chatId,
   title = 'MyBK Desktop',
   body = '',
+  timeoutMs = 10000,
   fetchImpl = global.fetch,
 } = {}) {
   const token = String(botToken || '').trim();
@@ -322,18 +366,23 @@ async function sendTelegramNotification({
   }
   const url = `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`;
   const text = `${title}\n${body}`.trim();
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const res = await fetchImpl(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chat, text }),
+      signal: controller ? controller.signal : undefined,
     });
     if (!res.ok) {
       return { ok: false, status: res.status, error: `Telegram lỗi HTTP ${res.status}` };
     }
     return { ok: true, channel: 'telegram' };
   } catch (err) {
-    return { ok: false, error: err && err.message ? err.message : 'Gửi Telegram thất bại.' };
+    return { ok: false, error: err && err.name === 'AbortError' ? 'Telegram quá thời gian chờ.' : (err && err.message ? err.message : 'Gửi Telegram thất bại.') };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -346,9 +395,9 @@ function createReminderEngine({
 } = {}) {
   let intervalId = null;
 
-  async function dispatchAlert(alert, settings) {
+  async function dispatchAlert(alert, settings, now = new Date()) {
     const quiet = settings.quietHours || { enabled: true, start: '23:00', end: '06:30' };
-    if (!alert.urgent && isInQuietHours(new Date(), quiet, alert.msUntilDue)) {
+    if (!alert.urgent && isInQuietHours(now, quiet, alert.msUntilDue)) {
       return { skippedQuietHours: true };
     }
 
@@ -401,7 +450,7 @@ function createReminderEngine({
         continue;
       }
       store.markAlertFired(alert.alertKey, (now instanceof Date ? now : new Date(now)).toISOString());
-      await dispatchAlert(alert, settings);
+      await dispatchAlert(alert, settings, now);
       fired.push(alert);
     }
     return fired;

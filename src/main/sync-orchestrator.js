@@ -199,7 +199,7 @@ function createSyncOrchestrator({
       if (!win || win.isDestroyed() || (runState && runState.cancelled)) return;
       try {
         const st = await win.webContents.executeJavaScript(buildDomReadyCheckScript(), true);
-        if (st && st.hasTable) return;
+        if (st && (st.hasTable || st.ready)) return;
       } catch {
         return;
       }
@@ -312,7 +312,7 @@ function createSyncOrchestrator({
         const cur = String(win.webContents.getURL() || '');
         if (cur.includes('mybk.hcmut.edu.vn')) {
           const clicked = await win.webContents.executeJavaScript(buildMyBkLoginScript(), true);
-          if (clicked && clicked.clicked) {
+          if (clicked && (clicked.clicked || clicked.status === 'clicked_login')) {
             await sleep(Math.min(settleDelayMs, 2000));
           }
         }
@@ -375,6 +375,7 @@ function createSyncOrchestrator({
           try {
             await win.loadURL(targetUrl);
           } catch {}
+          await waitForPageReady(win, runState);
         }
         return true;
       }
@@ -389,7 +390,10 @@ function createSyncOrchestrator({
 
   async function navigateAndExtract(win, runState, url, extractScript, { spaTabs = [] } = {}) {
     await waitWhilePaused(runState);
-    if (runState.cancelled || win.isDestroyed()) return { cancelled: true, payloads: [] };
+    if (runState.cancelled || win.isDestroyed()) {
+      runState.cancelled = true;
+      return { cancelled: true, payloads: [] };
+    }
 
     try {
       await win.loadURL(url);
@@ -507,6 +511,13 @@ function createSyncOrchestrator({
 
       runState.win = createHiddenWindow();
       const win = runState.win;
+      if (win && typeof win.on === 'function') {
+        win.on('closed', () => {
+          runState.cancelled = true;
+          runState.paused = false;
+          windowVisible = false;
+        });
+      }
       windowVisible = Boolean(showWindow);
       if (windowVisible && typeof win.show === 'function') {
         win.show();

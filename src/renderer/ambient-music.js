@@ -50,6 +50,7 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
   let lpf = null;
   let stepTimer = null;
   let clockTimer = null;
+  let suspendTimer = null;
   let noiseNode = null;
   let noiseGain = null;
   let playing = false;
@@ -69,7 +70,7 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     lpf.Q.value = 0.6;
 
     masterGain = ctx.createGain();
-    masterGain.gain.value = volume * 0.55;
+    masterGain.gain.value = 0.0001;
 
     lpf.connect(masterGain);
     masterGain.connect(ctx.destination);
@@ -91,7 +92,7 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     noiseNode.loop = true;
 
     noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0.03;
+    noiseGain.gain.value = 0.0;
 
     noiseNode.connect(noiseGain);
     noiseGain.connect(lpf);
@@ -150,12 +151,18 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     stepIndex = (stepIndex + 1) % 64;
   }
 
-  function restartTimers() {
+  function restartTimers(withCrossfade = false) {
     if (stepTimer) clearInterval(stepTimer);
     if (clockTimer) clearInterval(clockTimer);
     const track = TRACKS[trackIdx];
     if (lpf && ctx) {
       lpf.frequency.setTargetAtTime(track.lpfHz, ctx.currentTime, 0.2);
+    }
+    if (withCrossfade && ctx && masterGain) {
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(Math.max(0.0001, volume * 0.12), now, 0.06);
+      masterGain.gain.setTargetAtTime(Math.max(0.0001, volume * 0.55), now + 0.14, 0.18);
     }
     tick();
     stepTimer = setInterval(tick, track.stepMs);
@@ -166,20 +173,30 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
         currentTime = 0;
         trackIdx = (trackIdx + 1) % TRACKS.length;
         stepIndex = 0;
-        restartTimers();
+        restartTimers(true);
       }
     }, 1000);
   }
 
   function start() {
     if (playing) return;
+    if (suspendTimer) {
+      clearTimeout(suspendTimer);
+      suspendTimer = null;
+    }
     ensureContext();
     if (ctx.state === 'suspended') {
-      ctx.resume();
+      ctx.resume().catch(() => {});
     }
     playing = true;
-    masterGain.gain.setTargetAtTime(volume * 0.55, ctx.currentTime, 0.15);
-    restartTimers();
+    const now = ctx.currentTime;
+    masterGain.gain.cancelScheduledValues(now);
+    masterGain.gain.setTargetAtTime(Math.max(0.0001, volume * 0.55), now, 0.15);
+    if (noiseGain) {
+      noiseGain.gain.cancelScheduledValues(now);
+      noiseGain.gain.setTargetAtTime(0.03, now, 0.2);
+    }
+    restartTimers(false);
   }
 
   function stop() {
@@ -188,7 +205,20 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     if (stepTimer) { clearInterval(stepTimer); stepTimer = null; }
     if (clockTimer) { clearInterval(clockTimer); clockTimer = null; }
     if (ctx && masterGain) {
-      masterGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.12);
+      const now = ctx.currentTime;
+      masterGain.gain.cancelScheduledValues(now);
+      masterGain.gain.setTargetAtTime(0.0001, now, 0.1);
+      if (noiseGain) {
+        noiseGain.gain.cancelScheduledValues(now);
+        noiseGain.gain.setTargetAtTime(0.0, now, 0.08);
+      }
+      if (suspendTimer) clearTimeout(suspendTimer);
+      suspendTimer = setTimeout(() => {
+        suspendTimer = null;
+        if (!playing && ctx && ctx.state === 'running') {
+          ctx.suspend().catch(() => {});
+        }
+      }, 420);
     }
   }
 
@@ -196,26 +226,29 @@ window.createAmbientMusicEngine = function createAmbientMusicEngine() {
     trackIdx = (trackIdx + 1) % TRACKS.length;
     stepIndex = 0;
     currentTime = 0;
-    if (playing) restartTimers();
+    if (playing) restartTimers(true);
   }
 
   function prevTrack() {
     trackIdx = (trackIdx - 1 + TRACKS.length) % TRACKS.length;
     stepIndex = 0;
     currentTime = 0;
-    if (playing) restartTimers();
+    if (playing) restartTimers(true);
   }
 
   function seek(seconds) {
     const track = TRACKS[trackIdx];
     currentTime = Math.min(track.duration, Math.max(0, Math.floor(Number(seconds) || 0)));
     stepIndex = Math.floor((currentTime * 1000) / track.stepMs) % 64;
+    if (playing) {
+      restartTimers(false);
+    }
   }
 
   function setVolume(volPercent) {
     volume = Math.min(1, Math.max(0, Number(volPercent) / 100));
     if (ctx && masterGain && playing) {
-      masterGain.gain.setTargetAtTime(volume * 0.55, ctx.currentTime, 0.08);
+      masterGain.gain.setTargetAtTime(Math.max(0.0001, volume * 0.55), ctx.currentTime, 0.08);
     }
   }
 

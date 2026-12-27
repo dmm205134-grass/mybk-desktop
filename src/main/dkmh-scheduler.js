@@ -43,11 +43,12 @@ function normalizeSlot(raw, section = {}) {
     : [];
   return {
     courseCode: normCode(raw.courseCode || section.courseCode),
-    courseName: raw.courseName || section.courseName || '',
+    courseName: raw.courseName || raw.name || section.courseName || section.name || '',
     group: String(raw.group || section.group || '').trim(),
     lecturer: String(raw.lecturer || section.lecturer || '').trim(),
     room: String(raw.room || section.room || '').trim(),
     campus: String(raw.campus || section.campus || '').trim().toUpperCase(),
+    semester: String(raw.semester || section.semester || '').trim(),
     day,
     startPeriod,
     endPeriod: safeEnd,
@@ -363,6 +364,29 @@ function formatIcsDateUtc(date) {
   );
 }
 
+function inferAcademicWeekYear(weekNum, semesterStr, refYear = new Date().getFullYear()) {
+  const m = String(semesterStr || '').toUpperCase().match(/HK(2\d|3[0-5])([123])/);
+  if (m) {
+    const acYear = 2000 + Number(m[1]);
+    const term = Number(m[2]);
+    if (term === 1) return weekNum >= 25 ? acYear : acYear + 1;
+    return acYear + 1;
+  }
+  return refYear;
+}
+
+function isoWeekWeekdayDateStr(weekNum, hcmutDay, year) {
+  // hcmutDay: Mon=2..Sat=7 -> offset from Monday = hcmutDay - 2
+  const jan4 = new Date(Date.UTC(year, 0, 4));
+  const dow = jan4.getUTCDay() || 7;
+  const week1Mon = new Date(jan4);
+  week1Mon.setUTCDate(jan4.getUTCDate() - dow + 1);
+  const dt = new Date(week1Mon);
+  dt.setUTCDate(week1Mon.getUTCDate() + (weekNum - 1) * 7 + (hcmutDay - 2));
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}`;
+}
+
 function nextWeekdayDate(hcmutDay, referenceDate = new Date()) {
   // HCMUT: Mon=2..Sat=7 -> JS getDay: Mon=1..Sat=6
   const targetJsDay = hcmutDay - 1;
@@ -371,6 +395,12 @@ function nextWeekdayDate(hcmutDay, referenceDate = new Date()) {
   d.setDate(d.getDate() + diff);
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+}
+
+function normalizeExamTime(raw) {
+  const m = String(raw || '07:30').trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return '07:30:00';
+  return `${m[1].padStart(2, '0')}:${m[2]}:${m[3] || '00'}`;
 }
 
 function exportToIcs({
@@ -388,41 +418,85 @@ function exportToIcs({
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${escapeIcsText(calendarName)}`,
     'X-WR-TIMEZONE:Asia/Ho_Chi_Minh',
+    'BEGIN:VTIMEZONE',
+    'TZID:Asia/Ho_Chi_Minh',
+    'BEGIN:STANDARD',
+    'DTSTART:19700101T000000',
+    'TZOFFSETFROM:+0700',
+    'TZOFFSETTO:+0700',
+    'TZNAME:+07',
+    'END:STANDARD',
+    'END:VTIMEZONE',
   ];
 
   const stamp = formatIcsDateUtc(new Date()) || '20260101T000000Z';
   let seq = 1;
 
-  const pushEvent = ({ uid, summary, description, location, dtStart, dtEnd, rrule }) => {
+  const pushEvent = ({ uid, summary, description, location, dtStart, dtEnd, tzid, rrule, rdates }) => {
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${uid || `mybk-${seq++}@mybk.desktop`}`);
     lines.push(`DTSTAMP:${stamp}`);
-    lines.push(`DTSTART:${dtStart}`);
-    if (dtEnd) lines.push(`DTEND:${dtEnd}`);
+    if (tzid) {
+      lines.push(`DTSTART;TZID=${tzid}:${dtStart}`);
+      if (dtEnd) lines.push(`DTEND;TZID=${tzid}:${dtEnd}`);
+    } else {
+      lines.push(`DTSTART:${dtStart}`);
+      if (dtEnd) lines.push(`DTEND:${dtEnd}`);
+    }
     if (rrule) lines.push(`RRULE:${rrule}`);
+    if (Array.isArray(rdates) && rdates.length > 0) {
+      const rdatePrefix = tzid ? `RDATE;TZID=${tzid}:` : 'RDATE:';
+      lines.push(`${rdatePrefix}${rdates.join(',')}`);
+    }
     lines.push(`SUMMARY:${escapeIcsText(summary)}`);
     if (description) lines.push(`DESCRIPTION:${escapeIcsText(description)}`);
     if (location) lines.push(`LOCATION:${escapeIcsText(location)}`);
     lines.push('END:VEVENT');
   };
 
-  // 1. Weekly Timetable classes
+  // 1. Weekly Timetable classes (exact HCMUT ISO weeks via RDATE when available, 15-week RRULE fallback)
+  let ttIdx = 0;
   for (const item of timetable || []) {
     const slot = normalizeSlot(item, item);
     if (!slot) continue;
-    const dateStr = nextWeekdayDate(slot.day);
+    ttIdx += 1;
     const startT = (PERIOD_TIMES[slot.startPeriod] || ['070000'])[0];
     const endT = (PERIOD_TIMES[slot.endPeriod] || ['075000', '075000'])[1];
     const byDay = ['', '', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][slot.day] || 'MO';
-    pushEvent({
-      uid: `mybk-tt-${slot.courseCode}-${slot.group}-${slot.day}-${slot.startPeriod}@mybk.desktop`,
-      summary: `${slot.courseCode} ${slot.courseName || ''}${slot.group ? ` (${slot.group})` : ''}`.trim(),
-      description: `Tiết ${slot.startPeriod}–${slot.endPeriod}${slot.lecturer ? ` · GV: ${slot.lecturer}` : ''}`,
-      location: slot.room || slot.campus || 'HCMUT',
-      dtStart: `${dateStr}T${startT}`,
-      dtEnd: `${dateStr}T${endT}`,
-      rrule: `FREQ=WEEKLY;BYDAY=${byDay};COUNT=15`,
-    });
+    const courseLabel = slot.courseName || item.name || '';
+    const summary = `${slot.courseCode}${courseLabel ? ` ${courseLabel}` : ''}${slot.group ? ` (${slot.group})` : ''}`.trim();
+    const sortedWeeks = [...new Set((slot.weeks || []).map(Number).filter((w) => Number.isInteger(w) && w >= 1 && w <= 53))].sort((a, b) => a - b);
+    const roomSlug = String(slot.room || 'na').replace(/[^A-Za-z0-9]/g, '');
+    const uid = `mybk-tt-${slot.courseCode}-${slot.group || 'g'}-${slot.day}-${slot.startPeriod}-${roomSlug}-${ttIdx}@mybk.desktop`;
+
+    if (sortedWeeks.length > 0) {
+      const semesterStr = item.semester || slot.semester || '';
+      const dates = sortedWeeks.map((w) => isoWeekWeekdayDateStr(w, slot.day, inferAcademicWeekYear(w, semesterStr)));
+      const firstDate = dates[0];
+      const extraDates = dates.slice(1).map((d) => `${d}T${startT}`);
+      pushEvent({
+        uid,
+        summary,
+        description: `Tiết ${slot.startPeriod}–${slot.endPeriod}${slot.lecturer ? ` · GV: ${slot.lecturer}` : ''} · Tuần: ${sortedWeeks.join(',')}`,
+        location: slot.room || slot.campus || 'HCMUT',
+        dtStart: `${firstDate}T${startT}`,
+        dtEnd: `${firstDate}T${endT}`,
+        tzid: 'Asia/Ho_Chi_Minh',
+        rdates: extraDates,
+      });
+    } else {
+      const dateStr = nextWeekdayDate(slot.day);
+      pushEvent({
+        uid,
+        summary,
+        description: `Tiết ${slot.startPeriod}–${slot.endPeriod}${slot.lecturer ? ` · GV: ${slot.lecturer}` : ''}`,
+        location: slot.room || slot.campus || 'HCMUT',
+        dtStart: `${dateStr}T${startT}`,
+        dtEnd: `${dateStr}T${endT}`,
+        tzid: 'Asia/Ho_Chi_Minh',
+        rrule: `FREQ=WEEKLY;BYDAY=${byDay};COUNT=15`,
+      });
+    }
   }
 
   // 2. LMS Deadlines
@@ -463,15 +537,15 @@ function exportToIcs({
     if (ex.dateTime || ex.startAt) {
       startDate = new Date(ex.dateTime || ex.startAt);
     } else if (ex.date) {
-      const tStr = String(ex.startTime || ex.time || '07:30').trim();
-      startDate = new Date(`${ex.date}T${tStr.length === 5 ? `${tStr}:00` : tStr}+07:00`);
+      const tStr = normalizeExamTime(ex.startTime || ex.time || '07:30');
+      startDate = new Date(`${ex.date}T${tStr}+07:00`);
     }
     if (!startDate || Number.isNaN(startDate.getTime())) continue;
     const dtStart = formatIcsDateUtc(startDate);
     const dtEnd = formatIcsDateUtc(new Date(startDate.getTime() + 90 * 60 * 1000));
     pushEvent({
       uid: `mybk-exam-${ex.id || seq++}@mybk.desktop`,
-      summary: `[Thi] ${ex.courseCode ? `${ex.courseCode} — ` : ''}${ex.title || ex.courseName || 'Lịch thi'}`,
+      summary: `[Thi] ${ex.courseCode ? `${ex.courseCode} — ` : ''}${ex.title || ex.courseName || ex.name || 'Lịch thi'}`,
       description: ex.note || 'Lịch thi HCMUT',
       location: ex.room || 'HCMUT',
       dtStart,

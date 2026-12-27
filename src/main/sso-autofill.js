@@ -109,14 +109,17 @@ function buildLmsSsoRedirectScript() {
         }
       }
 
-      // 2. Fallback text match for "Tài khoản HCMUT" / "HCMUT account" / "Đăng nhập"
+      // 2. Fallback text match for "Tài khoản HCMUT" / "HCMUT account" (skip navbar brand links)
       const candidates = document.querySelectorAll('a, button, input[type="button"], input[type="submit"]');
       for (const el of candidates) {
+        if (el.closest('header, nav, .navbar, .navbar-brand')) continue;
+        if (el.offsetParent === null) continue;
         const text = ((el.textContent || el.value || '')).trim().toLowerCase();
         if (
-          text.includes('hcmut') ||
+          text.includes('tài khoản hcmut') ||
+          text.includes('hcmut account') ||
           text.includes('bknetid') ||
-          text.includes('bách khoa')
+          (text.includes('hcmut') && (text.includes('đăng nhập') || text.includes('login') || text.includes('sso')))
         ) {
           el.click();
           return { status: 'clicked_sso', matched: 'text:' + text.slice(0, 32) };
@@ -133,10 +136,11 @@ function buildLmsSsoRedirectScript() {
 function buildMyBkLoginClickScript() {
   return `(() => {
     try {
-      const loginLink = document.querySelector(
+      const links = document.querySelectorAll(
         'a[href*="sso.hcmut.edu.vn" i], a[href*="login" i], button[class*="login" i]'
       );
-      if (loginLink) {
+      for (const loginLink of links) {
+        if (loginLink.offsetParent === null) continue;
         const text = (loginLink.textContent || '').trim().toLowerCase();
         if (
           text.includes('đăng nhập') ||
@@ -145,10 +149,10 @@ function buildMyBkLoginClickScript() {
           (loginLink.href && loginLink.href.toLowerCase().includes('sso.hcmut.edu.vn'))
         ) {
           loginLink.click();
-          return { status: 'clicked_login' };
+          return { status: 'clicked_login', clicked: true };
         }
       }
-      return { status: 'already_logged_in_or_no_button' };
+      return { status: 'already_logged_in_or_no_button', clicked: false };
     } catch (err) {
       return { status: 'exception', message: String(err && err.message ? err.message : err) };
     }

@@ -24,12 +24,15 @@ const COMMON_POLISH_CSS = `
 
   html, body {
     scroll-behavior: smooth;
-    animation: mybk-page-enter 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  body {
+    animation: mybk-page-enter 0.24s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   @keyframes mybk-page-enter {
-    from { opacity: 0.72; transform: translateY(4px); }
-    to { opacity: 1; transform: translateY(0); }
+    from { opacity: 0.78; }
+    to { opacity: 1; }
   }
 
   header, nav, .navbar {
@@ -509,6 +512,10 @@ function buildDarkModeGuardScript(enabled) {
       clearTimeout(window.__mybkDarkTimer);
       window.__mybkDarkTimer = null;
     }
+    if (Array.isArray(window.__mybkDarkInitTimers)) {
+      window.__mybkDarkInitTimers.forEach((t) => clearTimeout(t));
+      window.__mybkDarkInitTimers = [];
+    }
 
     if (!ACTIVE) {
       document.querySelectorAll('[data-mybk-dark-bg]').forEach((n) => n.removeAttribute('data-mybk-dark-bg'));
@@ -533,6 +540,11 @@ function buildDarkModeGuardScript(enabled) {
       const nodes = document.querySelectorAll(
         'div, section, main, article, aside, header, footer, nav, form, fieldset, ul, li, table, thead, tbody, tr, td, th, p, span, a, label, small, strong, b'
       );
+      const winW = window.innerWidth || 1280;
+      const bgWrites = [];
+      const fgWrites = [];
+
+      // Phase 1: Batch ALL style/layout reads to eliminate forced synchronous reflow
       for (const el of nodes) {
         if (SKIP_TAGS.has(el.tagName)) continue;
         const cls = typeof el.className === 'string' ? el.className : '';
@@ -541,37 +553,48 @@ function buildDarkModeGuardScript(enabled) {
         const cs = window.getComputedStyle(el);
         const bgImg = cs.backgroundImage;
         const hasPhotoBg = bgImg && bgImg !== 'none' && bgImg.includes('url(');
-
         const bg = parseRgb(cs.backgroundColor);
+
+        let bgMode = null;
         if (bg && !hasPhotoBg) {
           const lum = luminance(bg);
-          // Bright cyan/sky MyBK portal tiles (e.g. rgb(0, 168, 232))
           const isBrightCyanTile = bg.b > 180 && bg.g > 130 && bg.r < 60 && el.offsetHeight >= 60 && el.offsetWidth >= 120;
           if (isBrightCyanTile) {
-            el.setAttribute('data-mybk-dark-bg', 'tile');
+            bgMode = 'tile';
           } else if (lum > 0.55) {
-            const isRowOrCard = el.tagName === 'TR' || el.tagName === 'TD' || el.offsetWidth < window.innerWidth * 0.85;
-            el.setAttribute('data-mybk-dark-bg', isRowOrCard ? 'card' : 'surface');
+            const isRowOrCard = el.tagName === 'TR' || el.tagName === 'TD' || el.offsetWidth < winW * 0.85;
+            bgMode = isRowOrCard ? 'card' : 'surface';
           }
         }
-
-        const fg = parseRgb(cs.color);
-        if (fg && luminance(fg) < 0.34) {
-          el.setAttribute('data-mybk-dark-fg', '1');
+        if (bgMode && el.getAttribute('data-mybk-dark-bg') !== bgMode) {
+          bgWrites.push([el, bgMode]);
         }
+
+        const isKeepLightBadge = bg && luminance(bg) > 0.55 && !bgMode;
+        const fg = parseRgb(cs.color);
+        if (fg && !isKeepLightBadge && luminance(fg) < 0.34 && el.getAttribute('data-mybk-dark-fg') !== '1') {
+          fgWrites.push(el);
+        }
+      }
+
+      // Phase 2: Batch ALL DOM attribute writes
+      for (let i = 0; i < bgWrites.length; i += 1) {
+        bgWrites[i][0].setAttribute('data-mybk-dark-bg', bgWrites[i][1]);
+      }
+      for (let i = 0; i < fgWrites.length; i += 1) {
+        fgWrites[i].setAttribute('data-mybk-dark-fg', '1');
       }
     };
 
     sweep();
-    setTimeout(sweep, 350);
-    setTimeout(sweep, 1100);
+    window.__mybkDarkInitTimers = [setTimeout(sweep, 350), setTimeout(sweep, 1100)];
 
     const scheduleSweep = () => {
       if (window.__mybkDarkTimer) return;
       window.__mybkDarkTimer = setTimeout(() => {
         window.__mybkDarkTimer = null;
         sweep();
-      }, 180);
+      }, 220);
     };
 
     if (document.body) {

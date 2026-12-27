@@ -1,6 +1,16 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('mybk', {
+  getFilePath: (file) => {
+    try {
+      if (webUtils && typeof webUtils.getPathForFile === 'function') {
+        return webUtils.getPathForFile(file);
+      }
+      return (file && file.path) || '';
+    } catch {
+      return (file && file.path) || '';
+    }
+  },
   getInitialState: () => ipcRenderer.invoke('app:get-initial-state'),
   setAppMode: (mode) => ipcRenderer.invoke('app:set-mode', mode),
   switchPortal: (portalId) => ipcRenderer.invoke('portal:switch', portalId),
@@ -30,6 +40,7 @@ contextBridge.exposeInMainWorld('mybk', {
   setMyBkExpanded: (expanded) => ipcRenderer.invoke('settings:set-mybk-expanded', expanded),
   setAutoLogin: (enabled) => ipcRenderer.invoke('settings:set-auto-login', enabled),
   setMinimizeToTray: (enabled) => ipcRenderer.invoke('settings:set-minimize-to-tray', enabled),
+  setPomodoro: (pomodoro) => ipcRenderer.invoke('settings:set-pomodoro', pomodoro),
   adjustZoom: (delta) => ipcRenderer.invoke('settings:adjust-zoom', delta),
 
   // Downloads Manager
@@ -63,7 +74,7 @@ contextBridge.exposeInMainWorld('mybk', {
   createMistakeExam: (subjectId) => ipcRenderer.invoke('exam:create-mistake-exam', subjectId),
   exportExamPdf: (payload) => ipcRenderer.invoke('exam:export-pdf', payload),
 
-  // Study Planner, MyBK Sync, ĐKMH Scheduler & Mobile Reminders (v4.0)
+  // Study Planner, MyBK Sync, ĐKMH Scheduler & Mobile Reminders (v4.0+)
   plannerGetState: () => ipcRenderer.invoke('planner:get-state'),
   plannerUpdateCourse: (code, patch) => ipcRenderer.invoke('planner:update-course', { code, patch }),
   plannerSyncPortal: (portalId) => ipcRenderer.invoke('planner:sync-portal', portalId || 'all'),
@@ -102,6 +113,21 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('window:state', handler);
     return () => ipcRenderer.removeListener('window:state', handler);
+  },
+  onZoomChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('settings:zoom-changed', handler);
+    return () => ipcRenderer.removeListener('settings:zoom-changed', handler);
+  },
+  onCommandPalette: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('ui:toggle-command-palette', handler);
+    return () => ipcRenderer.removeListener('ui:toggle-command-palette', handler);
+  },
+  onToggleSplit: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('ui:toggle-split', handler);
+    return () => ipcRenderer.removeListener('ui:toggle-split', handler);
   },
   onThemeChanged: (callback) => {
     const handler = (_event, payload) => callback(payload);

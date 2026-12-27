@@ -1,26 +1,255 @@
 /**
- * MyBK Desktop v3.0 Study Tools:
- * - Pomodoro Focus Timer (25/5 + gentle Web Audio chime)
- * - In-App Downloads Manager Popover
- * - Split View (Per-Subject Markdown/KaTeX Notes + Second MyBK Portal + Draggable Divider)
- * - Scientific Calculator & Exam Scratchpad
+ * MyBK Desktop v5.0 Study Tools:
+ * - Wall-clock Pomodoro Focus Timer (customizable Focus/Break + daily count + zero-leak Web Audio chime)
+ * - In-App Downloads Manager Popover (XSS-safe + WebContentsView overlay awareness)
+ * - Split View (Per-Subject Markdown/KaTeX Notes + Second MyBK Portal + rAF Draggable Divider)
+ * - CSP-Safe Recursive-Descent Scientific Calculator & Exam Scratchpad
  * - Auto-Updater UI Pill
  */
-window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
-  // --- 1. POMODORO FOCUS TIMER ---
+window.evaluateMathExpression = function evaluateMathExpression(rawExpr) {
+  const input = String(rawExpr || '').trim();
+  if (!input) return '';
+
+  const CONSTANTS = {
+    pi: Math.PI,
+    e: Math.E,
+  };
+
+  const FUNCTIONS = {
+    sqrt: (a) => Math.sqrt(a),
+    abs: (a) => Math.abs(a),
+    ln: (a) => Math.log(a),
+    log: (a) => Math.log10(a),
+    sin: (a) => Math.sin(a),
+    cos: (a) => Math.cos(a),
+    tan: (a) => Math.tan(a),
+    asin: (a) => Math.asin(a),
+    acos: (a) => Math.acos(a),
+    atan: (a) => Math.atan(a),
+    exp: (a) => Math.exp(a),
+    floor: (a) => Math.floor(a),
+    ceil: (a) => Math.ceil(a),
+    round: (a) => Math.round(a),
+    pow: (a, b) => Math.pow(a, b),
+    min: (...args) => Math.min(...args),
+    max: (...args) => Math.max(...args),
+  };
+
+  // Tokenize
+  const tokens = [];
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let start = i;
+      let hasDot = false;
+      while (i < input.length && (/[0-9]/.test(input[i]) || (input[i] === '.' && !hasDot))) {
+        if (input[i] === '.') hasDot = true;
+        i += 1;
+      }
+      // Scientific notation e.g. 1e-3 or 2.5E+4
+      if (i < input.length && (input[i] === 'e' || input[i] === 'E')) {
+        const next = input[i + 1];
+        const next2 = input[i + 2];
+        if (/[0-9]/.test(next || '') || ((next === '+' || next === '-') && /[0-9]/.test(next2 || ''))) {
+          i += 1;
+          if (input[i] === '+' || input[i] === '-') i += 1;
+          while (i < input.length && /[0-9]/.test(input[i])) i += 1;
+        }
+      }
+      const numStr = input.slice(start, i);
+      const num = Number(numStr);
+      if (!Number.isFinite(num)) throw new Error('Số không hợp lệ');
+      tokens.push({ type: 'num', value: num });
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      let start = i;
+      while (i < input.length && /[a-zA-Z0-9_]/.test(input[i])) i += 1;
+      tokens.push({ type: 'ident', value: input.slice(start, i).toLowerCase() });
+      continue;
+    }
+    if (ch === '*' && input[i + 1] === '*') {
+      tokens.push({ type: 'op', value: '^' });
+      i += 2;
+      continue;
+    }
+    if ('+-*/%^(),'.includes(ch)) {
+      tokens.push({ type: ch === '(' || ch === ')' || ch === ',' ? ch : 'op', value: ch });
+      i += 1;
+      continue;
+    }
+    throw new Error('Ký tự không hợp lệ');
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos] || null;
+  const consume = () => tokens[pos++];
+
+  function parseExpression() {
+    let left = parseTerm();
+    while (peek() && peek().type === 'op' && (peek().value === '+' || peek().value === '-')) {
+      const op = consume().value;
+      const right = parseTerm();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseTerm() {
+    let left = parsePower();
+    while (true) {
+      const t = peek();
+      if (t && t.type === 'op' && (t.value === '*' || t.value === '/' || t.value === '%')) {
+        const op = consume().value;
+        const right = parsePower();
+        if (op === '*') left *= right;
+        else if (op === '/') {
+          if (right === 0) throw new Error('Chia cho 0');
+          left /= right;
+        } else {
+          if (right === 0) throw new Error('Chia cho 0');
+          left %= right;
+        }
+      } else if (t && (t.type === '(' || t.type === 'ident')) {
+        // Implicit multiplication: e.g. 2pi, 2(3+1)
+        left *= parsePower();
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  function parsePower() {
+    let base = parseUnary();
+    if (peek() && peek().type === 'op' && peek().value === '^') {
+      consume();
+      const exp = parsePower(); // right-associative
+      base = Math.pow(base, exp);
+    }
+    return base;
+  }
+
+  function parseUnary() {
+    const t = peek();
+    if (t && t.type === 'op' && (t.value === '+' || t.value === '-')) {
+      consume();
+      const val = parseUnary();
+      return t.value === '-' ? -val : val;
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary() {
+    const t = peek();
+    if (!t) throw new Error('Thiếu toán hạng');
+
+    if (t.type === 'num') {
+      consume();
+      return t.value;
+    }
+
+    if (t.type === '(') {
+      consume();
+      const val = parseExpression();
+      if (!peek() || peek().type !== ')') throw new Error('Thiếu dấu ngoặc đóng');
+      consume();
+      return val;
+    }
+
+    if (t.type === 'ident') {
+      consume();
+      const name = t.value;
+      if (peek() && peek().type === '(') {
+        const fn = FUNCTIONS[name];
+        if (!fn) throw new Error(`Hàm không hỗ trợ: ${name}`);
+        consume(); // '('
+        const args = [];
+        if (!peek() || peek().type !== ')') {
+          args.push(parseExpression());
+          while (peek() && peek().type === ',') {
+            consume();
+            args.push(parseExpression());
+          }
+        }
+        if (!peek() || peek().type !== ')') throw new Error('Thiếu dấu ngoặc đóng');
+        consume();
+        if (args.length === 0) throw new Error(`Hàm ${name} cần tham số`);
+        return fn(...args);
+      }
+      if (Object.prototype.hasOwnProperty.call(CONSTANTS, name)) {
+        return CONSTANTS[name];
+      }
+      throw new Error(`Biến không hợp lệ: ${name}`);
+    }
+
+    throw new Error('Lỗi cú pháp');
+  }
+
+  const result = parseExpression();
+  if (pos < tokens.length) {
+    throw new Error('Lỗi cú pháp');
+  }
+  if (typeof result !== 'number' || !Number.isFinite(result)) {
+    throw new Error('Không xác định');
+  }
+  const normalized = Object.is(result, -0) ? 0 : result;
+  return Number(normalized.toPrecision(10)).toString();
+};
+
+window.createStudyTools = function createStudyTools({ showToast, getPortals, onOverlayChange }) {
+  // --- 1. WALL-CLOCK POMODORO FOCUS TIMER ---
+  const POMO_COUNT_PREFIX = 'mybk:pomo-count:';
+  function getTodayKey() {
+    const d = new Date();
+    return `${POMO_COUNT_PREFIX}${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  function loadTodaySessions() {
+    try {
+      return Math.max(0, Number(localStorage.getItem(getTodayKey())) || 0);
+    } catch {
+      return 0;
+    }
+  }
+  function incrementTodaySessions() {
+    const next = loadTodaySessions() + 1;
+    try {
+      localStorage.setItem(getTodayKey(), String(next));
+    } catch {
+      // Ignore storage errors
+    }
+    return next;
+  }
+
   const pomo = {
     mode: 'focus', // 'focus' | 'break'
     focusSec: 25 * 60,
     breakSec: 5 * 60,
     remaining: 25 * 60,
+    endAt: 0,
     running: false,
     timer: null,
+    todayCount: loadTodaySessions(),
   };
+
+  let chimeCtx = null;
 
   const dom = {
     btnPomo: document.getElementById('btn-pomo-toggle'),
     pomoLabel: document.getElementById('pomo-label'),
     btnPomoReset: document.getElementById('btn-pomo-reset'),
+    pomoPopover: document.getElementById('pomo-popover'),
+    pomoFocusInput: document.getElementById('pomo-focus-min'),
+    pomoBreakInput: document.getElementById('pomo-break-min'),
+    pomoTodayCount: document.getElementById('pomo-today-count'),
+    btnPomoSwitchMode: document.getElementById('btn-pomo-switch-mode'),
+    btnPomoSave: document.getElementById('btn-pomo-save'),
+    btnClosePomo: document.getElementById('btn-close-pomo'),
 
     btnDownloads: document.getElementById('btn-downloads'),
     downloadsDot: document.getElementById('downloads-dot'),
@@ -54,22 +283,75 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     scratchpadInput: document.getElementById('exam-scratchpad-input'),
   };
 
+  function notifyOverlayState() {
+    const dlOpen = Boolean(dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden'));
+    const pomoOpen = Boolean(dom.pomoPopover && !dom.pomoPopover.classList.contains('hidden'));
+    if (typeof onOverlayChange === 'function') {
+      onOverlayChange(dlOpen || pomoOpen);
+    } else if (window.mybk && typeof window.mybk.setModalOpen === 'function') {
+      window.mybk.setModalOpen(dlOpen || pomoOpen);
+    }
+  }
+
+  function setDownloadsOpen(open) {
+    if (!dom.downloadsPopover) return;
+    if (open && dom.pomoPopover) dom.pomoPopover.classList.add('hidden');
+    dom.downloadsPopover.classList.toggle('hidden', !open);
+    notifyOverlayState();
+  }
+
+  function setPomoPopoverOpen(open) {
+    if (!dom.pomoPopover) return;
+    if (open && dom.downloadsPopover) dom.downloadsPopover.classList.add('hidden');
+    if (open) {
+      if (dom.pomoFocusInput) dom.pomoFocusInput.value = String(Math.round(pomo.focusSec / 60));
+      if (dom.pomoBreakInput) dom.pomoBreakInput.value = String(Math.round(pomo.breakSec / 60));
+      if (dom.pomoTodayCount) dom.pomoTodayCount.textContent = String(pomo.todayCount);
+      if (dom.btnPomoSwitchMode) {
+        dom.btnPomoSwitchMode.textContent = pomo.mode === 'focus'
+          ? '☕ Chuyển sang Nghỉ'
+          : '🔥 Chuyển sang Học';
+      }
+    }
+    dom.pomoPopover.classList.toggle('hidden', !open);
+    notifyOverlayState();
+  }
+
+  function closePopovers() {
+    let closed = false;
+    if (dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden')) {
+      dom.downloadsPopover.classList.add('hidden');
+      closed = true;
+    }
+    if (dom.pomoPopover && !dom.pomoPopover.classList.contains('hidden')) {
+      dom.pomoPopover.classList.add('hidden');
+      closed = true;
+    }
+    if (closed) notifyOverlayState();
+    return closed;
+  }
+
   function playGentleChime() {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
+      if (!chimeCtx || chimeCtx.state === 'closed') {
+        chimeCtx = new AudioCtx();
+      }
+      if (chimeCtx.state === 'suspended') {
+        chimeCtx.resume().catch(() => {});
+      }
       const notes = [523.25, 659.25, 783.99]; // C5 -> E5 -> G5
       notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        const t = ctx.currentTime + i * 0.16;
+        const osc = chimeCtx.createOscillator();
+        const gain = chimeCtx.createGain();
+        const t = chimeCtx.currentTime + i * 0.16;
         osc.type = 'sine';
         osc.frequency.setValueAtTime(freq, t);
         gain.gain.setValueAtTime(0.001, t);
         gain.gain.linearRampToValueAtTime(0.14, t + 0.03);
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(chimeCtx.destination);
         osc.start(t);
         osc.stop(t + 0.7);
       });
@@ -86,6 +368,8 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
   }
 
   function renderPomo() {
+    const fMin = Math.round(pomo.focusSec / 60);
+    const bMin = Math.round(pomo.breakSec / 60);
     if (dom.pomoLabel) {
       dom.pomoLabel.textContent = formatMinSec(pomo.remaining);
     }
@@ -93,8 +377,8 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       dom.btnPomo.classList.toggle('running', pomo.running);
       dom.btnPomo.classList.toggle('break-mode', pomo.mode === 'break');
       dom.btnPomo.title = pomo.mode === 'focus'
-        ? 'Pomodoro Học (25p) — Bấm để chạy/dừng, chuột phải để đổi Nghỉ/Học'
-        : 'Pomodoro Nghỉ (5p) — Bấm để chạy/dừng, chuột phải để đổi Học/Nghỉ';
+        ? `Pomodoro Học (${fMin}p · hôm nay ${pomo.todayCount} phiên) — Bấm chạy/dừng, chuột phải tuỳ chỉnh`
+        : `Pomodoro Nghỉ (${bMin}p · hôm nay ${pomo.todayCount} phiên) — Bấm chạy/dừng, chuột phải tuỳ chỉnh`;
     }
   }
 
@@ -103,7 +387,11 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       clearInterval(pomo.timer);
       pomo.timer = null;
     }
+    if (pomo.running && pomo.endAt > 0) {
+      pomo.remaining = Math.max(0, Math.ceil((pomo.endAt - Date.now()) / 1000));
+    }
     pomo.running = false;
+    pomo.endAt = 0;
   }
 
   function togglePomo() {
@@ -112,25 +400,33 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       renderPomo();
       return;
     }
+    if (pomo.remaining <= 0) {
+      pomo.remaining = pomo.mode === 'focus' ? pomo.focusSec : pomo.breakSec;
+    }
     pomo.running = true;
+    pomo.endAt = Date.now() + pomo.remaining * 1000;
     renderPomo();
     pomo.timer = setInterval(() => {
-      pomo.remaining -= 1;
+      const left = Math.ceil((pomo.endAt - Date.now()) / 1000);
+      pomo.remaining = Math.max(0, left);
       if (pomo.remaining <= 0) {
         stopPomoTimer();
         playGentleChime();
+        const fMin = Math.round(pomo.focusSec / 60);
+        const bMin = Math.round(pomo.breakSec / 60);
         if (pomo.mode === 'focus') {
+          pomo.todayCount = incrementTodaySessions();
           pomo.mode = 'break';
           pomo.remaining = pomo.breakSec;
-          showToast('Hết 25 phút tập trung! Nghỉ ngơi 5 phút nhé.', 'success');
+          showToast(`Hoàn thành phiên ${fMin}p (hôm nay: ${pomo.todayCount} phiên)! Nghỉ ngơi ${bMin}p nhé.`, 'success');
         } else {
           pomo.mode = 'focus';
           pomo.remaining = pomo.focusSec;
-          showToast('Hết giờ nghỉ — Sẵn sàng phiên tập trung mới!', 'info');
+          showToast(`Hết ${bMin}p nghỉ — Sẵn sàng phiên tập trung ${fMin}p mới!`, 'info');
         }
       }
       renderPomo();
-    }, 1000);
+    }, 500);
   }
 
   function switchPomoMode() {
@@ -146,6 +442,25 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     renderPomo();
   }
 
+  async function savePomoSettings(focusMin, breakMin) {
+    const f = Math.min(120, Math.max(5, Math.round(Number(focusMin) || 25)));
+    const b = Math.min(60, Math.max(1, Math.round(Number(breakMin) || 5)));
+    pomo.focusSec = f * 60;
+    pomo.breakSec = b * 60;
+    if (!pomo.running) {
+      pomo.remaining = pomo.mode === 'focus' ? pomo.focusSec : pomo.breakSec;
+    }
+    renderPomo();
+    if (window.mybk && typeof window.mybk.setPomodoro === 'function') {
+      try {
+        await window.mybk.setPomodoro({ focusMin: f, breakMin: b });
+      } catch {
+        // Non-fatal
+      }
+    }
+    showToast(`Đã lưu Pomodoro ${f}p học / ${b}p nghỉ.`, 'success');
+  }
+
   // --- 2. DOWNLOADS MANAGER ---
   let downloadsItems = [];
 
@@ -154,6 +469,15 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     if (b < 1024) return `${b} B`;
     if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
     return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function renderDownloads(list) {
@@ -171,6 +495,7 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     dom.downloadsList.innerHTML = '';
     for (const item of downloadsItems) {
       const pct = item.totalBytes > 0 ? Math.min(100, Math.round((item.receivedBytes / item.totalBytes) * 100)) : 0;
+      const safeName = escapeHtml(item.filename || 'file');
       const row = document.createElement('div');
       row.className = 'dl-item';
       const metaText = item.state === 'progressing'
@@ -180,7 +505,7 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
           : 'Đã hủy';
       row.innerHTML = `
         <div class="dl-info">
-          <div class="dl-name" title="${item.filename}">${item.filename}</div>
+          <div class="dl-name" title="${safeName}">${safeName}</div>
           <div class="dl-meta">${metaText}</div>
           ${item.state === 'progressing' ? `<div class="dl-bar"><span style="width:${pct}%"></span></div>` : ''}
         </div>
@@ -190,11 +515,17 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       `;
       const openBtn = row.querySelector('.btn-dl-open');
       if (openBtn) {
-        openBtn.addEventListener('click', () => window.mybk.openDownload(item.savePath));
+        openBtn.addEventListener('click', async () => {
+          const res = await window.mybk.openDownload(item.savePath);
+          if (res && !res.ok) showToast(res.error || 'Không thể mở file.', 'error');
+        });
       }
       const folderBtn = row.querySelector('.btn-dl-folder');
       if (folderBtn) {
-        folderBtn.addEventListener('click', () => window.mybk.showDownloadInFolder(item.savePath));
+        folderBtn.addEventListener('click', async () => {
+          const res = await window.mybk.showDownloadInFolder(item.savePath);
+          if (res && !res.ok) showToast(res.error || 'Không tìm thấy file trong thư mục.', 'error');
+        });
       }
       dom.downloadsList.appendChild(row);
     }
@@ -210,13 +541,29 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     previewMode: false,
     notesMap: {},
     saveTimer: null,
+    dirty: false,
   };
 
-  function escapeHtml(str) {
-    return String(str || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+  async function flushPendingNoteSave() {
+    if (split.saveTimer) {
+      clearTimeout(split.saveTimer);
+      split.saveTimer = null;
+    }
+    if (!split.dirty || !dom.notesTextarea) return;
+    split.dirty = false;
+    const subj = split.subjectId;
+    const text = dom.notesTextarea.value;
+    try {
+      const res = await window.mybk.saveNote(subj, text);
+      if (res && res.ok) {
+        split.notesMap = res.notes;
+        if (dom.notesSavedStatus && split.subjectId === subj) {
+          dom.notesSavedStatus.textContent = 'Đã lưu';
+        }
+      }
+    } catch {
+      // Ignore flush errors
+    }
   }
 
   function renderNotePreview() {
@@ -226,16 +573,27 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       dom.notesPreview.innerHTML = '<p class="muted">Chưa có nội dung ghi chú...</p>';
       return;
     }
+
+    // Stash fenced code blocks and multiline $$...$$ math blocks so \n inside them stays intact
+    const stashed = [];
+    const stash = (content) => {
+      const idx = stashed.length;
+      stashed.push(content);
+      return `@@NOTE_STASH_${idx}@@`;
+    };
+
     let html = escapeHtml(raw);
-    html = html.replace(/```([a-zA-Z0-9_+#-]*)\n([\s\S]*?)```/g, (_m, _lang, code) => {
-      return `<pre class="note-code-block"><code>${code.trimEnd()}</code></pre>`;
-    });
+    html = html.replace(/```([a-zA-Z0-9_+#-]*)\n([\s\S]*?)```/g, (_m, _lang, code) =>
+      stash(`<pre class="note-code-block"><code>${code.trimEnd()}</code></pre>`));
+    html = html.replace(/\$\$([\s\S]*?)\$\$/g, (m) => stash(m));
     html = html.replace(/`([^`\n]+)`/g, '<code class="inline-code">$1</code>');
     html = html.replace(/^### (.+)$/gm, '<h4>$1</h4>');
     html = html.replace(/^## (.+)$/gm, '<h3>$1</h3>');
     html = html.replace(/^# (.+)$/gm, '<h2>$1</h2>');
     html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     html = html.replace(/\n/g, '<br />');
+    html = html.replace(/@@NOTE_STASH_(\d+)@@/g, (_m, idx) => stashed[Number(idx)] || '');
+
     dom.notesPreview.innerHTML = html;
 
     if (typeof window.renderMathInElement === 'function') {
@@ -255,6 +613,7 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
 
   function loadNoteForSubject(subjectId) {
     split.subjectId = subjectId || 'GENERAL';
+    split.dirty = false;
     const entry = split.notesMap[split.subjectId];
     if (dom.notesTextarea) {
       dom.notesTextarea.value = entry ? entry.content : '';
@@ -263,16 +622,23 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     if (dom.notesSavedStatus) dom.notesSavedStatus.textContent = entry ? 'Đã lưu' : '';
   }
 
-  async function applySplitLayout() {
-    if (dom.btnSplitToggle) dom.btnSplitToggle.classList.toggle('active', split.active);
+  function syncSplitCssVars() {
+    const rightPct = Math.round((1 - split.ratio) * 100);
+    document.body.classList.toggle('split-active', split.active);
+    document.documentElement.style.setProperty('--split-pane-width', split.active ? `${rightPct}%` : '0px');
     if (dom.splitPane) {
       dom.splitPane.classList.toggle('hidden', !split.active);
-      dom.splitPane.style.width = `${Math.round((1 - split.ratio) * 100)}%`;
+      dom.splitPane.style.width = `${rightPct}%`;
     }
     if (dom.splitResizer) {
       dom.splitResizer.classList.toggle('hidden', !split.active);
       dom.splitResizer.style.left = `${Math.round(split.ratio * 100)}%`;
     }
+  }
+
+  async function applySplitLayout() {
+    if (dom.btnSplitToggle) dom.btnSplitToggle.classList.toggle('active', split.active);
+    syncSplitCssVars();
     const isNotes = split.type === 'notes';
     if (dom.splitTypeSelect) dom.splitTypeSelect.value = split.type;
     if (dom.splitPortalSelect) dom.splitPortalSelect.classList.toggle('hidden', isNotes);
@@ -288,11 +654,25 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     });
   }
 
+  async function toggleSplit(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !split.active;
+    if (!next && split.active) {
+      await flushPendingNoteSave();
+    }
+    split.active = next;
+    if (split.active) {
+      await populateSplitSelectors();
+      split.notesMap = await window.mybk.getNotes();
+      loadNoteForSubject(split.subjectId);
+    }
+    await applySplitLayout();
+  }
+
   async function populateSplitSelectors() {
     if (dom.splitPortalSelect && typeof getPortals === 'function') {
       const portals = getPortals() || [];
       dom.splitPortalSelect.innerHTML = portals
-        .map((p) => `<option value="${p.id}" ${p.id === split.portalId ? 'selected' : ''}>${p.name}</option>`)
+        .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === split.portalId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
         .join('');
     }
     if (dom.splitSubjectSelect) {
@@ -302,7 +682,7 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
         dom.splitSubjectSelect.innerHTML =
           '<option value="GENERAL">📌 Ghi chú chung</option>' +
           subjects
-            .map((s) => `<option value="${s.id}">${s.code ? `${s.code} · ` : ''}${s.name}</option>`)
+            .map((s) => `<option value="${escapeHtml(s.id)}">${s.code ? `${escapeHtml(s.code)} · ` : ''}${escapeHtml(s.name)}</option>`)
             .join('');
         dom.splitSubjectSelect.value = split.subjectId;
       } catch {
@@ -312,41 +692,10 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
   }
 
   // --- 4. SCIENTIFIC CALCULATOR & SCRATCHPAD ---
-  function evaluateMathExpression(rawExpr) {
-    const clean = String(rawExpr || '').trim();
-    if (!clean) return '';
-    // Allow only math digits, operators, parentheses, commas, and known Math identifiers
-    if (/[^0-9a-zA-Z+\-*/%^().,\s]/.test(clean)) {
-      throw new Error('Ký tự không hợp lệ');
-    }
-    const transformed = clean
-      .replace(/\^/g, '**')
-      .replace(/\bpi\b/gi, 'Math.PI')
-      .replace(/\be\b/g, 'Math.E')
-      .replace(/\bsqrt\b/gi, 'Math.sqrt')
-      .replace(/\babs\b/gi, 'Math.abs')
-      .replace(/\bln\b/gi, 'Math.log')
-      .replace(/\blog\b/gi, 'Math.log10')
-      .replace(/\bsin\b/gi, 'Math.sin')
-      .replace(/\bcos\b/gi, 'Math.cos')
-      .replace(/\btan\b/gi, 'Math.tan')
-      .replace(/\basin\b/gi, 'Math.asin')
-      .replace(/\bacos\b/gi, 'Math.acos')
-      .replace(/\batan\b/gi, 'Math.atan')
-      .replace(/\bexp\b/gi, 'Math.exp');
-
-    // eslint-disable-next-line no-new-func
-    const val = Function(`"use strict"; return (${transformed});`)();
-    if (typeof val !== 'number' || !Number.isFinite(val)) {
-      throw new Error('Không xác định');
-    }
-    return Number(val.toPrecision(10)).toString();
-  }
-
   function runCalc() {
     if (!dom.calcInput || !dom.calcResult) return;
     try {
-      const out = evaluateMathExpression(dom.calcInput.value);
+      const out = window.evaluateMathExpression(dom.calcInput.value);
       dom.calcResult.textContent = out ? `= ${out}` : '';
       dom.calcResult.classList.remove('error');
     } catch (err) {
@@ -368,24 +717,62 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       dom.btnPomo.addEventListener('click', togglePomo);
       dom.btnPomo.addEventListener('contextmenu', (e) => {
         e.preventDefault();
-        switchPomoMode();
+        if (dom.pomoPopover) {
+          const isHidden = dom.pomoPopover.classList.contains('hidden');
+          setPomoPopoverOpen(isHidden);
+        } else {
+          switchPomoMode();
+        }
       });
     }
     if (dom.btnPomoReset) {
       dom.btnPomoReset.addEventListener('click', resetPomo);
     }
-
-    if (dom.btnDownloads) {
-      dom.btnDownloads.addEventListener('click', async () => {
-        const list = await window.mybk.getDownloads();
-        renderDownloads(list);
-        if (dom.downloadsPopover) {
-          dom.downloadsPopover.classList.toggle('hidden');
-        }
+    if (dom.btnClosePomo) {
+      dom.btnClosePomo.addEventListener('click', () => setPomoPopoverOpen(false));
+    }
+    if (dom.btnPomoSwitchMode) {
+      dom.btnPomoSwitchMode.addEventListener('click', () => {
+        switchPomoMode();
+        setPomoPopoverOpen(false);
       });
     }
-    if (dom.btnCloseDownloads && dom.downloadsPopover) {
-      dom.btnCloseDownloads.addEventListener('click', () => dom.downloadsPopover.classList.add('hidden'));
+    if (dom.btnPomoSave) {
+      dom.btnPomoSave.addEventListener('click', async () => {
+        await savePomoSettings(
+          dom.pomoFocusInput ? dom.pomoFocusInput.value : 25,
+          dom.pomoBreakInput ? dom.pomoBreakInput.value : 5
+        );
+        setPomoPopoverOpen(false);
+      });
+    }
+    if (dom.pomoPopover) {
+      dom.pomoPopover.addEventListener('click', async (e) => {
+        const presetBtn = e.target.closest('button[data-pomo-preset]');
+        if (!presetBtn) return;
+        const [f, b] = String(presetBtn.dataset.pomoPreset || '25-5').split('-').map(Number);
+        if (dom.pomoFocusInput) dom.pomoFocusInput.value = String(f);
+        if (dom.pomoBreakInput) dom.pomoBreakInput.value = String(b);
+        await savePomoSettings(f, b);
+        setPomoPopoverOpen(false);
+      });
+    }
+
+    if (dom.btnDownloads) {
+      dom.btnDownloads.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const isCurrentlyOpen = dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden');
+        if (isCurrentlyOpen) {
+          setDownloadsOpen(false);
+          return;
+        }
+        const list = await window.mybk.getDownloads();
+        renderDownloads(list);
+        setDownloadsOpen(true);
+      });
+    }
+    if (dom.btnCloseDownloads) {
+      dom.btnCloseDownloads.addEventListener('click', () => setDownloadsOpen(false));
     }
     if (dom.btnClearDownloads) {
       dom.btnClearDownloads.addEventListener('click', async () => {
@@ -394,25 +781,29 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       });
     }
 
-    if (dom.btnSplitToggle) {
-      dom.btnSplitToggle.addEventListener('click', async () => {
-        split.active = !split.active;
-        if (split.active) {
-          await populateSplitSelectors();
-          split.notesMap = await window.mybk.getNotes();
-          loadNoteForSubject(split.subjectId);
+    // Close popovers when clicking outside
+    document.addEventListener('pointerdown', (e) => {
+      if (dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden')) {
+        if (!dom.downloadsPopover.contains(e.target) && (!dom.btnDownloads || !dom.btnDownloads.contains(e.target))) {
+          setDownloadsOpen(false);
         }
-        await applySplitLayout();
-      });
+      }
+      if (dom.pomoPopover && !dom.pomoPopover.classList.contains('hidden')) {
+        if (!dom.pomoPopover.contains(e.target) && (!dom.btnPomo || !dom.btnPomo.contains(e.target))) {
+          setPomoPopoverOpen(false);
+        }
+      }
+    });
+
+    if (dom.btnSplitToggle) {
+      dom.btnSplitToggle.addEventListener('click', () => toggleSplit());
     }
     if (dom.btnCloseSplit) {
-      dom.btnCloseSplit.addEventListener('click', async () => {
-        split.active = false;
-        await applySplitLayout();
-      });
+      dom.btnCloseSplit.addEventListener('click', () => toggleSplit(false));
     }
     if (dom.splitTypeSelect) {
       dom.splitTypeSelect.addEventListener('change', async () => {
+        if (split.type === 'notes') await flushPendingNoteSave();
         split.type = dom.splitTypeSelect.value === 'portal' ? 'portal' : 'notes';
         await applySplitLayout();
       });
@@ -424,7 +815,8 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
       });
     }
     if (dom.splitSubjectSelect) {
-      dom.splitSubjectSelect.addEventListener('change', () => {
+      dom.splitSubjectSelect.addEventListener('change', async () => {
+        await flushPendingNoteSave();
         loadNoteForSubject(dom.splitSubjectSelect.value);
       });
     }
@@ -439,21 +831,21 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
     }
     if (dom.notesTextarea) {
       dom.notesTextarea.addEventListener('input', () => {
+        split.dirty = true;
         if (dom.notesSavedStatus) dom.notesSavedStatus.textContent = 'Đang lưu...';
         if (split.saveTimer) clearTimeout(split.saveTimer);
-        split.saveTimer = setTimeout(async () => {
-          const res = await window.mybk.saveNote(split.subjectId, dom.notesTextarea.value);
-          if (res && res.ok) {
-            split.notesMap = res.notes;
-            if (dom.notesSavedStatus) dom.notesSavedStatus.textContent = 'Đã lưu';
-          }
+        split.saveTimer = setTimeout(() => {
+          flushPendingNoteSave();
         }, 450);
       });
     }
 
-    // Draggable Split Resizer
+    // Draggable Split Resizer (rAF-throttled)
     if (dom.splitResizer) {
       let dragging = false;
+      let dragRaf = 0;
+      let pendingRatio = split.ratio;
+
       dom.splitResizer.addEventListener('pointerdown', (e) => {
         dragging = true;
         dom.splitResizer.setPointerCapture(e.pointerId);
@@ -465,13 +857,23 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
         if (!host) return;
         const rect = host.getBoundingClientRect();
         const nextRatio = Math.min(0.7, Math.max(0.3, (e.clientX - rect.left) / Math.max(1, rect.width)));
-        split.ratio = Math.round(nextRatio * 100) / 100;
-        if (dom.splitPane) dom.splitPane.style.width = `${Math.round((1 - split.ratio) * 100)}%`;
-        dom.splitResizer.style.left = `${Math.round(split.ratio * 100)}%`;
+        pendingRatio = Math.round(nextRatio * 100) / 100;
+        if (!dragRaf) {
+          dragRaf = requestAnimationFrame(() => {
+            dragRaf = 0;
+            split.ratio = pendingRatio;
+            syncSplitCssVars();
+          });
+        }
       });
       const finishResize = async () => {
         if (!dragging) return;
         dragging = false;
+        if (dragRaf) {
+          cancelAnimationFrame(dragRaf);
+          dragRaf = 0;
+          split.ratio = pendingRatio;
+        }
         dom.splitResizer.classList.remove('dragging');
         await applySplitLayout();
       };
@@ -575,10 +977,13 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals }) {
   return {
     init,
     toggleCalcPanel,
+    toggleSplit,
+    togglePomo,
+    resetPomo,
+    closePopovers,
     closeSplit: async () => {
       if (split.active) {
-        split.active = false;
-        await applySplitLayout();
+        await toggleSplit(false);
       }
     },
   };

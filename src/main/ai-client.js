@@ -16,23 +16,43 @@ function parseJsonResponse(rawText) {
     throw new Error('AI trả về nội dung rỗng.');
   }
 
-  // Strip optional ```json ... ``` fences
-  const fenceMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenceMatch ? fenceMatch[1].trim() : text;
+  // 1. Try parsing the raw response directly first (prevents inner ```code``` blocks in JSON strings from breaking parse)
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Fall through to fence / outer brace extraction
+  }
+
+  // 2. Only strip outer ```json ... ``` wrapper when the whole text is wrapped
+  const outerFence = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = outerFence ? outerFence[1].trim() : text;
 
   try {
     return JSON.parse(candidate);
   } catch {
-    // Fallback: extract outermost JSON object or array
+    // 3. Extract outermost JSON object or array
     const firstObj = candidate.indexOf('{');
     const lastObj = candidate.lastIndexOf('}');
     if (firstObj !== -1 && lastObj > firstObj) {
-      return JSON.parse(candidate.slice(firstObj, lastObj + 1));
+      try {
+        return JSON.parse(candidate.slice(firstObj, lastObj + 1));
+      } catch {
+        // Continue to array fallback
+      }
     }
     const firstArr = candidate.indexOf('[');
     const lastArr = candidate.lastIndexOf(']');
     if (firstArr !== -1 && lastArr > firstArr) {
-      return JSON.parse(candidate.slice(firstArr, lastArr + 1));
+      try {
+        return JSON.parse(candidate.slice(firstArr, lastArr + 1));
+      } catch {
+        // Fall through
+      }
+    }
+    // 4. Last resort: inner ```json ... ``` block
+    const innerFence = text.match(/```json\s*([\s\S]*?)```/i);
+    if (innerFence) {
+      return JSON.parse(innerFence[1].trim());
     }
     throw new Error('Không thể phân tích JSON từ phản hồi AI.');
   }
@@ -81,7 +101,10 @@ async function callGeminiJson({
     try {
       const res = await fetchImpl(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey,
+        },
         body: JSON.stringify(body),
         signal: controller ? controller.signal : undefined,
       });
@@ -98,8 +121,8 @@ async function callGeminiJson({
           // Ignore parse errors
         }
         lastError = new Error(`Gemini (${model}): ${errDetail}`);
-        // Retry next fallback model on rate-limit, overload, or model not found
-        if (status === 429 || status === 503 || status === 404 || status === 500) {
+        // Retry next fallback model on rate-limit, timeout, overload, gateway, or model not found
+        if (status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 404) {
           continue;
         }
         throw lastError;

@@ -99,9 +99,14 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       return `\u0000${idx}\u0000`;
     };
 
-    // Comments & strings first
-    html = html.replace(/(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*)/g, (m) => stash('comment', m));
-    html = html.replace(/(&quot;(?:\\.|[^&]|&(?!quot;))*?&quot;|'(?:\\.|[^'\\])*')/g, (m) => stash('string', m));
+    // Single-pass comments & strings so "//" inside strings or quotes inside comments stay intact
+    html = html.replace(
+      /(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|&quot;(?:\\.|[^&\n]|&(?!quot;))*?&quot;|'(?:\\.|[^'\\\n])*')/g,
+      (m) => {
+        const isStr = m.startsWith('&quot;') || m.startsWith("'");
+        return stash(isStr ? 'string' : 'comment', m);
+      }
+    );
 
     // Control flow keywords (purple in VS Code Dark+)
     html = html.replace(
@@ -167,15 +172,20 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
   }
 
   function formatInlineSegment(segment) {
-    const codeSnippets = [];
+    const stashed = [];
+    const stash = (raw) => {
+      const idx = stashed.length;
+      stashed.push(raw);
+      return `\u0001${idx}\u0001`;
+    };
     let html = escapeHtml(segment);
 
+    // Protect multiline display math $$...$$ and \[...\] before turning \n into <br />
+    html = html.replace(/\$\$([\s\S]*?)\$\$/g, (m) => stash(m));
+    html = html.replace(/\\\[([\s\S]*?)\\\]/g, (m) => stash(m));
+
     // Protect inline code `...`
-    html = html.replace(/`([^`\n]+)`/g, (_m, code) => {
-      const idx = codeSnippets.length;
-      codeSnippets.push(`<code class="inline-code">${code}</code>`);
-      return `\u0001${idx}\u0001`;
-    });
+    html = html.replace(/`([^`\n]+)`/g, (_m, code) => stash(`<code class="inline-code">${code}</code>`));
 
     // Bold **...**
     html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
@@ -183,7 +193,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     // Line breaks
     html = html.replace(/\n/g, '<br />');
 
-    return html.replace(/\u0001(\d+)\u0001/g, (_m, i) => codeSnippets[Number(i)]);
+    return html.replace(/\u0001(\d+)\u0001/g, (_m, i) => stashed[Number(i)]);
   }
 
   function formatRichText(str) {
@@ -394,7 +404,13 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       for (const exam of filtered) {
         const latest = Array.isArray(exam.attempts) && exam.attempts.length > 0 ? exam.attempts[0] : null;
         if (latest && Array.isArray(latest.results)) {
-          mistakeCount += latest.results.filter((r) => r.status === 'wrong' || r.status === 'partial').length;
+          mistakeCount += latest.results.filter(
+            (r) =>
+              r.status === 'incorrect' ||
+              r.status === 'wrong' ||
+              r.status === 'partial' ||
+              r.status === 'unanswered'
+          ).length;
         }
       }
       dom.btnReviewMistakes.classList.toggle('hidden', mistakeCount === 0);
@@ -417,6 +433,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       const bestScore = exam.attempts && exam.attempts.length > 0
         ? Math.max(...exam.attempts.map((a) => Number(a.score10) || 0))
         : null;
+      const hasDraft = Boolean(loadExamDraft(exam.id));
 
       const card = document.createElement('div');
       card.className = 'exam-card';
@@ -431,7 +448,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
           <span>🔁 ${exam.attempts ? exam.attempts.length : 0} lần làm</span>
         </div>
         <div class="exam-card-actions">
-          <button type="button" class="primary-btn btn-start-exam">▶ Làm bài</button>
+          <button type="button" class="primary-btn btn-start-exam">${hasDraft ? '▶ Làm tiếp' : '▶ Làm bài'}</button>
           ${latestAttempt ? '<button type="button" class="secondary-btn btn-view-solution">📖 Lời giải</button>' : ''}
           <select class="move-subject-select" title="Chuyển sang môn khác">
             ${studio.subjects
@@ -445,7 +462,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         </div>
       `;
 
-      card.querySelector('.btn-start-exam').addEventListener('click', () => startExam(exam));
+      card.querySelector('.btn-start-exam').addEventListener('click', () => startExam(exam, false));
       const solBtn = card.querySelector('.btn-view-solution');
       if (solBtn && latestAttempt) {
         solBtn.addEventListener('click', () => openResultView(exam, latestAttempt));
@@ -461,6 +478,8 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         }
       });
       card.querySelector('.btn-delete-exam').addEventListener('click', async () => {
+        if (!window.confirm(`Xóa đề thi "${exam.title}"? Thao tác này không thể hoàn tác.`)) return;
+        clearExamDraft(exam.id);
         const res = await window.mybk.deleteExam(exam.id);
         if (res.ok) {
           studio.subjects = res.db.subjects;
@@ -472,6 +491,61 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       });
 
       dom.examGrid.appendChild(card);
+    }
+  }
+
+  // --- Draft Autosave Helpers ---
+  const DRAFT_PREFIX = 'mybk:exam-draft:';
+  let draftSaveTimer = null;
+  let navCellsByQid = new Map();
+  let focusedQuestionId = null;
+
+  function loadExamDraft(examId) {
+    if (!examId) return null;
+    try {
+      const raw = localStorage.getItem(`${DRAFT_PREFIX}${examId}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveExamDraftNow() {
+    if (!studio.activeExam) return;
+    try {
+      const payload = {
+        userAnswers: studio.userAnswers,
+        flaggedIds: Array.from(studio.flaggedIds),
+        remainingSeconds: studio.remainingSeconds,
+        elapsedSeconds: studio.elapsedSeconds,
+        savedAt: Date.now(),
+      };
+      localStorage.setItem(`${DRAFT_PREFIX}${studio.activeExam.id}`, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  function scheduleExamDraftSave() {
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => {
+      draftSaveTimer = null;
+      saveExamDraftNow();
+    }, 450);
+  }
+
+  function clearExamDraft(examId) {
+    if (draftSaveTimer) {
+      clearTimeout(draftSaveTimer);
+      draftSaveTimer = null;
+    }
+    if (!examId) return;
+    try {
+      localStorage.removeItem(`${DRAFT_PREFIX}${examId}`);
+    } catch {
+      // Ignore
     }
   }
 
@@ -487,6 +561,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     const target = document.getElementById(`question-card-${questionId}`);
     const col = dom.questionsColumn;
     if (!target || !col) return;
+    focusedQuestionId = questionId;
     // Scroll ONLY #questions-column directly (never scrollIntoView, which can scroll parent containers and hide the sticky Timer/Submit bar!)
     const colRect = col.getBoundingClientRect();
     const targetRect = target.getBoundingClientRect();
@@ -532,17 +607,37 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     }
   }
 
+  function updateRunnerMetaCounter() {
+    if (!studio.activeExam) return;
+    let answeredCount = 0;
+    for (const q of studio.activeExam.questions) {
+      const val = studio.userAnswers[q.id];
+      if (val != null && String(val).trim().length > 0) answeredCount += 1;
+    }
+    dom.runnerMeta.textContent = `Đã làm ${answeredCount}/${studio.activeExam.questions.length} câu · ${studio.activeExam.durationMinutes} phút`;
+  }
+
+  function updateSingleNavCell(qid) {
+    const cell = navCellsByQid.get(qid);
+    if (cell) {
+      const val = studio.userAnswers[qid];
+      const isAnswered = val != null && String(val).trim().length > 0;
+      cell.classList.toggle('answered', isAnswered);
+      cell.classList.toggle('flagged', studio.flaggedIds.has(qid));
+    }
+    updateRunnerMetaCounter();
+  }
+
   function updateNavigatorGrid() {
     if (!studio.activeExam) return;
     dom.questionNavGrid.innerHTML = '';
-    let answeredCount = 0;
+    navCellsByQid = new Map();
 
     const mcqItems = [];
     const writtenItems = [];
     studio.activeExam.questions.forEach((q, idx) => {
       const val = studio.userAnswers[q.id];
       const isAnswered = val != null && String(val).trim().length > 0;
-      if (isAnswered) answeredCount++;
       const entry = { q, idx, isAnswered, isFlagged: studio.flaggedIds.has(q.id) };
       if (isMcqQuestion(q)) mcqItems.push(entry);
       else writtenItems.push(entry);
@@ -572,6 +667,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
           }
           requestAnimationFrame(() => scrollToQuestionCard(q.id));
         });
+        navCellsByQid.set(q.id, cell);
         grid.appendChild(cell);
       }
 
@@ -581,8 +677,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
 
     renderNavSection('📋 Trắc nghiệm (MCQ)', 'mcq', mcqItems);
     renderNavSection('✍️ Tự luận (Written)', 'written', writtenItems);
-
-    dom.runnerMeta.textContent = `Đã làm ${answeredCount}/${studio.activeExam.questions.length} câu · ${studio.activeExam.durationMinutes} phút`;
+    updateRunnerMetaCounter();
   }
 
   function buildQuestionCard(q, idx) {
@@ -590,7 +685,10 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     card.className = 'question-card';
     card.id = `question-card-${q.id}`;
     card.dataset.sectionCat = getQuestionCategory(q);
+    card.dataset.qid = q.id;
 
+    const existingAns = studio.userAnswers[q.id] || '';
+    const isFlagged = studio.flaggedIds.has(q.id);
     const typeLabel = isMcqQuestion(q) ? 'Trắc nghiệm' : q.type === 'short' ? 'Điền đáp số' : 'Tự luận';
     let inputHtml = '';
 
@@ -598,22 +696,23 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       inputHtml = `
         <div class="mcq-options">
           ${q.options
-            .map(
-              (opt) => `
-                <label class="mcq-option">
-                  <input type="radio" name="ans-${q.id}" value="${escapeHtml(opt.key)}" />
+            .map((opt) => {
+              const checked = existingAns === opt.key;
+              return `
+                <label class="mcq-option${checked ? ' selected' : ''}">
+                  <input type="radio" name="ans-${q.id}" value="${escapeHtml(opt.key)}" ${checked ? 'checked' : ''} />
                   <span class="mcq-key">${escapeHtml(opt.key)}</span>
                   <span class="mcq-text">${formatRichText(opt.text)}</span>
                 </label>
-              `
-            )
+              `;
+            })
             .join('')}
         </div>
       `;
     } else if (q.type === 'short') {
-      inputHtml = `<input type="text" class="short-answer-input" data-qid="${q.id}" placeholder="Nhập đáp số của bạn..." />`;
+      inputHtml = `<input type="text" class="short-answer-input" data-qid="${q.id}" placeholder="Nhập đáp số của bạn..." value="${escapeHtml(existingAns)}" />`;
     } else {
-      inputHtml = `<textarea class="essay-answer-input" rows="6" data-qid="${q.id}" placeholder="Trình bày lời giải hoặc viết code của bạn tại đây (có thể bỏ trống để AI tự giải hoàn chỉnh)..."></textarea>`;
+      inputHtml = `<textarea class="essay-answer-input" rows="6" data-qid="${q.id}" placeholder="Trình bày lời giải hoặc viết code của bạn tại đây (có thể bỏ trống để AI tự giải hoàn chỉnh)...">${escapeHtml(existingAns)}</textarea>`;
     }
 
     card.innerHTML = `
@@ -622,52 +721,100 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
           <span class="q-num-badge">Câu ${q.number || idx + 1}</span>
           <span class="q-type-badge">${typeLabel} · ${q.points}đ</span>
         </div>
-        <button type="button" class="flag-btn" data-qid="${q.id}" title="Đánh dấu câu chưa chắc">🚩 Đánh dấu</button>
+        <button type="button" class="flag-btn${isFlagged ? ' active' : ''}" data-qid="${q.id}" title="Đánh dấu câu chưa chắc (Alt+F)">🚩 Đánh dấu</button>
       </div>
       <div class="question-prompt">${formatRichText(q.prompt)}</div>
       ${inputHtml}
     `;
 
+    card.addEventListener('pointerdown', () => {
+      focusedQuestionId = q.id;
+    });
+
     for (const radio of card.querySelectorAll(`input[name="ans-${q.id}"]`)) {
       radio.addEventListener('change', () => {
+        focusedQuestionId = q.id;
         studio.userAnswers[q.id] = radio.value;
         for (const lbl of card.querySelectorAll('.mcq-option')) {
           lbl.classList.toggle('selected', lbl.querySelector('input').checked);
         }
-        updateNavigatorGrid();
+        updateSingleNavCell(q.id);
+        scheduleExamDraftSave();
       });
     }
 
     const textInput = card.querySelector('.short-answer-input, .essay-answer-input');
     if (textInput) {
       textInput.addEventListener('input', () => {
+        focusedQuestionId = q.id;
         studio.userAnswers[q.id] = textInput.value;
-        updateNavigatorGrid();
+        updateSingleNavCell(q.id);
+        scheduleExamDraftSave();
       });
     }
 
     const flagBtn = card.querySelector('.flag-btn');
     flagBtn.addEventListener('click', () => {
+      focusedQuestionId = q.id;
       if (studio.flaggedIds.has(q.id)) studio.flaggedIds.delete(q.id);
       else studio.flaggedIds.add(q.id);
       flagBtn.classList.toggle('active', studio.flaggedIds.has(q.id));
-      updateNavigatorGrid();
+      updateSingleNavCell(q.id);
+      scheduleExamDraftSave();
     });
 
     return card;
   }
 
-  function startExam(exam) {
+  function startTimer() {
+    stopTimer();
+    let ticksSinceSave = 0;
+    studio.timerInterval = setInterval(() => {
+      studio.elapsedSeconds += 1;
+      ticksSinceSave += 1;
+      if (studio.remainingSeconds > 0) {
+        studio.remainingSeconds -= 1;
+        dom.runnerTimer.textContent = formatTime(studio.remainingSeconds);
+        dom.runnerTimer.classList.toggle('warning', studio.remainingSeconds <= 300);
+        if (studio.remainingSeconds === 0) {
+          stopTimer();
+          saveExamDraftNow();
+          showToast('⏰ Đã hết giờ làm bài! Bạn có thể bấm "Nộp bài & AI Tự Giải" ngay.', 'warning');
+          return;
+        }
+      }
+      if (ticksSinceSave >= 10) {
+        ticksSinceSave = 0;
+        saveExamDraftNow();
+      }
+    }, 1000);
+  }
+
+  function startExam(exam, fresh = false) {
     studio.activeExam = exam;
     studio.activeRunnerCategory = 'all';
-    studio.userAnswers = {};
-    studio.flaggedIds = new Set();
-    studio.remainingSeconds = (Number(exam.durationMinutes) || 60) * 60;
-    studio.elapsedSeconds = 0;
+    const defaultRemaining = (Number(exam.durationMinutes) || 60) * 60;
+    const draft = fresh ? null : loadExamDraft(exam.id);
 
+    if (draft) {
+      studio.userAnswers = { ...(draft.userAnswers || {}) };
+      studio.flaggedIds = new Set(Array.isArray(draft.flaggedIds) ? draft.flaggedIds : []);
+      studio.remainingSeconds = Number.isFinite(Number(draft.remainingSeconds))
+        ? Math.max(0, Number(draft.remainingSeconds))
+        : defaultRemaining;
+      studio.elapsedSeconds = Math.max(0, Number(draft.elapsedSeconds) || 0);
+    } else {
+      clearExamDraft(exam.id);
+      studio.userAnswers = {};
+      studio.flaggedIds = new Set();
+      studio.remainingSeconds = defaultRemaining;
+      studio.elapsedSeconds = 0;
+    }
+
+    focusedQuestionId = exam.questions[0] ? exam.questions[0].id : null;
     dom.runnerTitle.textContent = exam.title;
     dom.runnerTimer.textContent = formatTime(studio.remainingSeconds);
-    dom.runnerTimer.classList.remove('warning');
+    dom.runnerTimer.classList.toggle('warning', studio.remainingSeconds <= 300);
 
     const mcqList = [];
     const writtenList = [];
@@ -707,15 +854,12 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     updateNavigatorGrid();
     showSubView('runner');
 
-    stopTimer();
-    studio.timerInterval = setInterval(() => {
-      studio.elapsedSeconds++;
-      if (studio.remainingSeconds > 0) {
-        studio.remainingSeconds--;
-        dom.runnerTimer.textContent = formatTime(studio.remainingSeconds);
-        dom.runnerTimer.classList.toggle('warning', studio.remainingSeconds <= 300);
-      }
-    }, 1000);
+    if (draft) {
+      showToast('Đã khôi phục bài làm đang làm dở của bạn!', 'info');
+    }
+    if (studio.remainingSeconds > 0) {
+      startTimer();
+    }
   }
 
   function openResultView(exam, attempt) {
@@ -875,19 +1019,24 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       dom.uploadStatus.textContent = '✨ AI đang đọc đề thi & tách câu hỏi (10–25 giây)...';
       dom.uploadStatus.classList.remove('hidden');
 
-      const chosenSubjectId = dom.selectUploadSubject ? dom.selectUploadSubject.value : 'AUTO';
-      const res = await window.mybk.importExam({
-        subjectId: chosenSubjectId,
-        title: dom.inputExamTitle.value.trim(),
-        filePaths: studio.selectedFiles.map((f) => f.path),
-        pastedText,
-      });
+      let res = null;
+      try {
+        const chosenSubjectId = dom.selectUploadSubject ? dom.selectUploadSubject.value : 'AUTO';
+        res = await window.mybk.importExam({
+          subjectId: chosenSubjectId,
+          title: dom.inputExamTitle.value.trim(),
+          filePaths: studio.selectedFiles.map((f) => f.path),
+          pastedText,
+        });
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'Không thể phân tích đề thi.' };
+      } finally {
+        studio.busy = false;
+        dom.btnCreateExam.disabled = false;
+        dom.uploadStatus.classList.add('hidden');
+      }
 
-      studio.busy = false;
-      dom.btnCreateExam.disabled = false;
-      dom.uploadStatus.classList.add('hidden');
-
-      if (res.ok) {
+      if (res && res.ok) {
         studio.semesters = res.db.semesters || studio.semesters;
         studio.subjects = res.db.subjects;
         studio.exams = res.db.exams;
@@ -915,9 +1064,9 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
           ? `AI đã tự nhận diện môn "${subjLabel}" & tạo đề (${res.exam.questions.length} câu)!`
           : `Đã tạo đề "${res.exam.title}" (${res.exam.questions.length} câu)!`;
         showToast(msg, 'success');
-        startExam(res.exam);
+        startExam(res.exam, true);
       } else {
-        showToast(res.error || 'Không thể phân tích đề thi.', 'error');
+        showToast((res && res.error) || 'Không thể phân tích đề thi.', 'error');
       }
     });
 
@@ -938,8 +1087,17 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     });
 
     dom.btnExitRunner.addEventListener('click', () => {
+      const answeredCount = Object.values(studio.userAnswers || {}).filter((v) => v && String(v).trim()).length;
+      if (answeredCount > 0) {
+        saveExamDraftNow();
+        if (!window.confirm('Thoát bài thi hiện tại? Bài làm của bạn đã được tự lưu để làm tiếp sau.')) {
+          return;
+        }
+      }
       stopTimer();
+      if (typeof onToggleCalc === 'function') onToggleCalc(false);
       showSubView('library');
+      renderExamLibrary();
     });
 
     dom.btnSubmitExam.addEventListener('click', async () => {
@@ -955,17 +1113,24 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       dom.btnSubmitExam.disabled = true;
       dom.btnSubmitExam.textContent = '✨ AI đang chấm & giải từng câu...';
 
-      const res = await window.mybk.submitExam({
-        examId: studio.activeExam.id,
-        userAnswers: studio.userAnswers,
-        elapsedSeconds: studio.elapsedSeconds,
-      });
+      let res = null;
+      try {
+        res = await window.mybk.submitExam({
+          examId: studio.activeExam.id,
+          userAnswers: studio.userAnswers,
+          elapsedSeconds: studio.elapsedSeconds,
+        });
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'AI không thể chấm bài lúc này.' };
+      } finally {
+        studio.busy = false;
+        dom.btnSubmitExam.disabled = false;
+        dom.btnSubmitExam.textContent = '✨ Nộp bài & AI Tự Giải';
+      }
 
-      studio.busy = false;
-      dom.btnSubmitExam.disabled = false;
-      dom.btnSubmitExam.textContent = '✨ Nộp bài & AI Tự Giải';
-
-      if (res.ok) {
+      if (res && res.ok) {
+        clearExamDraft(studio.activeExam.id);
+        if (typeof onToggleCalc === 'function') onToggleCalc(false);
         studio.subjects = res.db.subjects;
         studio.exams = res.db.exams;
         renderSubjects();
@@ -973,11 +1138,43 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         openResultView(res.exam, res.attempt);
         showToast(`Đã chấm xong! Điểm của bạn: ${res.attempt.score10}/10`, 'success');
       } else {
-        showToast(res.error || 'AI không thể chấm bài lúc này.', 'error');
+        // Restart countdown so the student can retry submitting
+        if (studio.remainingSeconds > 0 && !dom.runnerView.classList.contains('hidden')) {
+          startTimer();
+        }
+        showToast((res && res.error) || 'AI không thể chấm bài lúc này.', 'error');
       }
     });
 
-    // Drag & Drop exam files directly into upload card
+    // Exam Runner keyboard shortcuts: Alt+N (Next), Alt+P (Prev), Alt+F (Flag)
+    document.addEventListener('keydown', (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!studio.activeExam || dom.root.classList.contains('hidden') || dom.runnerView.classList.contains('hidden')) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key !== 'n' && key !== 'p' && key !== 'f') return;
+      const visibleCards = Array.from(dom.questionsColumn.querySelectorAll('.question-card:not(.hidden)'));
+      if (visibleCards.length === 0) return;
+
+      const curIdx = Math.max(0, visibleCards.findIndex((c) => c.dataset.qid === focusedQuestionId));
+      if (key === 'n') {
+        e.preventDefault();
+        const nextCard = visibleCards[(curIdx + 1) % visibleCards.length];
+        if (nextCard) scrollToQuestionCard(nextCard.dataset.qid);
+      } else if (key === 'p') {
+        e.preventDefault();
+        const prevCard = visibleCards[(curIdx - 1 + visibleCards.length) % visibleCards.length];
+        if (prevCard) scrollToQuestionCard(prevCard.dataset.qid);
+      } else if (key === 'f') {
+        e.preventDefault();
+        const card = visibleCards[curIdx];
+        const btn = card && card.querySelector('.flag-btn');
+        if (btn) btn.click();
+      }
+    });
+
+    // Drag & Drop exam files directly into upload card (Electron 35 webUtils-compatible)
     if (dom.uploadCard) {
       const stop = (e) => {
         e.preventDefault();
@@ -1001,17 +1198,24 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         stop(e);
         dom.uploadCard.classList.remove('drag-over');
         const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        const existingPaths = new Set(studio.selectedFiles.map((x) => x.path));
         let added = 0;
         for (const f of files) {
-          const p = f.path;
-          if (p && !studio.selectedFiles.includes(p)) {
-            studio.selectedFiles.push(p);
+          const p = (window.mybk && typeof window.mybk.getFilePath === 'function')
+            ? window.mybk.getFilePath(f)
+            : (f.path || '');
+          if (p && !existingPaths.has(p)) {
+            existingPaths.add(p);
+            const fallbackName = p.split(/[\\/]/).pop() || 'file';
+            studio.selectedFiles.push({ path: p, name: f.name || fallbackName });
             added += 1;
           }
         }
         if (added > 0) {
           renderSelectedFiles();
           showToast(`Đã thêm ${added} file đề thi!`, 'info');
+        } else if (files.length > 0) {
+          showToast('Không đọc được đường dẫn file kéo thả (hãy bấm "Chọn file").', 'warning');
         }
       });
     }
@@ -1029,7 +1233,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         renderSubjects();
         renderExamLibrary();
         showToast(`Đã tạo bài ôn ${res.exam.questions.length} câu làm sai!`, 'success');
-        startExam(res.exam);
+        startExam(res.exam, true);
       });
     }
 
@@ -1045,27 +1249,34 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         dom.btnExportPdf.disabled = true;
         const origText = dom.btnExportPdf.textContent;
         dom.btnExportPdf.textContent = 'Đang xuất PDF...';
-        const html = `${dom.resultBanner ? dom.resultBanner.innerHTML : ''}\n${dom.solutionsList ? dom.solutionsList.innerHTML : ''}`;
-        const res = await window.mybk.exportExamPdf({
-          title: studio.activeExam.title,
-          html,
-        });
-        dom.btnExportPdf.disabled = false;
-        dom.btnExportPdf.textContent = origText;
+        let res = null;
+        try {
+          const html = `${dom.resultBanner ? dom.resultBanner.innerHTML : ''}\n${dom.solutionsList ? dom.solutionsList.innerHTML : ''}`;
+          res = await window.mybk.exportExamPdf({
+            title: studio.activeExam.title,
+            html,
+          });
+        } catch (err) {
+          res = { ok: false, error: (err && err.message) || 'Xuất PDF thất bại.' };
+        } finally {
+          dom.btnExportPdf.disabled = false;
+          dom.btnExportPdf.textContent = origText;
+        }
         if (res && res.ok) {
           showToast('Đã xuất bài giải ra file PDF!', 'success');
         } else if (res && !res.canceled) {
-          showToast(res.error || 'Xuất PDF thất bại.', 'error');
+          showToast((res && res.error) || 'Xuất PDF thất bại.', 'error');
         }
       });
     }
 
     dom.btnRetakeExam.addEventListener('click', () => {
-      if (studio.activeExam) startExam(studio.activeExam);
+      if (studio.activeExam) startExam(studio.activeExam, true);
     });
 
     dom.btnBackLibrary.addEventListener('click', () => {
       showSubView('library');
+      renderExamLibrary();
     });
   }
 
@@ -1085,7 +1296,25 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     dom.root.classList.toggle('hidden', !visible);
     if (visible) {
       refresh();
+      // Resume exam countdown if student switched away mid-exam and came back
+      if (studio.activeExam && !dom.runnerView.classList.contains('hidden') && studio.remainingSeconds > 0 && !studio.busy) {
+        startTimer();
+      }
+    } else {
+      if (studio.activeExam && !dom.runnerView.classList.contains('hidden')) {
+        saveExamDraftNow();
+        stopTimer();
+      }
+      if (typeof onToggleCalc === 'function') onToggleCalc(false);
     }
+  }
+
+  function closePanels() {
+    if (dom.aiKeyPanel && !dom.aiKeyPanel.classList.contains('hidden')) {
+      dom.aiKeyPanel.classList.add('hidden');
+      return true;
+    }
+    return false;
   }
 
   bindEvents();
@@ -1093,5 +1322,6 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
   return {
     refresh,
     setVisible,
+    closePanels,
   };
 };

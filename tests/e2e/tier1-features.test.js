@@ -787,7 +787,7 @@ test('T1-F15: package.json is v4.0.0 with E2E test script and CI workflow derive
   const ciYml = readProjectFile('.github/workflows/build-windows.yml');
   const readme = readProjectFile('README.md');
 
-  assert.match(pkg.version, /^4\.\d+\.\d+$/, 'package.json version must be 4.x.x');
+  assert.match(pkg.version, /^[45]\.\d+\.\d+$/, 'package.json version must be 4.x.x or 5.x.x');
   assert.ok(
     pkg.scripts && typeof pkg.scripts.test === 'string' && pkg.scripts.test.includes('e2e'),
     'package.json scripts.test must run E2E tests alongside unit tests'
