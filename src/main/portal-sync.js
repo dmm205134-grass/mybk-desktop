@@ -1707,10 +1707,6 @@ function normalizeStInfoPayload(raw) {
 
     const converted = convertGrade(row.grade10, row.letter);
     const credits = parseNumberOrNull(row.credits);
-    const hasCredits = credits !== null && credits > 0;
-    const isPassOnly = converted.grade10 === null && converted.grade4 === null && converted.status === 'completed';
-    // Skip courses with no displayed credits that are pass-only ("Đã đạt" / "Đạt")
-    if (!hasCredits && isPassOnly) continue;
 
     const candidate = {
       code,

@@ -118,7 +118,10 @@ test('v5.1.2: semester transcript skips creditless Đã đạt rows, wipes stale
       ],
     });
     assert.equal(payload.replaceStaleTranscript, true);
-    assert.equal(payload.courses.some((c) => c.code === 'PE1003'), false);
+    const pe = payload.courses.find((c) => c.code === 'PE1003');
+    assert.ok(pe);
+    assert.equal(pe.grade10, null);
+    assert.equal(pe.grade4, null);
 
     store.mergeSyncedData('stinfo', payload);
     const state = store.getState();
