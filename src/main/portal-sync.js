@@ -655,14 +655,22 @@ function normalizeSemesterTag(raw) {
   const hk3 = s.match(/\bHK\s*(2\d|3[0-5])([123])\b/i);
   if (hk3) return `HK${hk3[1]}${hk3[2]}`;
 
+  // 5-digit HCMUT StInfo code: 20241, 20252, 20261, 20263
+  const code5 = s.match(/\b(20[2-3]\d)([123])\b/);
+  if (code5) return `HK${code5[1].slice(-2)}${code5[2]}`;
+
   const folded = stripDiacritics(s);
-  const fullMatch = folded.match(/hoc\s*ky\s*([123])\s*(?:nam\s*hoc\s*)?\(?(20[2-3]\d)\s*[-–]\s*(20[2-3]\d)\)?/i);
+  const fullMatch = folded.match(/(?:hoc\s*ky|hk)\s*([123]|he|summer)\s*(?:nam\s*hoc\s*)?[-/(\s]*(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\)?/i);
   if (fullMatch) {
-    return `HK${fullMatch[2].slice(-2)}${fullMatch[1]}`;
+    const tRaw = fullMatch[1].toLowerCase();
+    const term = (tRaw === 'he' || tRaw === 'summer') ? '3' : tRaw;
+    return `HK${fullMatch[2].slice(-2)}${term}`;
   }
-  const yearFirst = folded.match(/(20[2-3]\d)\s*[-–]\s*(20[2-3]\d)\s*(?:hk|hoc\s*ky)\s*([123])/i);
+  const yearFirst = folded.match(/(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\s*[-/(\s]*(?:hk|hoc\s*ky)\s*([123]|he|summer)\b/i);
   if (yearFirst) {
-    return `HK${yearFirst[1].slice(-2)}${yearFirst[3]}`;
+    const tRaw = yearFirst[3].toLowerCase();
+    const term = (tRaw === 'he' || tRaw === 'summer') ? '3' : tRaw;
+    return `HK${yearFirst[1].slice(-2)}${term}`;
   }
 
   // Standalone 3-digit HCMUT code like "241", "252", "253"
@@ -845,10 +853,36 @@ function buildStInfoExtractScript() {
 
         if (!isExamTable && !isTimetableTable && !isTranscriptTable) continue;
 
-        let currentSemester = '';
+        const findTableContextSemester = (tbl) => {
+          const semPattern = /(hoc\\s*ky\\s*(?:[123]|he)|\\bhk\\s*(?:2\\d|3[0-5])[123]\\b|\\b20[2-3]\\d[123]\\b|semester\\s*[123])/i;
+          let node = tbl;
+          for (let depth = 0; depth < 4 && node; depth += 1) {
+            let prev = node.previousElementSibling;
+            let steps = 0;
+            while (prev && steps < 4) {
+              const txt = getText(prev);
+              if (txt && txt.length <= 140 && semPattern.test(fold(txt))) return txt;
+              prev = prev.previousElementSibling;
+              steps += 1;
+            }
+            const parent = node.parentElement;
+            if (parent) {
+              const headEl = parent.querySelector(':scope > .card-header, :scope > .panel-heading, :scope > .p-accordion-header, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > .semester-title');
+              if (headEl && headEl !== node) {
+                const txt = getText(headEl);
+                if (txt && txt.length <= 140 && semPattern.test(fold(txt))) return txt;
+              }
+            }
+            node = parent;
+          }
+          return '';
+        };
+
+        let currentSemester = findTableContextSemester(table);
         let carryCode = '';
         let carryName = '';
         let carryGroup = '';
+        let carrySem = '';
 
         for (const tr of grid.dataRows) {
           const cells = grid.getCells(tr).map((c) => getText(c));
@@ -856,7 +890,7 @@ function buildStInfoExtractScript() {
 
           // Detect semester banner row inside table
           const rowText = cells.join(' ');
-          if (cells.length <= 2 && /(hoc\\s*ky|hk\\s*\\d{3}|semester)/i.test(fold(rowText))) {
+          if (cells.length <= 3 && !/[A-Z]{2}\\d{4}/i.test(rowText) && /(hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(fold(rowText))) {
             currentSemester = clean(rowText);
             continue;
           }
@@ -875,6 +909,9 @@ function buildStInfoExtractScript() {
             const code = cellAt(codeIdx) || rowText;
             if (!/[A-Z]{2}\\d{4}/i.test(code)) continue;
 
+            const rowSem = cellAt(semIdx);
+            if (rowSem) carrySem = rowSem;
+
             rawTranscriptRows.push({
               code: cellAt(codeIdx) || (code.match(/[A-Z]{2}\\d{4}/i) || [''])[0],
               name: cellAt(nameIdx),
@@ -882,9 +919,10 @@ function buildStInfoExtractScript() {
               grade10: cellAt(g10Idx),
               grade4: cellAt(g4Idx),
               letter: cellAt(letterIdx),
-              semesterTaken: cellAt(semIdx) || currentSemester,
+              semesterTaken: rowSem || currentSemester || carrySem,
             });
           } else if (isTimetableTable) {
+            const semIdx = findCol([/hoc\\s*ky/, /\\bhk\\b/, /semester/]);
             const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /course\\s*id/, /course\\s*code/]);
             const nameIdx = findCol([/ten\\s*mh/, /ten\\s*mon/, /ten\\s*hoc\\s*phan/, /course\\s*name/, /subject/]);
             const groupIdx = findCol([/nhom/, /to/, /lop/, /group/]);
@@ -908,6 +946,7 @@ function buildStInfoExtractScript() {
               carryCode = codeMatch[1].toUpperCase();
               if (cellAt(nameIdx)) carryName = cellAt(nameIdx);
               if (cellAt(groupIdx)) carryGroup = cellAt(groupIdx);
+              if (cellAt(semIdx)) carrySem = cellAt(semIdx);
             }
             const effectiveCode = codeMatch ? codeMatch[1].toUpperCase() : carryCode;
             if (!effectiveCode) continue;
@@ -926,7 +965,7 @@ function buildStInfoExtractScript() {
               campus: cellAt(campusIdx) || shiftedCell(campusIdx),
               weeks: cellAt(weeksIdx) || shiftedCell(weeksIdx),
               lecturer: cellAt(lecturerIdx) || shiftedCell(lecturerIdx),
-              semester: currentSemester,
+              semester: cellAt(semIdx) || currentSemester || carrySem,
             });
           } else if (isExamTable) {
             const codeIdx = findCol([/ma\\s*mh/, /ma\\s*mon/, /ma\\s*hp/, /course\\s*id/]);

@@ -599,7 +599,6 @@ function createAcademicStore(filePath) {
             String(item.startPeriod ?? ''),
             String(item.endPeriod ?? ''),
             String(item.room || '').trim().toUpperCase(),
-            String(item.semester || '').trim().toUpperCase(),
           ].join('|');
         },
         (prev, next) => ({
@@ -607,6 +606,10 @@ function createAcademicStore(filePath) {
           ...next,
           id: (prev && prev.id) || next.id || createId('tt'),
           courseCode: normalizeCode(next.courseCode),
+          semester: next.semester || (prev && prev.semester) || '',
+          weeks: Array.isArray(next.weeks) && next.weeks.length > 0
+            ? next.weeks
+            : (prev && Array.isArray(prev.weeks) ? prev.weeks : []),
         })
       );
       state.timetable = res.items;
@@ -1015,10 +1018,11 @@ function createAcademicStore(filePath) {
         enrolledCodes.add(code);
       }
 
-      // Non-credit tracking (0 TC courses never count toward credits or GPA)
-      if (credits <= 0 || (catalog && catalog.category === 'non_credit')) {
+      // Non-credit & non-GPA tracking (PE Thể dục, MI Quốc phòng, SA Sinh hoạt, SK Kỹ năng, 0 TC)
+      const isNonGpaCode = /^(PE|MI|SA|SK)\d/i.test(code);
+      if (credits <= 0 || isNonGpaCode || (catalog && catalog.category === 'non_credit')) {
         if (status === 'completed') {
-          if (GDQP_SET.has(code)) gdqpDone = true;
+          if (GDQP_SET.has(code) || /^MI\d/i.test(code)) gdqpDone = true;
           if (PE1_SET.has(code)) pe1Done = true;
           if (PE2_SET.has(code)) pe2Done = true;
         }
@@ -1256,9 +1260,10 @@ function createAcademicStore(filePath) {
       if (patch.addExtraSemester) {
         const sem = String(patch.addExtraSemester || '').trim();
         if (sem) {
+          const baseId = sem.toUpperCase().slice(0, 5);
           next.extraSemesters = [...(next.extraSemesters || []), sem];
           next.removedSemesters = (next.removedSemesters || []).filter(
-            (s) => s.toUpperCase() !== sem.toUpperCase()
+            (s) => s.toUpperCase() !== sem.toUpperCase() && s.toUpperCase().slice(0, 5) !== baseId
           );
         }
       }
@@ -1266,7 +1271,10 @@ function createAcademicStore(filePath) {
         const sem = String(patch.removeSemester || '').trim();
         if (sem) {
           const semUp = sem.toUpperCase();
-          next.extraSemesters = (next.extraSemesters || []).filter((s) => s.toUpperCase() !== semUp);
+          const baseId = semUp.slice(0, 5);
+          next.extraSemesters = (next.extraSemesters || []).filter(
+            (s) => s.toUpperCase() !== semUp && s.toUpperCase().slice(0, 5) !== baseId
+          );
           next.removedSemesters = [...(next.removedSemesters || []), sem];
         }
       }

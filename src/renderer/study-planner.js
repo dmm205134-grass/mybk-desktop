@@ -42,10 +42,13 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     roadmapDrawer: '', // '' | 'settings' | 'dock'
     deadlineFilter: 'upcoming', // 'upcoming' | 'past'
     gpaScale: '4', // '4' | '10'
+    gpaShowCumulative: true,
+    gpaShowTermEditor: false,
     gpaSelectedTerm: '',
     gpaSimCredits: 16,
     gpaSimGrade: 3.7,
     timetableView: 'calendar', // 'calendar' | 'list'
+    selectedWeek: null, // null (auto) | number (ISO week) | 'all'
     selectedTtId: '',
     courseFilter: 'mine', // 'in_progress' | 'completed' | 'mine' | 'catalog'
     selectedCourseCode: '',
@@ -134,6 +137,186 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     return GCAL_PALETTE[Math.abs(h) % GCAL_PALETTE.length];
   }
 
+  // --- ISO Week & HCMUT Weekly Timetable Helpers ---
+  function getIsoWeekInfo(date = new Date()) {
+    const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const week = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return { week, year: d.getUTCFullYear() };
+  }
+
+  function getIsoWeekDateRange(week, year) {
+    const jan4 = new Date(Date.UTC(year, 0, 4));
+    const dayOfWeek = jan4.getUTCDay() || 7;
+    const week1Mon = new Date(jan4);
+    week1Mon.setUTCDate(jan4.getUTCDate() - dayOfWeek + 1);
+    const mon = new Date(week1Mon);
+    mon.setUTCDate(week1Mon.getUTCDate() + (week - 1) * 7);
+    const sun = new Date(mon);
+    sun.setUTCDate(mon.getUTCDate() + 6);
+    const fmt = (dt) => `${String(dt.getUTCDate()).padStart(2, '0')}/${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+    return { startStr: fmt(mon), endStr: fmt(sun), mondayDate: mon };
+  }
+
+  function inferWeekYear(weekNum, timetable) {
+    const fallbackYear = getIsoWeekInfo().year;
+    for (const slot of timetable || []) {
+      const m = String(slot.semester || '').toUpperCase().match(/HK(2\d|3[0-5])([123])/);
+      if (m) {
+        const acYear = 2000 + Number(m[1]);
+        const term = Number(m[2]);
+        if (term === 1) return weekNum >= 25 ? acYear : acYear + 1;
+        return acYear + 1;
+      }
+    }
+    return fallbackYear;
+  }
+
+  function isSlotActiveInWeek(slot, weekChoice) {
+    if (weekChoice === 'all') return true;
+    const wks = Array.isArray(slot.weeks) ? slot.weeks.map(Number).filter((n) => Number.isFinite(n) && n > 0) : [];
+    if (wks.length === 0) return true;
+    return wks.includes(Number(weekChoice));
+  }
+
+  function getTimetableWeekMeta(timetable) {
+    const validSlots = (timetable || []).filter((s) => Number(s.day) >= 2 && Number(s.day) <= 7 && Number(s.startPeriod) >= 1);
+    const { week: currentWeek } = getIsoWeekInfo();
+    const weekSet = new Set();
+    for (const s of validSlots) {
+      if (Array.isArray(s.weeks)) {
+        for (const w of s.weeks) {
+          const n = Number(w);
+          if (Number.isInteger(n) && n >= 1 && n <= 53) weekSet.add(n);
+        }
+      }
+    }
+    const activeWeeks = Array.from(weekSet).sort((a, b) => a - b);
+    const hasWeekData = activeWeeks.length > 0;
+    let fullRange = [];
+    if (hasWeekData) {
+      const minW = activeWeeks[0];
+      const maxW = activeWeeks[activeWeeks.length - 1];
+      if (maxW - minW <= 30) {
+        for (let w = minW; w <= maxW; w += 1) fullRange.push(w);
+      } else {
+        fullRange = activeWeeks;
+      }
+    }
+
+    let resolvedWeek = ui.selectedWeek;
+    if (resolvedWeek === null) {
+      if (!hasWeekData) {
+        resolvedWeek = 'all';
+      } else if (fullRange.includes(currentWeek)) {
+        resolvedWeek = currentWeek;
+      } else {
+        const upcoming = activeWeeks.find((w) => w >= currentWeek);
+        resolvedWeek = upcoming != null ? upcoming : activeWeeks[0];
+      }
+    }
+
+    const filteredSlots = validSlots.filter((s) => isSlotActiveInWeek(s, resolvedWeek));
+    return {
+      validSlots,
+      currentWeek,
+      hasWeekData,
+      activeWeeks,
+      fullRange,
+      resolvedWeek,
+      filteredSlots,
+    };
+  }
+
+  function formatWeeksCompact(weeks) {
+    if (!Array.isArray(weeks) || weeks.length === 0) return '';
+    const sorted = [...new Set(weeks.map(Number).filter((n) => Number.isFinite(n)))].sort((a, b) => a - b);
+    if (sorted.length <= 4) return sorted.join(', ');
+    const ranges = [];
+    let start = sorted[0];
+    let prev = sorted[0];
+    for (let i = 1; i < sorted.length; i += 1) {
+      if (sorted[i] === prev + 1) {
+        prev = sorted[i];
+      } else {
+        ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+        start = sorted[i];
+        prev = sorted[i];
+      }
+    }
+    ranges.push(start === prev ? `${start}` : `${start}–${prev}`);
+    return ranges.join(', ');
+  }
+
+  function renderTodayClassesStrip(timetable) {
+    const validSlots = (timetable || []).filter((s) => Number(s.day) >= 2 && Number(s.day) <= 7 && Number(s.startPeriod) >= 1);
+    if (validSlots.length === 0) return '';
+
+    const now = new Date();
+    const { week: curWeek } = getIsoWeekInfo(now);
+    const jsDay = now.getDay();
+    const todayBkDay = jsDay === 0 ? 8 : jsDay + 1;
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+
+    const todaySlots = validSlots
+      .filter((s) => Number(s.day) === todayBkDay && isSlotActiveInWeek(s, curWeek))
+      .sort((a, b) => (Number(a.startPeriod) || 1) - (Number(b.startPeriod) || 1));
+
+    if (todaySlots.length === 0) {
+      return `
+        <button type="button" class="today-strip-btn" id="btn-today-open-tt">
+          <span class="today-pill rest">Tuần ${curWeek}</span>
+          <span class="today-main">Hôm nay không có lịch học</span>
+          <span class="today-action">Xem lịch tuần ›</span>
+        </button>`;
+    }
+
+    let focusSlot = null;
+    let statusBadge = '';
+    let badgeCls = 'upcoming';
+
+    for (const s of todaySlots) {
+      const startMin = (5 + Number(s.startPeriod)) * 60;
+      const endMin = (5 + Number(s.endPeriod)) * 60 + 50;
+      if (nowMin >= startMin && nowMin <= endMin) {
+        focusSlot = s;
+        statusBadge = 'Đang học';
+        badgeCls = 'live';
+        break;
+      }
+      if (nowMin < startMin) {
+        focusSlot = s;
+        const diff = startMin - nowMin;
+        statusBadge = diff < 60 ? `Còn ${diff} phút` : `Còn ${Math.floor(diff / 60)}g${diff % 60 ? ` ${diff % 60}p` : ''}`;
+        badgeCls = 'upcoming';
+        break;
+      }
+    }
+
+    if (!focusSlot) {
+      const last = todaySlots[todaySlots.length - 1];
+      return `
+        <button type="button" class="today-strip-btn" id="btn-today-open-tt">
+          <span class="today-pill done">Tuần ${curWeek}</span>
+          <span class="today-main">Đã xong ${todaySlots.length} buổi hôm nay (cuối: <strong>${esc(last.courseCode)}</strong>)</span>
+          <span class="today-action">Xem lịch tuần ›</span>
+        </button>`;
+    }
+
+    const othersCount = todaySlots.length - 1;
+    return `
+      <button type="button" class="today-strip-btn" id="btn-today-open-tt">
+        <span class="today-pill ${badgeCls}">${esc(statusBadge)}</span>
+        <span class="today-main">
+          <strong>${esc(focusSlot.courseCode)}</strong>${focusSlot.courseName || focusSlot.name ? ` · ${esc(focusSlot.courseName || focusSlot.name)}` : ''}
+          <span class="muted">(${periodStartClock(focusSlot.startPeriod)}–${periodEndClock(focusSlot.endPeriod)}${focusSlot.room ? ` · ${esc(focusSlot.room)}` : ''})</span>
+        </span>
+        <span class="today-action">${othersCount > 0 ? `+${othersCount} buổi · ` : ''}Tuần ${curWeek} ›</span>
+      </button>`;
+  }
+
   // Smooth Catmull-Rom / cubic Bezier SVG path builder for fluid line charts
   function buildSmoothPath(points) {
     if (!points || points.length === 0) return '';
@@ -164,7 +347,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
 
     const simTc = Math.max(1, Math.min(30, Number(ui.gpaSimCredits) || 16));
     const simVal = Math.max(0, Math.min(maxScale, Number(ui.gpaSimGrade) || (is4 ? 3.7 : 8.5)));
-    let projectedGpa = curGpa != null && totalGpaCredits > 0
+    const projectedGpa = curGpa != null && totalGpaCredits > 0
       ? Math.round(((curGpa * totalGpaCredits + simVal * simTc) / (totalGpaCredits + simTc)) * 100) / 100
       : Math.round(simVal * 100) / 100;
     const delta = curGpa != null ? Math.round((projectedGpa - curGpa) * 100) / 100 : null;
@@ -174,7 +357,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       label: h.label,
       termVal: is4 ? h.gpa4 : h.gpa10,
       cumVal: is4 ? h.cumulativeGpa4 : h.cumulativeGpa10,
-      credits: h.termCredits,
+      credits: h.gpaCredits || h.termCredits,
       courses: h.courses || [],
       isSim: false,
     }));
@@ -184,21 +367,20 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     points.push({ id: 'SIM_NEXT', label: 'Dự phóng', termVal: simVal, cumVal: projectedGpa, credits: simTc, courses: [], isSim: true });
 
     const svgW = 580;
-    const svgH = 220;
+    const svgH = 225;
     const padL = 38;
     const padR = 26;
-    const padT = 22;
+    const padT = 24;
     const padB = 32;
     const plotW = svgW - padL - padR;
     const plotH = svgH - padT - padB;
     const baseY = padT + plotH;
 
-    // Smart tight Y-axis zoom so subtle GPA movements (e.g. 3.6 -> 3.85) look expressive and slide smoothly!
-    const allVals = points.flatMap((p) => [p.termVal, p.cumVal]).filter((v) => Number.isFinite(v));
+    const allVals = points.flatMap((p) => (ui.gpaShowCumulative ? [p.termVal, p.cumVal] : [p.termVal])).filter((v) => Number.isFinite(v));
     const minValRaw = allVals.length ? Math.min(...allVals) : 0;
     const minScale = is4
-      ? Math.max(0, Math.floor((minValRaw - 0.5) * 2) / 2)
-      : Math.max(0, Math.floor(minValRaw - 1.5));
+      ? Math.max(0, Math.floor((minValRaw - 0.45) * 2) / 2)
+      : Math.max(0, Math.floor(minValRaw - 1.2));
     const span = Math.max(is4 ? 1.0 : 2.0, maxScale - minScale);
 
     const xFor = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + (plotW * idx) / (points.length - 1));
@@ -207,16 +389,17 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const mapped = points.map((p, idx) => ({
       ...p,
       x: xFor(idx),
-      yCum: yFor(p.cumVal),
       yTerm: yFor(p.termVal),
+      yCum: yFor(p.cumVal),
     }));
 
     const realPts = mapped.filter((p) => !p.isSim);
     const simPt = mapped.find((p) => p.isSim);
-    const cumLineD = buildSmoothPath(realPts.map((p) => ({ x: p.x, y: p.yCum })));
+    // Primary curve = Per-Semester GPA; Secondary curve = Cumulative GPA
     const termLineD = buildSmoothPath(realPts.map((p) => ({ x: p.x, y: p.yTerm })));
+    const cumLineD = buildSmoothPath(realPts.map((p) => ({ x: p.x, y: p.yCum })));
     const areaD = realPts.length >= 2
-      ? `${cumLineD} L ${realPts[realPts.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${realPts[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
+      ? `${termLineD} L ${realPts[realPts.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${realPts[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
       : '';
     const lastReal = realPts[realPts.length - 1] || null;
 
@@ -243,22 +426,62 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       realPts,
       simPt,
       lastReal,
-      cumLineD,
       termLineD,
+      cumLineD,
       areaD,
       rawHistory,
     };
   }
 
+  function renderDegreeTargetBar(progress, la) {
+    const cur4 = progress.gpa4 != null ? Number(progress.gpa4) : null;
+    const doneTc = Number(la.totalGpaCredits || progress.completedCredits || 0);
+    const totalReq = Number(progress.totalRequired || 132);
+    const remTc = Math.max(0, totalReq - doneTc);
+    if (cur4 == null || doneTc <= 0) return '';
+
+    const rankLabel = cur4 >= 3.6 ? 'Xuất sắc' : cur4 >= 3.2 ? 'Giỏi' : cur4 >= 2.5 ? 'Khá' : cur4 >= 2.0 ? 'Trung bình' : 'Cảnh báo';
+    const targets = [
+      { label: 'Khá', goal: 2.5 },
+      { label: 'Giỏi', goal: 3.2 },
+      { label: 'Xuất sắc', goal: 3.6 },
+    ];
+
+    const pills = targets.map((t) => {
+      if (remTc <= 0) {
+        const met = cur4 >= t.goal;
+        return `<span class="degree-pill ${met ? 'met' : 'hard'}">${t.label} (${t.goal.toFixed(1)}): ${met ? '✓ Đạt' : 'Chưa đạt'}</span>`;
+      }
+      const req = (t.goal * totalReq - cur4 * doneTc) / remTc;
+      if (req <= 0 || cur4 >= t.goal) {
+        const minHold = Math.max(0, Math.round(req * 100) / 100);
+        return `<span class="degree-pill met">${t.label} (${t.goal.toFixed(1)}): ✓ Đang đạt (giữ ≥ ${minHold.toFixed(2)})</span>`;
+      }
+      if (req > 4.0) {
+        return `<span class="degree-pill hard">${t.label} (${t.goal.toFixed(1)}): vượt 4.0</span>`;
+      }
+      return `<span class="degree-pill">${t.label} (${t.goal.toFixed(1)}): cần <strong>≥ ${req.toFixed(2)}</strong> / ${remTc} TC</span>`;
+    }).join('');
+
+    return `
+      <div class="degree-target-bar">
+        <span class="degree-rank-tag">Xếp loại hiện tại: <strong>${rankLabel}</strong> (${cur4.toFixed(2)} · không tính PE/QP)</span>
+        <div class="degree-pills-row">${pills}</div>
+      </div>`;
+  }
+
   function renderGpaInteractiveCard(progress, la) {
     const g = computeGpaChartGeometry(progress, la);
     const selectedTermObj = g.rawHistory.find((h) => h.semester === ui.gpaSelectedTerm) || null;
+    const unassigned = Array.isArray(la.unassignedGpaCourses) ? la.unassignedGpaCourses : [];
+    const termChoices = ['HK221', 'HK222', 'HK223', 'HK231', 'HK232', 'HK233', 'HK241', 'HK242', 'HK243', 'HK251', 'HK252', 'HK253', 'HK261', 'HK262', 'HK263'];
 
     return `
       <div class="planner-reveal-panel" id="panel-gpa-chart">
         <div class="planner-card-head">
-          <h3>Biểu đồ GPA tích lũy</h3>
+          <h3>Biểu đồ GPA theo học kỳ</h3>
           <div class="planner-btn-row">
+            <button type="button" class="ghost-btn small-btn ${ui.gpaShowCumulative ? 'active-chip' : ''}" id="btn-gpa-toggle-cum">${ui.gpaShowCumulative ? '✓ ' : ''}Đường tích lũy</button>
             <div class="segmented-pill-group">
               <button type="button" class="seg-btn ${g.is4 ? 'active' : ''} btn-gpa-scale" data-scale="4">Hệ 4.0</button>
               <button type="button" class="seg-btn ${!g.is4 ? 'active' : ''} btn-gpa-scale" data-scale="10">Hệ 10</button>
@@ -270,7 +493,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         <div class="gpa-chart-layout">
           <div class="gpa-svg-wrap">
             <div class="gpa-tooltip hidden" id="gpa-chart-tooltip"></div>
-            <svg viewBox="0 0 ${g.svgW} ${g.svgH}" class="gpa-svg" id="gpa-line-svg" role="img" aria-label="Biểu đồ đường GPA theo học kỳ">
+            <svg viewBox="0 0 ${g.svgW} ${g.svgH}" class="gpa-svg" id="gpa-line-svg" role="img" aria-label="Biểu đồ đường GPA từng học kỳ">
               <defs>
                 <linearGradient id="gpaAreaFill" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.28" />
@@ -290,52 +513,52 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
                   const y = g.yFor(tv).toFixed(1);
                   return `
                     <line x1="${g.padL}" y1="${y}" x2="${g.svgW - g.padR}" y2="${y}" stroke="rgba(148,163,184,0.1)" />
-                    <text x="${g.padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" fill="#64748b" font-size="10">${tv.toFixed(g.is4 ? 1 : 1)}</text>`;
+                    <text x="${g.padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" fill="#64748b" font-size="10">${tv.toFixed(1)}</text>`;
                 }).join('')}
               </g>
 
               <line id="gpa-hover-guide" x1="0" y1="${g.padT}" x2="0" y2="${g.baseY}" stroke="rgba(148,163,184,0.28)" stroke-dasharray="3,3" opacity="0" style="transition: opacity 0.16s ease;" />
 
-              ${g.areaD ? `<path id="gpa-area-path" class="gpa-smooth-path" d="${g.areaD}" fill="url(#gpaAreaFill)" />` : ''}
-              ${g.realPts.length >= 2 ? `<path id="gpa-term-path" class="gpa-smooth-path gpa-draw-line" d="${g.termLineD}" fill="none" stroke="rgba(167,139,250,0.6)" stroke-width="1.75" stroke-dasharray="4,4" stroke-linecap="round" />` : ''}
-              ${g.realPts.length >= 2 ? `<path id="gpa-cum-path" class="gpa-smooth-path gpa-draw-line" d="${g.cumLineD}" fill="none" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round" filter="url(#gpaGlow)" />` : ''}
+              ${g.areaD ? `<path id="gpa-area-path" class="gpa-smooth-path gpa-area-fade" d="${g.areaD}" fill="url(#gpaAreaFill)" />` : ''}
+              ${ui.gpaShowCumulative && g.realPts.length >= 2 ? `<path id="gpa-cum-path" class="gpa-smooth-path gpa-draw-line" d="${g.cumLineD}" fill="none" stroke="rgba(167,139,250,0.7)" stroke-width="1.8" stroke-dasharray="4,4" stroke-linecap="round" />` : ''}
+              ${g.realPts.length >= 2 ? `<path id="gpa-term-path" class="gpa-smooth-path gpa-draw-line" d="${g.termLineD}" fill="none" stroke="#60a5fa" stroke-width="2.6" stroke-linecap="round" filter="url(#gpaGlow)" />` : ''}
 
               ${g.lastReal && g.simPt ? `
-                <line id="gpa-sim-link" class="gpa-smooth-node" x1="${g.lastReal.x.toFixed(1)}" y1="${g.lastReal.yCum.toFixed(1)}" x2="${g.simPt.x.toFixed(1)}" y2="${g.simPt.yCum.toFixed(1)}" stroke="#34d399" stroke-width="2.2" stroke-dasharray="5,4" />` : ''}
+                <line id="gpa-sim-link" class="gpa-smooth-node" x1="${g.lastReal.x.toFixed(1)}" y1="${g.lastReal.yTerm.toFixed(1)}" x2="${g.simPt.x.toFixed(1)}" y2="${g.simPt.yTerm.toFixed(1)}" stroke="#34d399" stroke-width="2.2" stroke-dasharray="5,4" />` : ''}
 
               ${g.mapped.map((pt) => {
                 const isSelected = ui.gpaSelectedTerm && ui.gpaSelectedTerm === pt.id;
-                const yPos = pt.yCum;
+                const yPos = pt.yTerm;
                 return `
                   <g class="gpa-point-group ${isSelected ? 'selected' : ''}" data-point-id="${esc(pt.id)}" data-term-id="${esc(pt.id)}" data-label="${esc(pt.label)}" data-term="${pt.termVal.toFixed(2)}" data-cum="${pt.cumVal.toFixed(2)}" data-tc="${pt.credits}" data-sim="${pt.isSim ? '1' : '0'}" data-x="${pt.x.toFixed(1)}">
                     <circle class="gpa-hit-area" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="16" fill="transparent" />
-                    ${!pt.isSim ? `<circle class="gpa-term-dot gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${pt.yTerm.toFixed(1)}" r="3" fill="#a78bfa" opacity="0.85" />` : ''}
+                    ${ui.gpaShowCumulative ? `<circle class="gpa-cum-dot gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${pt.yCum.toFixed(1)}" r="3.2" fill="#a78bfa" opacity="0.88" />` : ''}
                     <circle class="gpa-node-halo gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="${isSelected ? 10 : 0}" fill="${pt.isSim ? 'rgba(52,211,153,0.22)' : 'rgba(96,165,250,0.22)'}" />
-                    <circle class="gpa-node gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="${isSelected ? 5.5 : 4.5}" fill="${pt.isSim ? '#34d399' : '#60a5fa'}" stroke="#0b1120" stroke-width="2" />
-                    <text class="gpa-val-lbl gpa-smooth-node" x="${pt.x.toFixed(1)}" y="${(yPos - 11).toFixed(1)}" text-anchor="middle" fill="${pt.isSim ? '#6ee7b7' : '#e2e8f0'}" font-size="10.5" font-weight="600">${pt.cumVal.toFixed(2)}</text>
+                    <circle class="gpa-node gpa-node-dot gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="${isSelected ? 5.5 : 4.6}" fill="${pt.isSim ? '#34d399' : '#60a5fa'}" stroke="#0b1120" stroke-width="2" />
+                    <text class="gpa-val-lbl gpa-smooth-node" x="${pt.x.toFixed(1)}" y="${(yPos - 11).toFixed(1)}" text-anchor="middle" fill="${pt.isSim ? '#6ee7b7' : '#e2e8f0'}" font-size="10.5" font-weight="600">${pt.termVal.toFixed(2)}</text>
                     <text x="${pt.x.toFixed(1)}" y="${g.svgH - 8}" text-anchor="middle" fill="${isSelected ? '#f8fafc' : '#64748b'}" font-size="10">${esc(pt.label.length > 10 ? pt.label.slice(0, 9) + '…' : pt.label)}</text>
                   </g>`;
               }).join('')}
             </svg>
             <div class="gpa-legend">
-              <span><i style="background:#60a5fa;"></i>Tích lũy</span>
-              <span><i style="background:#a78bfa;"></i>Từng kỳ</span>
-              <span><i style="background:#34d399;"></i>Dự phóng</span>
+              <span><i style="background:#60a5fa;"></i>GPA từng kỳ</span>
+              ${ui.gpaShowCumulative ? '<span><i style="background:#a78bfa;"></i>Tích lũy</span>' : ''}
+              <span><i style="background:#34d399;"></i>Dự phóng kỳ tới</span>
             </div>
           </div>
 
-          <div class="gpa-sim-box">
+          <div class="gpa-sim-box gpa-sim-box-clean">
             <div class="gpa-sim-title">Mô phỏng kỳ tới</div>
             <div class="gpa-sim-row">
               <div class="gpa-sim-label-row"><span>Tín chỉ kỳ tới</span><strong id="gpa-sim-tc-val">${g.simTc} TC</strong></div>
               <input type="range" id="gpa-sim-tc" min="3" max="24" step="1" value="${g.simTc}" />
             </div>
             <div class="gpa-sim-row">
-              <div class="gpa-sim-label-row"><span>GPA dự kiến</span><strong id="gpa-sim-grade-val">${g.simVal.toFixed(2)}</strong></div>
+              <div class="gpa-sim-label-row"><span>GPA kỳ tới</span><strong id="gpa-sim-grade-val">${g.simVal.toFixed(2)}</strong></div>
               <input type="range" id="gpa-sim-grade" min="0" max="${g.maxScale}" step="${g.is4 ? '0.05' : '0.1'}" value="${g.simVal}" />
             </div>
             <div class="gpa-sim-result">
-              <span class="muted">GPA tích lũy mới</span>
+              <span class="muted">GPA tích lũy sau kỳ tới</span>
               <div class="gpa-sim-score">
                 <strong id="gpa-sim-proj-val">${g.projectedGpa.toFixed(2)}</strong>
                 <span id="gpa-sim-delta-val" class="gpa-delta ${g.delta == null || g.delta >= 0 ? 'up' : 'down'}">${g.delta != null ? (g.delta >= 0 ? `+${g.delta.toFixed(2)}` : g.delta.toFixed(2)) : ''}</span>
@@ -344,10 +567,33 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
           </div>
         </div>
 
+        ${renderDegreeTargetBar(progress, la)}
+
+        ${unassigned.length > 0 ? `
+          <div class="gpa-unassigned-bar">
+            <div class="planner-card-head" style="margin-bottom:${ui.gpaShowTermEditor ? '8px' : '0'};">
+              <span class="muted" style="font-size:12px;">Có <strong>${unassigned.length} môn</strong> chưa có mã học kỳ (hãy bấm Đồng bộ lại từ MyBK hoặc gán nhanh tại đây để tách biểu đồ theo từng kỳ).</span>
+              <button type="button" class="clean-link-btn" id="btn-toggle-term-editor">${ui.gpaShowTermEditor ? 'Ẩn gán kỳ' : 'Gán học kỳ nhanh ›'}</button>
+            </div>
+            ${ui.gpaShowTermEditor ? `
+              <div class="gpa-term-editor-list">
+                ${unassigned.map((c) => `
+                  <div class="gpa-term-editor-row">
+                    <span class="code-mono">${esc(c.code)}</span>
+                    <span class="gpa-tc-name">${esc(c.name)}</span>
+                    <span class="muted">${c.credits}TC · ${c.grade4 != null ? c.grade4.toFixed(1) : '—'}</span>
+                    <select class="split-select sel-assign-course-sem" data-code="${esc(c.code)}">
+                      <option value="">Chọn HK...</option>
+                      ${termChoices.map((hk) => `<option value="${hk}">${hk}</option>`).join('')}
+                    </select>
+                  </div>`).join('')}
+              </div>` : ''}
+          </div>` : ''}
+
         ${selectedTermObj ? `
           <div class="gpa-term-drawer">
             <div class="planner-card-head" style="margin-bottom:8px;">
-              <strong>${esc(selectedTermObj.label)} · GPA ${g.is4 ? selectedTermObj.gpa4.toFixed(2) : selectedTermObj.gpa10.toFixed(2)} (${selectedTermObj.termCredits} TC)</strong>
+              <strong>${esc(selectedTermObj.label)} · GPA kỳ ${g.is4 ? selectedTermObj.gpa4.toFixed(2) : selectedTermObj.gpa10.toFixed(2)} · Tích lũy ${g.is4 ? selectedTermObj.cumulativeGpa4.toFixed(2) : selectedTermObj.cumulativeGpa10.toFixed(2)} (${selectedTermObj.gpaCredits || selectedTermObj.termCredits} TC tính GPA)</strong>
               <button type="button" class="ghost-btn small-btn" id="btn-close-gpa-drawer">✕</button>
             </div>
             <div class="gpa-term-courses">
@@ -384,13 +630,13 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const termPath = document.getElementById('gpa-term-path');
     const simLink = document.getElementById('gpa-sim-link');
     if (areaPath && g.areaD) areaPath.setAttribute('d', g.areaD);
-    if (cumPath && g.cumLineD) cumPath.setAttribute('d', g.cumLineD);
     if (termPath && g.termLineD) termPath.setAttribute('d', g.termLineD);
+    if (cumPath && g.cumLineD) cumPath.setAttribute('d', g.cumLineD);
     if (simLink && g.lastReal && g.simPt) {
       simLink.setAttribute('x1', g.lastReal.x.toFixed(1));
-      simLink.setAttribute('y1', g.lastReal.yCum.toFixed(1));
+      simLink.setAttribute('y1', g.lastReal.yTerm.toFixed(1));
       simLink.setAttribute('x2', g.simPt.x.toFixed(1));
-      simLink.setAttribute('y2', g.simPt.yCum.toFixed(1));
+      simLink.setAttribute('y2', g.simPt.yTerm.toFixed(1));
     }
 
     for (const pt of g.mapped) {
@@ -402,15 +648,15 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       const hit = grp.querySelector('.gpa-hit-area');
       const node = grp.querySelector('.gpa-node');
       const halo = grp.querySelector('.gpa-node-halo');
-      const termDot = grp.querySelector('.gpa-term-dot');
+      const cumDot = grp.querySelector('.gpa-cum-dot');
       const lbl = grp.querySelector('.gpa-val-lbl');
-      if (hit) hit.setAttribute('cy', pt.yCum.toFixed(1));
-      if (node) node.setAttribute('cy', pt.yCum.toFixed(1));
-      if (halo) halo.setAttribute('cy', pt.yCum.toFixed(1));
-      if (termDot) termDot.setAttribute('cy', pt.yTerm.toFixed(1));
+      if (hit) hit.setAttribute('cy', pt.yTerm.toFixed(1));
+      if (node) node.setAttribute('cy', pt.yTerm.toFixed(1));
+      if (halo) halo.setAttribute('cy', pt.yTerm.toFixed(1));
+      if (cumDot) cumDot.setAttribute('cy', pt.yCum.toFixed(1));
       if (lbl) {
-        lbl.setAttribute('y', (pt.yCum - 11).toFixed(1));
-        lbl.textContent = pt.cumVal.toFixed(2);
+        lbl.setAttribute('y', (pt.yTerm - 11).toFixed(1));
+        lbl.textContent = pt.termVal.toFixed(2);
       }
     }
   }
@@ -421,8 +667,13 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const jsDay = new Date().getDay();
     const todayBkDay = jsDay === 0 ? 8 : jsDay + 1;
 
-    const periodsUsed = (timetable || []).flatMap((c) => [Number(c.startPeriod) || 2, Number(c.endPeriod) || 4]);
-    const minP = periodsUsed.length ? Math.max(1, Math.min(2, ...periodsUsed)) : 1;
+    const meta = getTimetableWeekMeta(timetable);
+    const shownSlots = meta.filteredSlots;
+    const isAllWeeks = meta.resolvedWeek === 'all';
+    const isCurrentWeek = !isAllWeeks && Number(meta.resolvedWeek) === meta.currentWeek;
+
+    const periodsUsed = shownSlots.flatMap((c) => [Number(c.startPeriod) || 2, Number(c.endPeriod) || 4]);
+    const minP = periodsUsed.length ? Math.max(1, Math.min(2, ...periodsUsed)) : 2;
     const maxP = periodsUsed.length ? Math.min(16, Math.max(12, ...periodsUsed)) : 12;
     const totalRows = maxP - minP + 1;
     const rowHeight = 42;
@@ -431,15 +682,24 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const nowHourFloat = now.getHours() + now.getMinutes() / 60;
     const startHour = 5 + minP;
     const endHour = 5 + maxP + 1;
-    const showNowLine = nowHourFloat >= startHour && nowHourFloat <= endHour && todayBkDay >= 2 && todayBkDay <= 7;
+    const showNowLine = (isCurrentWeek || isAllWeeks) && nowHourFloat >= startHour && nowHourFloat <= endHour && todayBkDay >= 2 && todayBkDay <= 7;
     const nowTopPx = (nowHourFloat - startHour) * rowHeight;
 
-    const selectedEvent = (timetable || []).find((c) => String(c.id || `${c.courseCode}-${c.day}-${c.startPeriod}`) === ui.selectedTtId) || null;
+    const selectedEvent = shownSlots.find((c) => String(c.id || `${c.courseCode}-${c.day}-${c.startPeriod}`) === ui.selectedTtId) || null;
+
+    const weekIdx = isAllWeeks ? -1 : meta.fullRange.indexOf(Number(meta.resolvedWeek));
+    const hasPrev = !isAllWeeks && weekIdx > 0;
+    const hasNext = !isAllWeeks && weekIdx >= 0 && weekIdx < meta.fullRange.length - 1;
+    const activeWeekHeaderLabel = isAllWeeks
+      ? `Tất cả các tuần (${shownSlots.length} buổi)`
+      : `Tuần ${meta.resolvedWeek} (${getIsoWeekDateRange(Number(meta.resolvedWeek), inferWeekYear(Number(meta.resolvedWeek), timetable)).startStr} – ${getIsoWeekDateRange(Number(meta.resolvedWeek), inferWeekYear(Number(meta.resolvedWeek), timetable)).endStr})`;
 
     return `
       <div class="planner-reveal-panel gcal-card">
         <div class="planner-card-head">
-          <h3>Lịch học tuần (${timetable.length} buổi)</h3>
+          <div>
+            <h3>Lịch học · ${esc(activeWeekHeaderLabel)}</h3>
+          </div>
           <div class="planner-btn-row">
             <div class="segmented-pill-group">
               <button type="button" class="seg-btn ${ui.timetableView === 'calendar' ? 'active' : ''} btn-tt-view" data-view="calendar">Lịch tuần</button>
@@ -450,73 +710,101 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
           </div>
         </div>
 
-        ${timetable.length === 0
+        ${meta.hasWeekData ? `
+          <div class="gcal-week-nav">
+            <div class="gcal-week-stepper">
+              <button type="button" class="ghost-btn small-btn" id="btn-tt-prev-week" ${hasPrev ? '' : 'disabled'} title="Tuần trước">‹</button>
+              <select id="tt-week-select" class="split-select">
+                ${meta.fullRange.map((w) => {
+                  const rng = getIsoWeekDateRange(w, inferWeekYear(w, timetable));
+                  const cnt = meta.validSlots.filter((s) => isSlotActiveInWeek(s, w)).length;
+                  const mark = w === meta.currentWeek ? ' ★' : '';
+                  return `<option value="${w}" ${!isAllWeeks && Number(meta.resolvedWeek) === w ? 'selected' : ''}>Tuần ${w} (${rng.startStr}–${rng.endStr}) · ${cnt} buổi${mark}</option>`;
+                }).join('')}
+                <option value="all" ${isAllWeeks ? 'selected' : ''}>Tất cả các tuần (${meta.validSlots.length} buổi)</option>
+              </select>
+              <button type="button" class="ghost-btn small-btn" id="btn-tt-next-week" ${hasNext ? '' : 'disabled'} title="Tuần sau">›</button>
+            </div>
+            <div class="planner-btn-row">
+              ${!isCurrentWeek && meta.fullRange.includes(meta.currentWeek)
+                ? `<button type="button" class="secondary-btn small-btn" id="btn-tt-today-week" data-week="${meta.currentWeek}">Tuần này (T${meta.currentWeek})</button>`
+                : ''}
+              <button type="button" class="ghost-btn small-btn ${isAllWeeks ? 'active-chip' : ''}" id="btn-tt-toggle-all">${isAllWeeks ? '✓ Đang xem tất cả' : 'Xem tất cả tuần'}</button>
+            </div>
+          </div>` : ''}
+
+        ${meta.validSlots.length === 0
           ? '<p class="muted">Chưa có TKB. Bấm <strong>Đọc TKB</strong> để mở trang Thông tin SV và đồng bộ.</p>'
-          : ui.timetableView === 'list'
-            ? `<div class="planner-list">${timetable.map((c) => `
-                <div class="planner-list-row">
-                  <div>
-                    <strong><span class="course-code-badge">${esc(c.courseCode)}</span> ${c.group ? `<span class="muted">(${esc(c.group)})</span>` : ''}</strong>
-                    <div class="muted">${esc(c.courseName || c.name || '')}</div>
-                  </div>
-                  <span class="planner-pill">Thứ ${c.day} · ${periodStartClock(c.startPeriod)}–${periodEndClock(c.endPeriod)}${c.room ? ` · ${esc(c.room)}` : ''}</span>
-                </div>`).join('')}</div>`
-            : `
-              <div class="gcal-wrap">
-                <div class="gcal-header-row">
-                  <div class="gcal-time-col-head">Giờ</div>
-                  ${days.map((d) => `<div class="gcal-day-head ${d === todayBkDay ? 'today' : ''}">${dayNames[d]}${d === todayBkDay ? ' · Hôm nay' : ''}</div>`).join('')}
-                </div>
-                <div class="gcal-body" style="height:${totalRows * rowHeight}px;">
-                  <div class="gcal-time-axis">
-                    ${Array.from({ length: totalRows }, (_, i) => minP + i).map((p) => `
-                      <div class="gcal-time-slot" style="height:${rowHeight}px;">
-                        <strong>${periodStartClock(p)}</strong>
-                        <span>T${p}</span>
-                      </div>`).join('')}
-                  </div>
-                  ${days.map((d) => {
-                    const dayEvents = timetable.filter((c) => Number(c.day) === d);
-                    return `
-                      <div class="gcal-day-col ${d === todayBkDay ? 'today' : ''}">
-                        ${Array.from({ length: totalRows }, (_, i) => `<div class="gcal-hour-cell" style="height:${rowHeight}px;"></div>`).join('')}
-                        ${showNowLine && d === todayBkDay ? `<div class="gcal-now-line" style="top:${nowTopPx.toFixed(1)}px;"><span class="gcal-now-dot"></span></div>` : ''}
-                        ${dayEvents.map((ev) => {
-                          const sP = Math.max(minP, Number(ev.startPeriod) || minP);
-                          const eP = Math.min(maxP, Math.max(sP, Number(ev.endPeriod) || sP));
-                          const topPx = (sP - minP) * rowHeight + 2;
-                          const heightPx = Math.max(rowHeight - 4, (eP - sP + 1) * rowHeight - 4);
-                          const clr = colorForCourse(ev.courseCode);
-                          const evId = String(ev.id || `${ev.courseCode}-${ev.day}-${ev.startPeriod}`);
-                          const isSel = ui.selectedTtId === evId;
-                          return `
-                            <button type="button" class="gcal-event ${isSel ? 'selected' : ''}" data-tt-id="${esc(evId)}" style="top:${topPx}px;height:${heightPx}px;background:${clr.bg};border-left:3px solid ${clr.border};color:${clr.text};">
-                              <div class="gcal-ev-top">
-                                <strong>${esc(ev.courseCode)}</strong>
-                                ${ev.room ? `<span class="gcal-ev-room">${esc(ev.room)}</span>` : ''}
-                              </div>
-                              <div class="gcal-ev-name">${esc(ev.courseName || ev.name || '')}</div>
-                              ${heightPx >= 60 ? `<div class="gcal-ev-meta">${periodStartClock(sP)}–${periodEndClock(eP)}${ev.group ? ` · ${esc(ev.group)}` : ''}</div>` : ''}
-                            </button>`;
-                        }).join('')}
-                      </div>`;
-                  }).join('')}
-                </div>
-              </div>
-              ${selectedEvent ? `
-                <div class="gcal-event-detail">
-                  <div>
-                    <strong>${esc(selectedEvent.courseCode)} — ${esc(selectedEvent.courseName || selectedEvent.name || '')}</strong>
-                    <div class="muted" style="margin-top:3px;">
-                      Thứ ${selectedEvent.day} · T${selectedEvent.startPeriod}–${selectedEvent.endPeriod} (${periodStartClock(selectedEvent.startPeriod)}–${periodEndClock(selectedEvent.endPeriod)})
-                      ${selectedEvent.group ? ` · ${esc(selectedEvent.group)}` : ''}
-                      ${selectedEvent.room ? ` · ${esc(selectedEvent.room)}` : ''}
-                      ${selectedEvent.lecturer ? ` · ${esc(selectedEvent.lecturer)}` : ''}
+          : shownSlots.length === 0
+            ? `<div class="gcal-empty-week">🎉 Tuần ${esc(meta.resolvedWeek)} không có lịch học. Bấm <strong>›</strong> để chuyển tuần kế tiếp hoặc chọn <strong>Xem tất cả tuần</strong>.</div>`
+            : ui.timetableView === 'list'
+              ? `<div class="clean-list">${shownSlots.map((c) => `
+                  <div class="clean-list-row">
+                    <div class="clean-list-main">
+                      <span class="code-mono">${esc(c.courseCode)}</span>
+                      <span>${esc(c.courseName || c.name || '')}${c.group ? ` <span class="muted">(${esc(c.group)})</span>` : ''}</span>
                     </div>
+                    <div class="clean-list-meta">
+                      <span class="clean-badge">Thứ ${c.day} · ${periodStartClock(c.startPeriod)}–${periodEndClock(c.endPeriod)}${c.room ? ` · ${esc(c.room)}` : ''}</span>
+                    </div>
+                  </div>`).join('')}</div>`
+              : `
+                <div class="gcal-wrap">
+                  <div class="gcal-header-row">
+                    <div class="gcal-time-col-head">Giờ</div>
+                    ${days.map((d) => `<div class="gcal-day-head ${(isCurrentWeek || isAllWeeks) && d === todayBkDay ? 'today' : ''}">${dayNames[d]}${(isCurrentWeek || isAllWeeks) && d === todayBkDay ? ' · Hôm nay' : ''}</div>`).join('')}
                   </div>
-                  <button type="button" class="ghost-btn small-btn" id="btn-close-tt-detail">✕</button>
-                </div>` : ''}
-            `}
+                  <div class="gcal-body" style="height:${totalRows * rowHeight}px;">
+                    <div class="gcal-time-axis">
+                      ${Array.from({ length: totalRows }, (_, i) => minP + i).map((p) => `
+                        <div class="gcal-time-slot" style="height:${rowHeight}px;">
+                          <strong>${periodStartClock(p)}</strong>
+                          <span>T${p}</span>
+                        </div>`).join('')}
+                    </div>
+                    ${days.map((d) => {
+                      const dayEvents = shownSlots.filter((c) => Number(c.day) === d);
+                      return `
+                        <div class="gcal-day-col ${(isCurrentWeek || isAllWeeks) && d === todayBkDay ? 'today' : ''}">
+                          ${Array.from({ length: totalRows }, (_, i) => `<div class="gcal-hour-cell" style="height:${rowHeight}px;"></div>`).join('')}
+                          ${showNowLine && d === todayBkDay ? `<div class="gcal-now-line" style="top:${nowTopPx.toFixed(1)}px;"><span class="gcal-now-dot"></span></div>` : ''}
+                          ${dayEvents.map((ev) => {
+                            const sP = Math.max(minP, Number(ev.startPeriod) || minP);
+                            const eP = Math.min(maxP, Math.max(sP, Number(ev.endPeriod) || sP));
+                            const topPx = (sP - minP) * rowHeight + 2;
+                            const heightPx = Math.max(rowHeight - 4, (eP - sP + 1) * rowHeight - 4);
+                            const clr = colorForCourse(ev.courseCode);
+                            const evId = String(ev.id || `${ev.courseCode}-${ev.day}-${ev.startPeriod}`);
+                            const isSel = ui.selectedTtId === evId;
+                            return `
+                              <button type="button" class="gcal-event ${isSel ? 'selected' : ''}" data-tt-id="${esc(evId)}" style="top:${topPx}px;height:${heightPx}px;background:${clr.bg};border-left:3px solid ${clr.border};color:${clr.text};">
+                                <div class="gcal-ev-top">
+                                  <strong>${esc(ev.courseCode)}</strong>
+                                  ${ev.room ? `<span class="gcal-ev-room">${esc(ev.room)}</span>` : ''}
+                                </div>
+                                <div class="gcal-ev-name">${esc(ev.courseName || ev.name || '')}</div>
+                                ${heightPx >= 60 ? `<div class="gcal-ev-meta">${periodStartClock(sP)}–${periodEndClock(eP)}${ev.group ? ` · ${esc(ev.group)}` : ''}</div>` : ''}
+                              </button>`;
+                          }).join('')}
+                        </div>`;
+                    }).join('')}
+                  </div>
+                </div>
+                ${selectedEvent ? `
+                  <div class="gcal-event-detail">
+                    <div>
+                      <strong>${esc(selectedEvent.courseCode)} — ${esc(selectedEvent.courseName || selectedEvent.name || '')}</strong>
+                      <div class="muted" style="margin-top:3px;">
+                        Thứ ${selectedEvent.day} · T${selectedEvent.startPeriod}–${selectedEvent.endPeriod} (${periodStartClock(selectedEvent.startPeriod)}–${periodEndClock(selectedEvent.endPeriod)})
+                        ${selectedEvent.group ? ` · ${esc(selectedEvent.group)}` : ''}
+                        ${selectedEvent.room ? ` · ${esc(selectedEvent.room)}` : ''}
+                        ${selectedEvent.lecturer ? ` · ${esc(selectedEvent.lecturer)}` : ''}
+                        ${Array.isArray(selectedEvent.weeks) && selectedEvent.weeks.length ? ` · Tuần: ${esc(formatWeeksCompact(selectedEvent.weeks))}` : ''}
+                      </div>
+                    </div>
+                    <button type="button" class="ghost-btn small-btn" id="btn-close-tt-detail">✕</button>
+                  </div>` : ''}
+              `}
       </div>
     `;
   }
@@ -576,9 +864,11 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const shownDeadlines = (ui.deadlineFilter === 'past' ? pastDeadlines : upcomingDeadlines).slice(0, 10);
 
     const timetable = state.timetable || [];
+    const weekMeta = getTimetableWeekMeta(timetable);
     const jsDay = new Date().getDay();
     const todayBkDay = jsDay === 0 ? 8 : jsDay + 1;
-    const todayClasses = timetable.filter((c) => Number(c.day) === todayBkDay);
+    const todayClasses = weekMeta.validSlots.filter((c) => Number(c.day) === todayBkDay && isSlotActiveInWeek(c, weekMeta.currentWeek));
+    const thisWeekClasses = weekMeta.filteredSlots;
     const bottlenecks = progress.bottleneckCourses || [];
     const retakeSet = new Set(rules.retakeCodes || []);
 
@@ -630,34 +920,34 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     dom.content.innerHTML = `
       <div class="planner-kpi-strip">
         <button type="button" class="kpi-tile ${ui.overviewPanel === 'insights' ? 'active' : ''}" data-open-panel="insights">
-          <div class="kpi-top">
+          <div class="kpi-tile-head">
             <span class="kpi-label">Tiến độ</span>
-            <span class="kpi-hint">${ui.overviewPanel === 'insights' ? 'Thu gọn' : 'Chi tiết ›'}</span>
+            <span class="kpi-chevron">▾</span>
           </div>
           <strong class="kpi-val">${progress.completedCredits || 0} <small>/ ${progress.totalRequired || 132} TC</small></strong>
           <div class="kpi-bar"><span style="width:${pct}%"></span></div>
         </button>
 
         <button type="button" class="kpi-tile ${ui.overviewPanel === 'gpa' ? 'active' : ''}" data-open-panel="gpa">
-          <div class="kpi-top">
+          <div class="kpi-tile-head">
             <span class="kpi-label">GPA tích lũy</span>
-            <span class="kpi-hint">${ui.overviewPanel === 'gpa' ? 'Thu gọn' : 'Biểu đồ ›'}</span>
+            <span class="kpi-chevron">▾</span>
           </div>
           <strong class="kpi-val">${progress.gpa4 != null ? Number(progress.gpa4).toFixed(2) : '—'} <small>/ 4.0</small></strong>
           <span class="kpi-sub">Hệ 10: ${progress.gpa10 != null ? Number(progress.gpa10).toFixed(2) : '—'}</span>
         </button>
 
         <button type="button" class="kpi-tile ${ui.overviewPanel === 'timetable' ? 'active' : ''}" data-open-panel="timetable">
-          <div class="kpi-top">
+          <div class="kpi-tile-head">
             <span class="kpi-label">Lịch học</span>
-            <span class="kpi-hint">${ui.overviewPanel === 'timetable' ? 'Thu gọn' : 'Lịch tuần ›'}</span>
+            <span class="kpi-chevron">▾</span>
           </div>
-          <strong class="kpi-val">${todayClasses.length > 0 ? `${todayClasses.length} buổi` : `${timetable.length} buổi`}</strong>
-          <span class="kpi-sub">${todayClasses.length > 0 ? 'Hôm nay' : 'Trong tuần này'}</span>
+          <strong class="kpi-val">${todayClasses.length > 0 ? `${todayClasses.length} buổi` : `${thisWeekClasses.length} buổi`}</strong>
+          <span class="kpi-sub">${todayClasses.length > 0 ? `Hôm nay (Tuần ${weekMeta.currentWeek})` : (weekMeta.resolvedWeek === 'all' ? 'Tất cả tuần' : `Tuần ${weekMeta.resolvedWeek}`)}</span>
         </button>
 
         <div class="kpi-tile static">
-          <div class="kpi-top">
+          <div class="kpi-tile-head">
             <span class="kpi-label">Deadline</span>
           </div>
           <strong class="kpi-val">${upcomingDeadlines.length}</strong>
@@ -665,10 +955,12 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         </div>
       </div>
 
+      ${renderTodayClassesStrip(timetable)}
+
       ${expandedHtml}
 
       <div class="planner-section-clean">
-        <div class="planner-card-head">
+        <div class="planner-section-head">
           <h3>Deadline sắp tới</h3>
           <div class="planner-btn-row">
             <div class="segmented-pill-group">
@@ -679,23 +971,37 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
           </div>
         </div>
         ${shownDeadlines.length === 0
-          ? `<p class="muted" style="padding:12px 0;">${ui.deadlineFilter === 'past' ? 'Không có bài quá hạn.' : 'Không có deadline sắp tới.'}</p>`
+          ? `<div class="clean-empty">${ui.deadlineFilter === 'past' ? 'Không có bài quá hạn.' : 'Không có deadline sắp tới.'}</div>`
           : `<div class="clean-list">${shownDeadlines.map((d) => {
               const validCode = isValidHcmutCode(d.courseCode) ? d.courseCode : '';
               const subLabel = [d.courseName && d.courseName !== d.title ? d.courseName : '', formatDateShort(d.dueAt)].filter(Boolean).join(' · ');
               const diffHrs = d.dueAt ? (new Date(d.dueAt).getTime() - nowMs) / 3600000 : -1;
-              const pillCls = diffHrs < 0 ? 'clean-badge past' : (diffHrs <= 24 ? 'clean-badge urgent' : 'clean-badge');
+              const pillCls = diffHrs < 0 ? 'clean-badge danger' : (diffHrs <= 24 ? 'clean-badge warn' : 'clean-badge');
               return `
                 <div class="clean-list-row">
                   <div class="clean-list-main">
-                    <strong>${validCode ? `<span class="code-mono">${esc(validCode)}</span> ` : ''}${esc(d.title)}</strong>
-                    <span class="muted">${esc(subLabel)}</span>
+                    ${validCode ? `<span class="code-mono">${esc(validCode)}</span>` : ''}
+                    <span><strong>${esc(d.title)}</strong>${subLabel ? ` <span class="muted">· ${esc(subLabel)}</span>` : ''}</span>
                   </div>
-                  <span class="${pillCls}">${daysLeftLabel(d.dueAt)}</span>
+                  <div class="clean-list-meta">
+                    <span class="${pillCls}">${daysLeftLabel(d.dueAt)}</span>
+                  </div>
                 </div>`;
             }).join('')}</div>`}
       </div>
     `;
+
+    // Today strip opens Timetable directly
+    const todayBtn = document.getElementById('btn-today-open-tt');
+    if (todayBtn) {
+      todayBtn.addEventListener('click', () => {
+        ui.overviewPanel = ui.overviewPanel === 'timetable' ? '' : 'timetable';
+        if (ui.overviewPanel === 'timetable' && weekMeta.fullRange.includes(weekMeta.currentWeek)) {
+          ui.selectedWeek = weekMeta.currentWeek;
+        }
+        renderOverview();
+      });
+    }
 
     // KPI Tile expand/collapse toggle
     dom.content.querySelectorAll('.kpi-tile[data-open-panel]').forEach((tile) => {
@@ -713,13 +1019,41 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       });
     });
 
-    // GPA Chart listeners (with live in-place smooth motion!)
+    // GPA Chart listeners (per-term curve + cumulative toggle + live smooth slider!)
+    const btnToggleCum = document.getElementById('btn-gpa-toggle-cum');
+    if (btnToggleCum) {
+      btnToggleCum.addEventListener('click', () => {
+        ui.gpaShowCumulative = !ui.gpaShowCumulative;
+        renderOverview();
+      });
+    }
+
     dom.content.querySelectorAll('.btn-gpa-scale').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextScale = btn.dataset.scale;
         if (nextScale !== ui.gpaScale) {
           ui.gpaScale = nextScale;
           ui.gpaSimGrade = nextScale === '4' ? 3.7 : 8.5;
+          renderOverview();
+        }
+      });
+    });
+
+    const btnTermEditor = document.getElementById('btn-toggle-term-editor');
+    if (btnTermEditor) {
+      btnTermEditor.addEventListener('click', () => {
+        ui.gpaShowTermEditor = !ui.gpaShowTermEditor;
+        renderOverview();
+      });
+    }
+
+    dom.content.querySelectorAll('.sel-assign-course-sem').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        if (!sel.value) return;
+        const res = await window.mybk.plannerUpdateCourse(sel.dataset.code, { semesterTaken: sel.value });
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast(`Đã gán ${sel.dataset.code} vào ${sel.value}`, 'success');
           renderOverview();
         }
       });
@@ -736,11 +1070,11 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         }
         if (!tooltip) return;
         const { label, term, cum, tc } = el.dataset;
-        tooltip.innerHTML = `<strong>${esc(label)}</strong> · Tích lũy <strong>${esc(cum)}</strong> · Kỳ <strong>${esc(term)}</strong> (${esc(tc)} TC)`;
+        tooltip.innerHTML = `<strong>${esc(label)}</strong> · GPA kỳ <strong>${esc(term)}</strong> · Tích lũy <strong>${esc(cum)}</strong> (${esc(tc)} TC)`;
         tooltip.classList.remove('hidden');
         const rect = el.closest('.gpa-svg-wrap').getBoundingClientRect();
-        const x = Math.max(8, Math.min(rect.width - 250, e.clientX - rect.left - 90));
-        const y = Math.max(6, e.clientY - rect.top - 40);
+        const x = Math.max(8, Math.min(rect.width - 260, e.clientX - rect.left - 90));
+        const y = Math.max(6, e.clientY - rect.top - 42);
         tooltip.style.transform = `translate3d(${x}px, ${y}px, 0)`;
       });
       el.addEventListener('mouseleave', () => {
@@ -777,7 +1111,60 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       });
     }
 
-    // Timetable listeners
+    // Weekly Timetable navigation listeners
+    const weekSelect = document.getElementById('tt-week-select');
+    if (weekSelect) {
+      weekSelect.addEventListener('change', () => {
+        ui.selectedWeek = weekSelect.value === 'all' ? 'all' : Number(weekSelect.value);
+        ui.selectedTtId = '';
+        renderOverview();
+      });
+    }
+    const prevWeekBtn = document.getElementById('btn-tt-prev-week');
+    if (prevWeekBtn) {
+      prevWeekBtn.addEventListener('click', () => {
+        const idx = weekMeta.fullRange.indexOf(Number(weekMeta.resolvedWeek));
+        if (idx > 0) {
+          ui.selectedWeek = weekMeta.fullRange[idx - 1];
+          ui.selectedTtId = '';
+          renderOverview();
+        }
+      });
+    }
+    const nextWeekBtn = document.getElementById('btn-tt-next-week');
+    if (nextWeekBtn) {
+      nextWeekBtn.addEventListener('click', () => {
+        const idx = weekMeta.fullRange.indexOf(Number(weekMeta.resolvedWeek));
+        if (idx >= 0 && idx < weekMeta.fullRange.length - 1) {
+          ui.selectedWeek = weekMeta.fullRange[idx + 1];
+          ui.selectedTtId = '';
+          renderOverview();
+        }
+      });
+    }
+    const todayWeekBtn = document.getElementById('btn-tt-today-week');
+    if (todayWeekBtn) {
+      todayWeekBtn.addEventListener('click', () => {
+        ui.selectedWeek = Number(todayWeekBtn.dataset.week);
+        ui.selectedTtId = '';
+        renderOverview();
+      });
+    }
+    const toggleAllBtn = document.getElementById('btn-tt-toggle-all');
+    if (toggleAllBtn) {
+      toggleAllBtn.addEventListener('click', () => {
+        if (weekMeta.resolvedWeek === 'all') {
+          ui.selectedWeek = weekMeta.fullRange.includes(weekMeta.currentWeek)
+            ? weekMeta.currentWeek
+            : (weekMeta.activeWeeks[0] || 'all');
+        } else {
+          ui.selectedWeek = 'all';
+        }
+        ui.selectedTtId = '';
+        renderOverview();
+      });
+    }
+
     dom.content.querySelectorAll('.btn-tt-view').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.timetableView = btn.dataset.view;
@@ -1165,8 +1552,14 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     if (!startSemOptions.includes(startSem)) startSemOptions.unshift(startSem);
 
     const existingIds = new Set((plan.semesters || []).map((s) => String(s.id || s.semester).slice(0, 5).toUpperCase()));
-    const summerChoices = ['HK253', 'HK263', 'HK273', 'HK283', 'HK293', 'HK303'];
-    const nextSuggestedSummer = summerChoices.find((id) => !existingIds.has(id)) || 'HK263';
+    const allMainChoices = [];
+    const allSummerChoices = [];
+    for (let y = 25; y <= 31; y += 1) {
+      allMainChoices.push(`HK${y}1`, `HK${y}2`);
+      allSummerChoices.push(`HK${y}3`);
+    }
+    const availMain = allMainChoices.filter((id) => !existingIds.has(id));
+    const availSummer = allSummerChoices.filter((id) => !existingIds.has(id));
     const totalPlannedTc = (plan.semesters || []).reduce((s, x) => s + (x.totalCredits || 0), 0);
 
     const renderElectiveGroup = (grp) => {
@@ -1257,10 +1650,15 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
               <span class="muted">TC</span>
             </label>
             <div class="planner-btn-row">
-              <select id="add-summer-select" class="split-select">
-                ${summerChoices.map((s) => `<option value="${s} (Hè)" ${s === nextSuggestedSummer ? 'selected' : ''}>☀️ ${s} (Hè)</option>`).join('')}
+              <select id="add-extra-sem-select" class="split-select">
+                <optgroup label="Học kỳ chính">
+                  ${availMain.map((s) => `<option value="${s}">📘 ${s}</option>`).join('')}
+                </optgroup>
+                <optgroup label="Học kỳ Hè">
+                  ${availSummer.map((s) => `<option value="${s} (Hè)">☀️ ${s} (Hè)</option>`).join('')}
+                </optgroup>
               </select>
-              <button type="button" id="btn-add-summer-term" class="secondary-btn small-btn">+ Thêm kỳ</button>
+              <button type="button" id="btn-add-extra-term" class="secondary-btn small-btn">+ Thêm học kỳ</button>
             </div>
           </div>
 
@@ -1328,7 +1726,19 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         <div class="planner-btn-row">
           <button type="button" class="secondary-btn small-btn btn-roadmap-drawer ${ui.roadmapDrawer === 'settings' ? 'active' : ''}" data-drawer="settings">⚙️ Tùy chỉnh</button>
           <button type="button" class="secondary-btn small-btn btn-roadmap-drawer ${ui.roadmapDrawer === 'dock' ? 'active' : ''}" data-drawer="dock">📦 Kho môn${dockComp.length ? ` (${dockComp.length})` : ''}</button>
-          <button type="button" id="btn-quick-add-summer" class="ghost-btn small-btn" data-summer="${esc(nextSuggestedSummer)} (Hè)" title="Thêm nhanh ${esc(nextSuggestedSummer)} (Hè)">+ ☀️ ${esc(nextSuggestedSummer)}</button>
+          <div class="roadmap-add-sem-menu-wrap" id="roadmap-add-sem-wrap">
+            <button type="button" id="btn-roadmap-add-sem-trigger" class="secondary-btn small-btn">+ Thêm học kỳ ▾</button>
+            <div class="roadmap-add-sem-popover" id="roadmap-add-sem-popover">
+              <div class="add-sem-group-label">Học kỳ chính</div>
+              <div class="add-sem-grid">
+                ${availMain.slice(0, 8).map((s) => `<button type="button" class="add-sem-opt-btn" data-add-sem="${esc(s)}">${esc(s)}</button>`).join('')}
+              </div>
+              <div class="add-sem-group-label" style="margin-top:8px;">Học kỳ Hè</div>
+              <div class="add-sem-grid">
+                ${availSummer.slice(0, 6).map((s) => `<button type="button" class="add-sem-opt-btn summer" data-add-sem="${esc(s)} (Hè)">☀️ ${esc(s)}</button>`).join('')}
+              </div>
+            </div>
+          </div>
           <button type="button" id="btn-gen-roadmap" class="primary-btn small-btn">✨ AI</button>
         </div>
       </div>
@@ -1431,6 +1841,16 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       }
     };
 
+    const addSemesterByLabel = async (semLbl) => {
+      if (!semLbl) return;
+      const res = await window.mybk.plannerUpdateRoadmapRules({ addExtraSemester: semLbl });
+      if (res && res.ok) {
+        ui.data = res.data;
+        showToast(`Đã thêm học kỳ ${semLbl}`, 'success');
+        renderRoadmap();
+      }
+    };
+
     dom.content.querySelectorAll('.btn-roadmap-drawer').forEach((btn) => {
       btn.addEventListener('click', () => {
         const d = btn.dataset.drawer;
@@ -1469,16 +1889,28 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       });
     });
 
-    const quickSummerBtn = document.getElementById('btn-quick-add-summer');
-    if (quickSummerBtn) {
-      quickSummerBtn.addEventListener('click', async () => {
-        const summerLbl = quickSummerBtn.dataset.summer;
-        const res = await window.mybk.plannerUpdateRoadmapRules({ addExtraSemester: summerLbl });
-        if (res && res.ok) {
-          ui.data = res.data;
-          showToast(`Đã thêm ${summerLbl}`, 'success');
-          renderRoadmap();
+    const addSemWrap = document.getElementById('roadmap-add-sem-wrap');
+    const addSemTrigger = document.getElementById('btn-roadmap-add-sem-trigger');
+    if (addSemWrap && addSemTrigger) {
+      addSemTrigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const willOpen = !addSemWrap.classList.contains('open');
+        addSemWrap.classList.toggle('open', willOpen);
+        if (willOpen) {
+          const onOutside = (ev) => {
+            if (!addSemWrap.contains(ev.target)) {
+              addSemWrap.classList.remove('open');
+              document.removeEventListener('click', onOutside);
+            }
+          };
+          setTimeout(() => document.addEventListener('click', onOutside), 0);
         }
+      });
+      dom.content.querySelectorAll('.add-sem-opt-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          addSemWrap.classList.remove('open');
+          addSemesterByLabel(btn.dataset.addSem);
+        });
       });
     }
 
@@ -1494,16 +1926,11 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       });
     }
 
-    const addSummerBtn = document.getElementById('btn-add-summer-term');
-    if (addSummerBtn) {
-      addSummerBtn.addEventListener('click', async () => {
-        const summerLbl = document.getElementById('add-summer-select').value;
-        const res = await window.mybk.plannerUpdateRoadmapRules({ addExtraSemester: summerLbl });
-        if (res && res.ok) {
-          ui.data = res.data;
-          showToast(`Đã thêm ${summerLbl}`, 'success');
-          renderRoadmap();
-        }
+    const addExtraBtn = document.getElementById('btn-add-extra-term');
+    if (addExtraBtn) {
+      addExtraBtn.addEventListener('click', () => {
+        const sel = document.getElementById('add-extra-sem-select');
+        if (sel && sel.value) addSemesterByLabel(sel.value);
       });
     }
 

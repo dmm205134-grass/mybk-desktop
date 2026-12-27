@@ -208,3 +208,76 @@ test('buildPersonalizedRoadmap supports 3 modes (ai/curriculum/manual), startSem
   assert.equal(currPlan.mode, 'curriculum');
   assert.ok(currPlan.dockCompulsory.some((c) => c.code === 'SP1031'), 'Unscheduled course must move to Dock');
 });
+
+test('v4.5.0: reads semesterTaken + 5-digit/Vietnamese semesters, excludes PE/MI/SA/SK from GPA, parses HCMUT pipe weeks, and supports adding main semesters in manual mode', () => {
+  const { parseValidHcmutSemester, isNonGpaCourse } = require('../src/main/learning-profile');
+  const { parseWeeks, normalizeStInfoPayload } = require('../src/main/portal-sync');
+
+  // 1. 5-digit & Vietnamese semester strings
+  assert.equal(parseValidHcmutSemester('20261').id, 'HK261');
+  assert.equal(parseValidHcmutSemester('Học kỳ 1 năm học 2024 - 2025').id, 'HK241');
+  assert.equal(parseValidHcmutSemester('Học kỳ hè năm học 2024-2025').id, 'HK243');
+  assert.equal(parseValidHcmutSemester('Học kỳ 2 (2025-2026)').id, 'HK252');
+
+  // 2. Non-GPA course exclusion (even unknown PE codes with credits > 0)
+  assert.equal(isNonGpaCourse('PE1009', { credits: 1 }), true);
+  assert.equal(isNonGpaCourse('PE2099', { credits: 2 }), true);
+  assert.equal(isNonGpaCourse('MI1003', { credits: 4 }), true);
+  assert.equal(isNonGpaCourse('SA0002', { credits: 0 }), true);
+  assert.equal(isNonGpaCourse('SK2001', { credits: 0 }), true);
+  assert.equal(isNonGpaCourse('EE2033', { credits: 3 }), false);
+
+  // 3. Per-semester GPA splits cleanly using semesterTaken AND completely ignores PE/MI/SA/SK
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-v45-'));
+  const store = createAcademicStore(path.join(tmpDir, 'db.json'));
+  store.mergeSyncedData('stinfo', {
+    courses: [
+      { code: 'MT1003', name: 'Giải tích 1', credits: 4, status: 'completed', grade10: 9.0, grade4: 4.0, letter: 'A', semesterTaken: '20241' },
+      { code: 'PE1009', name: 'Bóng đá 1', credits: 1, status: 'completed', grade10: 5.0, grade4: 1.5, letter: 'D+', semesterTaken: '20241' },
+      { code: 'PE2099', name: 'Thể dục tự chọn', credits: 2, status: 'completed', grade10: 5.0, grade4: 1.5, letter: 'D+', semesterTaken: '20242' },
+      { code: 'PH1003', name: 'Vật lý 1', credits: 4, status: 'completed', grade10: 7.5, grade4: 3.0, letter: 'B', semesterTaken: 'Học kỳ 2 năm học 2024 - 2025' },
+      { code: 'EE2033', name: 'Giải tích mạch', credits: 3, status: 'completed', grade10: 8.2, grade4: 3.5, letter: 'B+', semesterTaken: '20251' },
+    ],
+  });
+  const progress = store.computeProgressSummary();
+  // GPA must exclude PE1009 & PE2099: (4*4 + 4*3 + 3*3.5) / 11 = 38.5 / 11 = 3.50
+  assert.equal(progress.gpa4, 3.5);
+
+  const analysis = analyzeLearningStyle(store.getState());
+  assert.equal(analysis.gpaHistory.length, 3, 'Must split into 3 individual semesters HK241, HK242, HK251');
+  assert.deepEqual(analysis.gpaHistory.map((h) => h.semester), ['HK241', 'HK242', 'HK251']);
+  assert.equal(analysis.gpaHistory[0].gpa4, 4.0, 'HK241 GPA must ignore PE1009');
+  assert.equal(analysis.gpaHistory[1].gpa4, 3.0, 'HK242 GPA must ignore PE2099');
+  assert.equal(analysis.gpaHistory[2].gpa4, 3.5);
+  assert.equal(analysis.retakeCandidates.some((c) => c.code.startsWith('PE')), false, 'PE must never appear in retake suggestions');
+
+  // 4. Pipe-separated HCMUT weeks from real StInfo timetable
+  assert.deepEqual(parseWeeks('35|36|37|38|39|--|--|--|43|44|45|46|47|48|49|50|'), [35, 36, 37, 38, 39, 43, 44, 45, 46, 47, 48, 49, 50]);
+  assert.deepEqual(parseWeeks('--|--|--|38|--|40|--|--|--|44|--|46|--|48|-|50|'), [38, 40, 44, 46, 48, 50]);
+  assert.deepEqual(parseWeeks('--|--|37|'), [37]);
+
+  const normalized = normalizeStInfoPayload({
+    rawTimetableRows: [
+      { code: 'EE2082', name: 'Ngôn ngữ lập trình', group: 'CC05', day: '4', periods: '2 - 6', room: 'B1-114', campus: 'BK-CS1', weeks: '--|--|--|38|--|40|--|--|--|44|--|46|--|48|-|50|', semester: '20261' },
+      { code: 'SP1033', name: 'Kinh tế Chính trị', group: 'CC01', day: '7', periods: '2 - 3', room: 'B4-305', campus: 'BK-CS1', weeks: '--|--|37|', semester: '20261' },
+    ],
+  });
+  assert.equal(normalized.timetable.length, 2);
+  assert.equal(normalized.timetable[0].semester, 'HK261');
+  assert.deepEqual(normalized.timetable[0].weeks, [38, 40, 44, 46, 48, 50]);
+  assert.deepEqual(normalized.timetable[1].weeks, [37]);
+
+  // 5. Manual mode supports adding main semesters (e.g. HK291, HK292) alongside summer semesters in chronological order
+  const manualWithMain = buildPersonalizedRoadmap({
+    learningProfile: { roadmapMode: 'manual', startSemester: 'HK252' },
+    customRoadmapRules: {
+      extraSemesters: ['HK291', 'HK263 (Hè)', 'HK292'],
+    },
+  });
+  const ids = manualWithMain.semesters.map((s) => s.id);
+  assert.ok(ids.includes('HK291') && ids.includes('HK292') && ids.includes('HK263'), 'Must include added main & summer semesters');
+  assert.ok(ids.indexOf('HK263') < ids.indexOf('HK291') && ids.indexOf('HK291') < ids.indexOf('HK292'), 'Must be sorted chronologically');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+

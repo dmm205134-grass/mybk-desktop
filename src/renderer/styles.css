@@ -5220,3 +5220,285 @@ html[data-theme="light"] .btn-roadmap-drawer.active {
   background: rgba(59, 130, 246, 0.12);
 }
 
+/* =====================================================================
+   v4.5.0 — Weekly Calendar Nav, Today Strip, Degree Targets & + Thêm học kỳ
+   ===================================================================== */
+.today-strip-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: var(--glass-card-bg);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, background 0.18s ease;
+}
+
+.today-strip-btn:hover {
+  transform: translateY(-1px);
+  border-color: rgba(96, 165, 250, 0.4);
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.today-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.today-pill.live {
+  background: rgba(16, 185, 129, 0.18);
+  color: #34d399;
+}
+
+.today-pill.upcoming {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+}
+
+.today-pill.done,
+.today-pill.rest {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
+}
+
+.today-main {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-action {
+  font-size: 12px;
+  color: #60a5fa;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+/* Weekly Calendar Stepper */
+.gcal-week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.gcal-week-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gcal-week-stepper .ghost-btn {
+  min-width: 30px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.gcal-empty-week {
+  padding: 28px 16px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed rgba(148, 163, 184, 0.22);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* Active toggle chip */
+.active-chip {
+  border-color: rgba(96, 165, 250, 0.5) !important;
+  background: rgba(59, 130, 246, 0.14) !important;
+  color: #93c5fd !important;
+}
+
+/* Degree Classification Target Bar */
+.degree-target-bar {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.24);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.degree-rank-tag {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.degree-rank-tag strong {
+  color: var(--text-primary);
+}
+
+.degree-pills-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.degree-pill {
+  font-size: 11.5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-primary);
+}
+
+.degree-pill.met {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.degree-pill.hard {
+  opacity: 0.6;
+}
+
+/* Unassigned GPA Courses Quick Term Editor */
+.gpa-unassigned-bar {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+}
+
+.gpa-term-editor-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 6px;
+}
+
+.gpa-term-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.32);
+  font-size: 12px;
+}
+
+.gpa-term-editor-row .split-select {
+  height: 26px;
+  font-size: 11.5px;
+  margin-left: auto;
+}
+
+/* Unified + Thêm học kỳ Popover on Roadmap Toolbar */
+.roadmap-add-sem-menu-wrap {
+  position: relative;
+}
+
+.roadmap-add-sem-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 264px;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.96);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-6px) scale(0.97);
+  transform-origin: top right;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 55;
+}
+
+.roadmap-add-sem-menu-wrap.open .roadmap-add-sem-popover {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.add-sem-group-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.add-sem-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.add-sem-opt-btn {
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.add-sem-opt-btn:hover {
+  background: rgba(59, 130, 246, 0.2);
+  border-color: rgba(96, 165, 250, 0.5);
+  transform: translateY(-1px);
+}
+
+.add-sem-opt-btn.summer:hover {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+/* Light Theme v4.5.0 Refinements */
+html[data-theme="light"] .today-strip-btn,
+html[data-theme="light"] .degree-target-bar {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+html[data-theme="light"] .today-pill.live {
+  color: #047857;
+}
+
+html[data-theme="light"] .today-pill.upcoming {
+  color: #1d4ed8;
+}
+
+html[data-theme="light"] .degree-pill.met {
+  color: #047857;
+}
+
+html[data-theme="light"] .active-chip {
+  color: #1d4ed8 !important;
+}
+
+html[data-theme="light"] .roadmap-add-sem-popover {
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme="light"] .gpa-term-editor-row {
+  background: rgba(255, 255, 255, 0.75);
+}
+
+

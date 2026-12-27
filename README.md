@@ -67,3 +67,10 @@
   - **📈 Biểu đồ đường cong GPA có hiệu ứng mượt**: Nâng cấp biểu đồ GPA tích lũy thành **đường cong Cubic Bézier + vùng gradient** có hiệu ứng tự vẽ khi mở và chuyển động mượt tại chỗ (không giật nháy) khi kéo thanh mô phỏng điểm hoặc đổi hệ 4.0 / 10.0.
   - **🗺️ Lộ trình tập trung hoàn toàn vào các học kỳ**: Thu gọn bảng **⚙️ Tùy chỉnh** (phong cách học + thêm môn ngoài khung) và **📦 Kho môn & Tự chọn CTĐT** vào ngăn kéo ẩn/hiện trên thanh công cụ gọn gàng (tự động mở Kho môn khi chuyển sang chế độ `Tự kéo-thả`).
 
+## Tính năng mới trong v4.5.0
+- **📅 Thời khóa biểu chuẩn theo từng tuần học của Bách Khoa (Tuần 35..50)**: Tự đọc chuẩn cột `HỌC KỲ` (`20261`) và `TUẦN HỌC` dạng phân tách `|` (kể cả môn thí nghiệm tuần chẵn/lẻ hay học bù 1 tuần duy nhất), mặc định mở đúng tuần hiện tại kèm thanh chuyển `< Tuần trước | Tuần XX (dd/MM–dd/MM) | Tuần sau >` và nút `Xem tất cả tuần`.
+- **☀️ Thanh "Hôm nay học gì" cực gọn trên Tổng quan**: Tự đối chiếu đúng tuần học hiện tại để báo môn đang học / đếm ngược tới tiết tiếp theo cùng phòng học (hoặc báo hôm nay được nghỉ).
+- **📈 Biểu đồ GPA theo từng học kỳ chuẩn xác & bỏ hoàn toàn môn Thể dục (`PE*`) / Quốc phòng (`MI*`) / `SA*` / `SK*`**: Sửa triệt để lỗi gộp điểm 1 điểm do `semesterTaken` & mã kỳ 5 chữ số (`20241`/`20252`) / tiêu đề thẻ học kỳ MyBK; đường cong chính hiển thị **GPA từng học kỳ**, kèm công tắc bật/tắt đường tích lũy, **Mục tiêu xếp loại bằng (Khá / Giỏi 3.2 / Xuất sắc 3.6)** và công cụ **Gán học kỳ nhanh** nếu dữ liệu cũ thiếu mã kỳ.
+- **➕ Thêm được cả Học kỳ chính & Học kỳ Hè trong Lộ trình**: Nút **`+ Thêm học kỳ ▾`** ngay trên thanh Lộ trình cho phép thêm bất kỳ kỳ chính (`HK261`, `HK262`, `HK281`, `HK291`...) hay kỳ Hè (`HK263 (Hè)`...) trong chế độ Tự kéo-thả cũng như AI/CTĐT mẫu, tự sắp xếp đúng thứ tự thời gian.
+
+

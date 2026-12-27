@@ -74,6 +74,16 @@ function clampInt(val, min, max, fallback) {
  * Strictly parses a valid HCMUT semester tag (2020–2035, term 1/2/3).
  * Returns { year: 25, term: 2, id: 'HK252', label: 'HK252' | 'HK253 (Hè)', sortKey: 252, isSummer: false } or null.
  */
+function isNonGpaCourse(code, courseObj) {
+  const norm = normalizeCode(code || (courseObj && courseObj.code));
+  if (!norm) return true;
+  if (/^(PE|MI|SA|SK)\d/i.test(norm)) return true;
+  const cat = getCourseByCode(norm);
+  if (cat && (cat.category === 'non_credit' || Number(cat.credits || 0) <= 0)) return true;
+  if (courseObj && Number(courseObj.credits || 0) <= 0) return true;
+  return false;
+}
+
 function parseValidHcmutSemester(raw) {
   const s = String(raw || '').trim().toUpperCase();
   if (!s) return null;
@@ -81,7 +91,7 @@ function parseValidHcmutSemester(raw) {
   let year = null;
   let term = null;
 
-  // Match explicit HK252, HK253 (Hè), 252, 20252
+  // Match explicit HK252, HK253 (Hè), 252, 20252, or Vietnamese "Học kỳ 1 năm học 2024 - 2025"
   const mHk = s.match(/\bHK\s*(2\d|3[0-5])([123])\b/);
   if (mHk) {
     year = Number(mHk[1]);
@@ -96,6 +106,19 @@ function parseValidHcmutSemester(raw) {
       if (mFull) {
         year = Number(mFull[1]) - 2000;
         term = Number(mFull[2]);
+      } else {
+        const folded = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const mVn = folded.match(/(?:HOC\s*KY|HK)\s*([123]|HE|SUMMER)\s*(?:NAM\s*HOC\s*)?[-/(\s]*(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\)?/);
+        if (mVn) {
+          year = Number(mVn[2]) - 2000;
+          term = (mVn[1] === 'HE' || mVn[1] === 'SUMMER') ? 3 : Number(mVn[1]);
+        } else {
+          const mYf = folded.match(/(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\s*[-/(\s]*(?:HOC\s*KY|HK)\s*([123]|HE|SUMMER)\b/);
+          if (mYf) {
+            year = Number(mYf[1]) - 2000;
+            term = (mYf[3] === 'HE' || mYf[3] === 'SUMMER') ? 3 : Number(mYf[3]);
+          }
+        }
       }
     }
   }
@@ -291,7 +314,7 @@ function collectEffectiveStatuses(academicState = {}) {
     if (!entry || typeof entry !== 'object') continue;
     if (entry.status === 'completed') completedSet.add(norm);
     else if (entry.status === 'in_progress') inProgressSet.add(norm);
-    trackLatest(entry.semester);
+    trackLatest(entry.semesterTaken || entry.semester);
   }
 
   for (const lc of Array.isArray(academicState.lmsCourses) ? academicState.lmsCourses : []) {
@@ -326,20 +349,27 @@ function analyzeLearningStyle(academicState = {}) {
   const creditsByTerm = new Map();
   const termBuckets = new Map();
   const detectedSummerTerms = [];
+  const unassignedGpaCourses = [];
 
   for (const c of [...completed, ...failed]) {
-    const parsed = parseValidHcmutSemester(c.semester);
+    const code = normalizeCode(c.code);
+    const nonGpa = isNonGpaCourse(code, c);
+    const parsed = parseValidHcmutSemester(c.semesterTaken || c.semester);
     const semKey = parsed ? parsed.id : 'KHAC';
-    const semLabel = parsed ? parsed.label : 'Tổng hợp';
+    const semLabel = parsed ? parsed.label : 'Chưa rõ HK';
     const sortKey = parsed ? parsed.sortKey : 9999;
-    const tc = Number(c.credits || 0);
+    const cat = getCourseByCode(code);
+    const tc = nonGpa ? 0 : Number((c.credits != null && Number(c.credits) > 0 ? c.credits : (cat && cat.credits)) || 0);
 
     if (parsed && parsed.isSummer && !detectedSummerTerms.includes(parsed.id)) {
       detectedSummerTerms.push(parsed.id);
     }
-    if (parsed && c.status === 'completed' && tc > 0) {
+    if (parsed && c.status === 'completed' && !nonGpa && tc > 0) {
       creditsByTerm.set(parsed.id, (creditsByTerm.get(parsed.id) || 0) + tc);
     }
+
+    // Ignore PE/MI/SA/SK & 0-credit courses from GPA buckets entirely
+    if (nonGpa) continue;
 
     const bucket = termBuckets.get(semKey) || {
       semester: semKey,
@@ -363,10 +393,19 @@ function analyzeLearningStyle(academicState = {}) {
       bucket.sum10 += g10 * tc;
       bucket.sum4 += g4 * tc;
       bucket.gpaCredits += tc;
+      if (!parsed) {
+        unassignedGpaCourses.push({
+          code,
+          name: c.name || (cat && cat.name) || code,
+          credits: tc,
+          grade10: g10,
+          grade4: g4,
+        });
+      }
     }
     bucket.courses.push({
-      code: normalizeCode(c.code),
-      name: c.name || (getCourseByCode(c.code) && getCourseByCode(c.code).name) || c.code,
+      code,
+      name: c.name || (cat && cat.name) || code,
       credits: tc,
       grade10: g10,
       grade4: g4,
@@ -426,6 +465,7 @@ function analyzeLearningStyle(academicState = {}) {
 
   const domainAgg = new Map();
   for (const c of completed) {
+    if (isNonGpaCourse(c.code, c)) continue;
     if (typeof c.grade10 !== 'number' || !Number.isFinite(c.grade10)) continue;
     const cat = getCourseByCode(c.code) || c;
     const domain = classifyCourseDomain(cat);
@@ -473,7 +513,7 @@ function analyzeLearningStyle(academicState = {}) {
   else if (completedGenEdCount >= 2) inferredGenEdStrategy = 'spread';
 
   const nonCurriculumCourses = entries
-    .filter((c) => !getCourseByCode(c.code))
+    .filter((c) => !getCourseByCode(c.code) && !isNonGpaCourse(c.code, c))
     .map((c) => ({
       code: normalizeCode(c.code),
       name: c.name || c.code,
@@ -481,11 +521,12 @@ function analyzeLearningStyle(academicState = {}) {
       status: c.status,
       grade10: c.grade10 ?? null,
       letter: c.letter || '',
-      semester: c.semester || '',
+      semester: c.semesterTaken || c.semester || '',
     }));
 
   const retakeCandidates = [...failed, ...completed]
     .filter((c) => {
+      if (isNonGpaCourse(c.code, c)) return false;
       if (c.status === 'failed') return true;
       const letter = String(c.letter || '').toUpperCase();
       if (letter === 'F' || letter === 'D' || letter === 'D+' || letter === 'C') return true;
@@ -541,6 +582,7 @@ function analyzeLearningStyle(academicState = {}) {
     gpaTrend,
     termGpas,
     gpaHistory,
+    unassignedGpaCourses,
     totalGpaCredits: runningCredits,
     inferredGenEdStrategy,
     domainStrengths,
@@ -691,6 +733,7 @@ function buildElectiveCatalog(academicState = {}, plannedCodesSet = new Set()) {
 
   for (const [code, rec] of Object.entries(academicState.courses || {})) {
     const norm = normalizeCode(code);
+    if (isNonGpaCourse(norm, rec)) continue;
     if (!getCourseByCode(norm) && rec && (rec.status === 'completed' || rec.status === 'in_progress')) {
       seenFree.add(norm);
       const tc = Number(rec.credits || 3);
@@ -700,7 +743,7 @@ function buildElectiveCatalog(academicState = {}, plannedCodesSet = new Set()) {
         code: norm,
         name: rec.name || norm,
         credits: tc,
-        semester: rec.semester || 'Ngoài khung',
+        semester: rec.semesterTaken || rec.semester || 'Ngoài khung',
         electiveGroup: 'FREE',
         prerequisites: [],
         status: rec.status,
@@ -783,6 +826,7 @@ function buildPersonalizedRoadmap(academicState = {}, options = {}) {
   let coveredFreeCredits = 0;
   for (const [code, entry] of Object.entries(academicState.courses || {})) {
     const norm = normalizeCode(code);
+    if (isNonGpaCourse(norm, entry)) continue;
     if (!getCourseByCode(norm) && alreadyCoveredSet.has(norm)) {
       coveredFreeCredits += Number((entry && entry.credits) || 0);
     }
@@ -1246,6 +1290,7 @@ module.exports = {
   VALID_GEN_ED_STRATEGIES,
   VALID_GRADUATION_GOALS,
   parseValidHcmutSemester,
+  isNonGpaCourse,
   normalizeLearningProfile,
   normalizeRoadmapRules,
   isGenEdOrPolitics,
