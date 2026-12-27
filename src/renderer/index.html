@@ -436,44 +436,94 @@
         <!-- Floating Scientific Calculator & Scratchpad (for Exam Runner) -->
         <aside class="exam-calc-panel hidden" id="exam-calc-panel">
           <div class="calc-header">
-            <strong>🧮 Máy tính & Nháp</strong>
+            <strong>🧮 Máy tính &amp; Nháp</strong>
+            <div class="calc-mode-tabs" role="tablist">
+              <button type="button" id="btn-calc-tab-sci" class="calc-mode-tab active" role="tab" aria-selected="true">Khoa học</button>
+              <button type="button" id="btn-calc-tab-prog" class="calc-mode-tab" role="tab" aria-selected="false">Lập trình</button>
+            </div>
             <button type="button" id="btn-close-calc" class="icon-btn" title="Đóng">
               <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
             </button>
           </div>
-          <div class="calc-display">
-            <input type="text" id="calc-expr-input" placeholder="VD: sqrt(2^2 + 3^2) * sin(pi/6)" autocomplete="off" />
-            <div class="calc-result" id="calc-result-out"></div>
+          <div id="calc-mode-sci">
+            <div class="calc-display">
+              <input type="text" id="calc-expr-input" placeholder="VD: sqrt(2^2 + 3^2) * sin(pi/6)" autocomplete="off" />
+              <div class="calc-result" id="calc-result-out"></div>
+            </div>
+            <div class="calc-btn-grid" id="calc-btn-grid">
+              <button type="button" data-calc="sin(">sin</button>
+              <button type="button" data-calc="cos(">cos</button>
+              <button type="button" data-calc="tan(">tan</button>
+              <button type="button" data-calc="sqrt(">√</button>
+              <button type="button" data-calc="log(">log</button>
+              <button type="button" data-calc="ln(">ln</button>
+              <button type="button" data-calc="pi">π</button>
+              <button type="button" data-calc="^">^</button>
+              <button type="button" data-calc="(">(</button>
+              <button type="button" data-calc=")">)</button>
+              <button type="button" data-calc="BACK">⌫</button>
+              <button type="button" data-calc="C" class="calc-clear">C</button>
+              <button type="button" data-calc="7">7</button>
+              <button type="button" data-calc="8">8</button>
+              <button type="button" data-calc="9">9</button>
+              <button type="button" data-calc="/">÷</button>
+              <button type="button" data-calc="4">4</button>
+              <button type="button" data-calc="5">5</button>
+              <button type="button" data-calc="6">6</button>
+              <button type="button" data-calc="*">×</button>
+              <button type="button" data-calc="1">1</button>
+              <button type="button" data-calc="2">2</button>
+              <button type="button" data-calc="3">3</button>
+              <button type="button" data-calc="-">−</button>
+              <button type="button" data-calc="0">0</button>
+              <button type="button" data-calc=".">.</button>
+              <button type="button" data-calc="=" class="calc-eq">=</button>
+              <button type="button" data-calc="+">+</button>
+            </div>
           </div>
-          <div class="calc-btn-grid" id="calc-btn-grid">
-            <button type="button" data-calc="sin(">sin</button>
-            <button type="button" data-calc="cos(">cos</button>
-            <button type="button" data-calc="tan(">tan</button>
-            <button type="button" data-calc="sqrt(">√</button>
-            <button type="button" data-calc="log(">log</button>
-            <button type="button" data-calc="ln(">ln</button>
-            <button type="button" data-calc="pi">π</button>
-            <button type="button" data-calc="^">^</button>
-            <button type="button" data-calc="(">(</button>
-            <button type="button" data-calc=")">)</button>
-            <button type="button" data-calc="BACK">⌫</button>
-            <button type="button" data-calc="C" class="calc-clear">C</button>
-            <button type="button" data-calc="7">7</button>
-            <button type="button" data-calc="8">8</button>
-            <button type="button" data-calc="9">9</button>
-            <button type="button" data-calc="/">÷</button>
-            <button type="button" data-calc="4">4</button>
-            <button type="button" data-calc="5">5</button>
-            <button type="button" data-calc="6">6</button>
-            <button type="button" data-calc="*">×</button>
-            <button type="button" data-calc="1">1</button>
-            <button type="button" data-calc="2">2</button>
-            <button type="button" data-calc="3">3</button>
-            <button type="button" data-calc="-">−</button>
-            <button type="button" data-calc="0">0</button>
-            <button type="button" data-calc=".">.</button>
-            <button type="button" data-calc="=" class="calc-eq">=</button>
-            <button type="button" data-calc="+">+</button>
+          <div id="calc-mode-prog" class="calc-prog-pane hidden">
+            <div class="prog-section">
+              <div class="prog-title">Chuyển đổi hệ cơ số (32-bit)</div>
+              <div class="prog-row">
+                <select id="prog-base-select" class="prog-select">
+                  <option value="10">DEC</option>
+                  <option value="16">HEX</option>
+                  <option value="2">BIN</option>
+                  <option value="8">OCT</option>
+                </select>
+                <input type="text" id="prog-base-input" class="prog-input" placeholder="Nhập số nguyên..." autocomplete="off" />
+              </div>
+              <div class="prog-outs" id="prog-base-outs">
+                <div><span>HEX</span><code id="prog-out-hex">0</code></div>
+                <div><span>DEC</span><code id="prog-out-dec">0</code></div>
+                <div><span>OCT</span><code id="prog-out-oct">0</code></div>
+                <div><span>BIN</span><code id="prog-out-bin">0</code></div>
+              </div>
+            </div>
+            <div class="prog-section">
+              <div class="prog-title">Phép toán Bitwise (32-bit)</div>
+              <div class="prog-row">
+                <input type="text" id="prog-bit-a" class="prog-input" placeholder="A (VD: 0xFF)" autocomplete="off" />
+                <select id="prog-bit-op" class="prog-select">
+                  <option value="AND">AND</option>
+                  <option value="OR">OR</option>
+                  <option value="XOR">XOR</option>
+                  <option value="NOT">NOT (~A)</option>
+                  <option value="<<">&lt;&lt;</option>
+                  <option value=">>">&gt;&gt;</option>
+                </select>
+                <input type="text" id="prog-bit-b" class="prog-input" placeholder="B" autocomplete="off" />
+              </div>
+              <div class="prog-bit-res" id="prog-bit-res">Kết quả: —</div>
+            </div>
+            <div class="prog-section">
+              <div class="prog-title">IEEE-754 (32-bit Float)</div>
+              <div class="prog-row">
+                <input type="text" id="prog-f32-dec" class="prog-input" placeholder="Số thực (VD: -12.375)" autocomplete="off" />
+                <input type="text" id="prog-f32-hex" class="prog-input" placeholder="Hex (VD: C1460000)" autocomplete="off" />
+              </div>
+              <div class="prog-f32-bits" id="prog-f32-bits">S: 0 | E: 00000000 | M: 00000000000000000000000</div>
+            </div>
           </div>
           <textarea id="exam-scratchpad-input" class="scratchpad-input" rows="4" placeholder="Giấy nháp tính toán..."></textarea>
         </aside>
@@ -684,6 +734,30 @@
           <div class="music-row" style="margin-top: 10px;">
             <button type="button" id="btn-check-updates" class="secondary-btn">🔄 Kiểm tra cập nhật</button>
             <button type="button" id="btn-quit-app" class="danger-ghost-btn">Thoát hẳn app</button>
+          </div>
+        </section>
+
+        <!-- Encrypted Backup & Restore -->
+        <section class="setting-group">
+          <div class="row-between">
+            <h3>Sao lưu &amp; Khôi phục dữ liệu</h3>
+            <span class="music-source-badge">AES-256-GCM</span>
+          </div>
+          <p class="setting-hint" style="margin: 4px 0 10px; font-size: 12px; color: var(--text-muted);">
+            Xuất hoặc nhập toàn bộ cài đặt, lộ trình, đề thi và ghi chú (không gồm mật khẩu SSO/API key). Để trống mật khẩu nếu muốn lưu dạng JSON thường.
+          </p>
+          <div class="music-row" style="margin-bottom: 8px;">
+            <input type="password" id="input-backup-password" placeholder="Mật khẩu mã hóa / giải mã (tùy chọn)..." autocomplete="off" />
+          </div>
+          <div class="music-row">
+            <button type="button" id="btn-backup-export" class="primary-btn">💾 Xuất bản sao lưu</button>
+            <button type="button" id="btn-backup-import" class="secondary-btn">📥 Khôi phục từ file</button>
+          </div>
+          <div class="row-between" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">
+            <span style="font-size: 12px; color: var(--text-muted);">
+              Selector đồng bộ: <strong id="selector-config-badge">v5.1.0-default</strong>
+            </span>
+            <button type="button" id="btn-refresh-selectors" class="ghost-btn">🔄 Cập nhật Selector</button>
           </div>
         </section>
 

@@ -199,4 +199,9 @@ contextBridge.exposeInMainWorld('mybk', {
   plannerUpdateRoadmapRules: (patch) => ipcRenderer.invoke('planner:update-roadmap-rules', patch),
   plannerAddCustomCourse: (course) => ipcRenderer.invoke('planner:add-custom-course', course),
   plannerRemoveCustomCourse: (code) => ipcRenderer.invoke('planner:remove-custom-course', code),
+  backupExport: (opts) => ipcRenderer.invoke('backup:export', opts),
+  backupInspect: () => ipcRenderer.invoke('backup:inspect'),
+  backupImport: (opts) => ipcRenderer.invoke('backup:import', opts),
+  getSelectorConfigStatus: () => ipcRenderer.invoke('sync:get-selector-status'),
+  refreshSelectorConfig: () => ipcRenderer.invoke('sync:refresh-selectors'),
 });

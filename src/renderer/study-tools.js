@@ -202,6 +202,128 @@ window.evaluateMathExpression = function evaluateMathExpression(rawExpr) {
   return Number(normalized.toPrecision(10)).toString();
 };
 
+// CSP-safe Programmer / Bitwise & IEEE-754 32-bit float utilities (v5.1.0)
+window.parseFlexibleInteger = function parseFlexibleInteger(raw, defaultBase = 10) {
+  const s = String(raw ?? '').trim().replace(/_/g, '').replace(/\s+/g, '');
+  if (!s) throw new Error('Rỗng');
+  let sign = 1;
+  let body = s;
+  if (body.startsWith('-')) {
+    sign = -1;
+    body = body.slice(1);
+  } else if (body.startsWith('+')) {
+    body = body.slice(1);
+  }
+  let base = Number(defaultBase) || 10;
+  if (/^0x/i.test(body)) {
+    base = 16;
+    body = body.slice(2);
+  } else if (/^0b/i.test(body)) {
+    base = 2;
+    body = body.slice(2);
+  } else if (/^0o/i.test(body)) {
+    base = 8;
+    body = body.slice(2);
+  }
+  const patterns = { 2: /^[01]+$/, 8: /^[0-7]+$/, 10: /^[0-9]+$/, 16: /^[0-9a-f]+$/i };
+  if (!patterns[base] || !patterns[base].test(body)) {
+    throw new Error('Số không hợp lệ cho hệ cơ số đã chọn');
+  }
+  const val = parseInt(body, base) * sign;
+  if (!Number.isSafeInteger(val)) throw new Error('Tràn số nguyên');
+  return val;
+};
+
+window.convertBaseInteger = function convertBaseInteger(rawValue, fromBase = 10) {
+  const n = window.parseFlexibleInteger(rawValue, fromBase);
+  const u32 = n >>> 0;
+  const s32 = n | 0;
+  return {
+    signed32: s32,
+    unsigned32: u32,
+    dec: String(s32),
+    hex: '0x' + u32.toString(16).toUpperCase(),
+    oct: '0o' + u32.toString(8),
+    bin: u32.toString(2).padStart(8, '0'),
+  };
+};
+
+window.computeBitwiseOp = function computeBitwiseOp(aStr, op, bStr = '0', base = 10) {
+  const a = window.parseFlexibleInteger(aStr, base) | 0;
+  const normalizedOp = String(op || '').trim().toUpperCase();
+  let res;
+  if (normalizedOp === 'NOT' || normalizedOp === '~') {
+    res = ~a;
+  } else {
+    const b = window.parseFlexibleInteger(bStr, base) | 0;
+    if (normalizedOp === 'AND' || normalizedOp === '&') res = a & b;
+    else if (normalizedOp === 'OR' || normalizedOp === '|') res = a | b;
+    else if (normalizedOp === 'XOR' || normalizedOp === '^') res = a ^ b;
+    else if (normalizedOp === '<<') res = a << (b & 31);
+    else if (normalizedOp === '>>') res = a >> (b & 31);
+    else throw new Error(`Phép toán bitwise không hỗ trợ: ${op}`);
+  }
+  const u32 = res >>> 0;
+  return {
+    signed32: res | 0,
+    unsigned32: u32,
+    dec: String(res | 0),
+    hex: '0x' + u32.toString(16).toUpperCase(),
+    bin: u32.toString(2).padStart(8, '0'),
+  };
+};
+
+window.float32ToIeee754 = function float32ToIeee754(rawNum) {
+  const num = Number(rawNum);
+  if (Number.isNaN(num) && String(rawNum).trim().toLowerCase() !== 'nan') {
+    throw new Error('Số thực không hợp lệ');
+  }
+  const buf = new ArrayBuffer(4);
+  const view = new DataView(buf);
+  view.setFloat32(0, num, false);
+  const bits = view.getUint32(0, false);
+  const bin = bits.toString(2).padStart(32, '0');
+  const hex = bits.toString(16).toUpperCase().padStart(8, '0');
+  const sign = bin[0];
+  const exponentBits = bin.slice(1, 9);
+  const mantissaBits = bin.slice(9);
+  const exponentRaw = parseInt(exponentBits, 2);
+  return {
+    value: view.getFloat32(0, false),
+    hex,
+    bin,
+    sign,
+    exponentBits,
+    exponentUnbiased: exponentRaw === 0 ? -126 : exponentRaw === 255 ? null : exponentRaw - 127,
+    mantissaBits,
+  };
+};
+
+window.ieee754HexToFloat32 = function ieee754HexToFloat32(rawHex) {
+  const cleaned = String(rawHex ?? '').trim().replace(/^0x/i, '').replace(/\s+/g, '');
+  if (!/^[0-9a-f]{1,8}$/i.test(cleaned)) {
+    throw new Error('Mã Hex 32-bit không hợp lệ (tối đa 8 ký tự hex)');
+  }
+  const padded = cleaned.padStart(8, '0').toUpperCase();
+  const bits = parseInt(padded, 16) >>> 0;
+  const buf = new ArrayBuffer(4);
+  const view = new DataView(buf);
+  view.setUint32(0, bits, false);
+  const val = view.getFloat32(0, false);
+  const bin = bits.toString(2).padStart(32, '0');
+  const exponentBits = bin.slice(1, 9);
+  const exponentRaw = parseInt(exponentBits, 2);
+  return {
+    value: val,
+    hex: padded,
+    bin,
+    sign: bin[0],
+    exponentBits,
+    exponentUnbiased: exponentRaw === 0 ? -126 : exponentRaw === 255 ? null : exponentRaw - 127,
+    mantissaBits: bin.slice(9),
+  };
+};
+
 window.createStudyTools = function createStudyTools({ showToast, getPortals, onOverlayChange }) {
   // --- 1. WALL-CLOCK POMODORO FOCUS TIMER ---
   const POMO_COUNT_PREFIX = 'mybk:pomo-count:';
@@ -912,6 +1034,114 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
     // Calculator Controls
     if (dom.btnCloseCalc) {
       dom.btnCloseCalc.addEventListener('click', () => toggleCalcPanel(false));
+    }
+    const btnCalcSci = document.getElementById('btn-calc-tab-sci');
+    const btnCalcProg = document.getElementById('btn-calc-tab-prog');
+    const paneCalcSci = document.getElementById('calc-mode-sci');
+    const paneCalcProg = document.getElementById('calc-mode-prog');
+    const switchCalcMode = (mode) => {
+      const isProg = mode === 'prog';
+      if (paneCalcSci) paneCalcSci.classList.toggle('hidden', isProg);
+      if (paneCalcProg) paneCalcProg.classList.toggle('hidden', !isProg);
+      if (btnCalcSci) {
+        btnCalcSci.classList.toggle('active', !isProg);
+        btnCalcSci.setAttribute('aria-selected', String(!isProg));
+      }
+      if (btnCalcProg) {
+        btnCalcProg.classList.toggle('active', isProg);
+        btnCalcProg.setAttribute('aria-selected', String(isProg));
+      }
+    };
+    if (btnCalcSci) btnCalcSci.addEventListener('click', () => switchCalcMode('sci'));
+    if (btnCalcProg) btnCalcProg.addEventListener('click', () => switchCalcMode('prog'));
+
+    const progBaseSelect = document.getElementById('prog-base-select');
+    const progBaseInput = document.getElementById('prog-base-input');
+    const updateBaseOutputs = () => {
+      const hexEl = document.getElementById('prog-out-hex');
+      const decEl = document.getElementById('prog-out-dec');
+      const octEl = document.getElementById('prog-out-oct');
+      const binEl = document.getElementById('prog-out-bin');
+      if (!progBaseInput) return;
+      const raw = progBaseInput.value.trim();
+      if (!raw) {
+        if (hexEl) hexEl.textContent = '0';
+        if (decEl) decEl.textContent = '0';
+        if (octEl) octEl.textContent = '0';
+        if (binEl) binEl.textContent = '0';
+        return;
+      }
+      try {
+        const r = window.convertBaseInteger(raw, progBaseSelect ? Number(progBaseSelect.value) : 10);
+        if (hexEl) hexEl.textContent = r.hex;
+        if (decEl) decEl.textContent = r.dec;
+        if (octEl) octEl.textContent = r.oct;
+        if (binEl) binEl.textContent = r.bin;
+      } catch (err) {
+        if (decEl) decEl.textContent = err.message;
+      }
+    };
+    if (progBaseInput) progBaseInput.addEventListener('input', updateBaseOutputs);
+    if (progBaseSelect) progBaseSelect.addEventListener('change', updateBaseOutputs);
+
+    const progBitA = document.getElementById('prog-bit-a');
+    const progBitOp = document.getElementById('prog-bit-op');
+    const progBitB = document.getElementById('prog-bit-b');
+    const progBitRes = document.getElementById('prog-bit-res');
+    const updateBitwise = () => {
+      if (!progBitA || !progBitOp || !progBitRes) return;
+      const a = progBitA.value.trim();
+      const op = progBitOp.value;
+      const b = progBitB ? progBitB.value.trim() : '0';
+      if (progBitB) progBitB.disabled = op === 'NOT';
+      if (!a || (op !== 'NOT' && !b)) {
+        progBitRes.textContent = 'Kết quả: —';
+        return;
+      }
+      try {
+        const r = window.computeBitwiseOp(a, op, b, 10);
+        progBitRes.textContent = `${r.dec} | ${r.hex} | 0b${r.bin}`;
+      } catch (err) {
+        progBitRes.textContent = `Lỗi: ${err.message}`;
+      }
+    };
+    if (progBitA) progBitA.addEventListener('input', updateBitwise);
+    if (progBitOp) progBitOp.addEventListener('change', updateBitwise);
+    if (progBitB) progBitB.addEventListener('input', updateBitwise);
+
+    const progF32Dec = document.getElementById('prog-f32-dec');
+    const progF32Hex = document.getElementById('prog-f32-hex');
+    const progF32Bits = document.getElementById('prog-f32-bits');
+    const renderF32Bits = (r) => {
+      if (!progF32Bits) return;
+      const expStr = r.exponentUnbiased === null ? 'special' : `2^${r.exponentUnbiased}`;
+      progF32Bits.textContent = `S:${r.sign} | E:${r.exponentBits} (${expStr}) | M:${r.mantissaBits}`;
+    };
+    if (progF32Dec) {
+      progF32Dec.addEventListener('input', () => {
+        const v = progF32Dec.value.trim();
+        if (!v) return;
+        try {
+          const r = window.float32ToIeee754(v);
+          if (progF32Hex) progF32Hex.value = r.hex;
+          renderF32Bits(r);
+        } catch (err) {
+          if (progF32Bits) progF32Bits.textContent = `Lỗi: ${err.message}`;
+        }
+      });
+    }
+    if (progF32Hex) {
+      progF32Hex.addEventListener('input', () => {
+        const v = progF32Hex.value.trim();
+        if (!v) return;
+        try {
+          const r = window.ieee754HexToFloat32(v);
+          if (progF32Dec) progF32Dec.value = String(r.value);
+          renderF32Bits(r);
+        } catch (err) {
+          if (progF32Bits) progF32Bits.textContent = `Lỗi: ${err.message}`;
+        }
+      });
     }
     if (dom.calcInput) {
       dom.calcInput.addEventListener('keydown', (e) => {

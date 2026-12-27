@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "configVersion": "5.1.0-default",
+  "updatedAt": "2026-12-27",
+  "portals": {
+    "stinfoUrl": "https://mybk.hcmut.edu.vn/app/",
+    "stinfoFallbackRoutes": [
+      "https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/thoi-khoa-bieu",
+      "https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/ket-qua-hoc-tap",
+      "https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/lich-thi",
+      "https://mybk.hcmut.edu.vn/stinfo/"
+    ],
+    "lmsUrl": "https://lms.hcmut.edu.vn/my/",
+    "dkmhUrl": "https://mybk.hcmut.edu.vn/dkmh/home.action"
+  },
+  "selectors": {
+    "sidebarToggle": ".sidebar-toggle, [data-widget=\"pushmenu\"], button[aria-label*=\"menu\" i], .navbar-toggler",
+    "navVisible": "nav a, .sidebar a, aside a",
+    "spaNavCandidates": "a, button, [role=\"menuitem\"], .nav-link, .menu-item, .card, li",
+    "domReady": "table tr, [role=\"row\"], .course-info-container, .dashboard-card, [data-region=\"event-list-item\"]",
+    "lmsEventItem": "[data-region=\"event-list-item\"], .event, .calendar_event_course",
+    "dkmhRow": "table tr, [role=\"row\"]"
+  }
+}

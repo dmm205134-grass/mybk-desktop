@@ -5934,3 +5934,119 @@ html[data-theme="light"] .roadmap-course-chip.chip-warn {
 
 
 
+
+/* === v5.1.0: Programmer / Bitwise / IEEE-754 Calculator & GPA Retake Simulator === */
+.calc-mode-tabs {
+  display: inline-flex;
+  gap: 4px;
+  background: rgba(128, 128, 148, 0.14);
+  padding: 2px;
+  border-radius: 8px;
+}
+.calc-mode-tab {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.calc-mode-tab.active {
+  background: var(--accent, #3b82f6);
+  color: #fff;
+}
+.calc-prog-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0;
+}
+.prog-section {
+  background: rgba(128, 128, 148, 0.08);
+  border: 1px solid rgba(128, 128, 148, 0.16);
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.prog-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.prog-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.prog-select,
+.prog-input {
+  background: rgba(0, 0, 0, 0.18);
+  color: inherit;
+  border: 1px solid rgba(128, 128, 148, 0.25);
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.prog-input {
+  flex: 1;
+  min-width: 0;
+}
+[data-theme="light"] .prog-select,
+[data-theme="light"] .prog-input {
+  background: rgba(255, 255, 255, 0.85);
+}
+.prog-outs {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 3px;
+  font-size: 11px;
+}
+.prog-outs > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.prog-outs span {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.prog-outs code,
+.prog-bit-res,
+.prog-f32-bits {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+.gpa-retake-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.gpa-retake-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.gpa-retake-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gpa-retake-summary {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(128, 128, 148, 0.18);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}

@@ -1372,6 +1372,36 @@ function buildCommandCatalog() {
       shortcut: '',
       keywords: 'cai dat settings hinh nen sso wallpaper',
       run: () => openSettingsModal(),
+    },
+    {
+      id: 'backup:export',
+      group: 'Dữ liệu & Sao lưu',
+      icon: '💾',
+      title: 'Xuất bản sao lưu dữ liệu (Backup)',
+      subtitle: 'Lưu cài đặt, lộ trình, đề thi & ghi chú ra file .mybkbackup',
+      shortcut: '',
+      keywords: 'sao luu backup export xuat du lieu',
+      run: () => handleBackupExport(),
+    },
+    {
+      id: 'backup:import',
+      group: 'Dữ liệu & Sao lưu',
+      icon: '📥',
+      title: 'Khôi phục dữ liệu từ bản sao lưu (Restore)',
+      subtitle: 'Nhập file .mybkbackup có kiểm tra checksum và tự tạo .bak',
+      shortcut: '',
+      keywords: 'khoi phuc restore import nhap du lieu backup',
+      run: () => handleBackupImport(),
+    },
+    {
+      id: 'sync:refresh-selectors',
+      group: 'Dữ liệu & Sao lưu',
+      icon: '🧩',
+      title: 'Cập nhật cấu hình CSS Selector đồng bộ từ xa',
+      subtitle: 'Tải selector mới nhất cho BK-LMS, StInfo & ĐKMH không cần cập nhật .exe',
+      shortcut: '',
+      keywords: 'selector config dong bo sync remote cap nhat',
+      run: () => handleRefreshSelectors(),
     }
   );
   return items;
@@ -1691,6 +1721,87 @@ async function init() {
     window.mybk.onToggleSplit(() => {
       if (studyTools) studyTools.toggleSplit();
     });
+  }
+
+  const btnBackupExport = document.getElementById('btn-backup-export');
+  const btnBackupImport = document.getElementById('btn-backup-import');
+  const btnRefreshSelectors = document.getElementById('btn-refresh-selectors');
+  if (btnBackupExport) btnBackupExport.addEventListener('click', () => handleBackupExport());
+  if (btnBackupImport) btnBackupImport.addEventListener('click', () => handleBackupImport());
+  if (btnRefreshSelectors) btnRefreshSelectors.addEventListener('click', () => handleRefreshSelectors());
+  refreshSelectorBadge();
+}
+
+async function refreshSelectorBadge() {
+  const badge = document.getElementById('selector-config-badge');
+  if (!badge || typeof window.mybk.getSelectorConfigStatus !== 'function') return;
+  try {
+    const res = await window.mybk.getSelectorConfigStatus();
+    if (res && res.ok && res.status) {
+      const srcMap = { remote: 'online', cache: 'cache', bundled: 'mặc định' };
+      badge.textContent = `${res.status.configVersion} (${srcMap[res.status.source] || res.status.source})`;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function handleRefreshSelectors() {
+  const btn = document.getElementById('btn-refresh-selectors');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await window.mybk.refreshSelectorConfig();
+    await refreshSelectorBadge();
+    if (res && res.ok) {
+      showToast(`Đã cập nhật cấu hình Selector: ${res.status.configVersion}`, 'success');
+    } else {
+      showToast((res && res.error) || 'Không thể tải cấu hình Selector từ xa (đang dùng bản cục bộ).', 'warning');
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function handleBackupExport() {
+  const pwdInput = document.getElementById('input-backup-password');
+  const password = pwdInput ? pwdInput.value : '';
+  const res = await window.mybk.backupExport({ password });
+  if (!res || res.canceled) return;
+  if (!res.ok) {
+    showToast(res.error || 'Không thể xuất bản sao lưu.', 'error');
+    return;
+  }
+  if (pwdInput) pwdInput.value = '';
+  const encLabel = res.encrypted ? 'đã mã hóa AES-256-GCM' : 'JSON thường';
+  showToast(`Đã xuất ${res.fileCount} tệp dữ liệu (${encLabel}).`, 'success');
+}
+
+async function handleBackupImport() {
+  const inspectRes = await window.mybk.backupInspect();
+  if (!inspectRes || inspectRes.canceled) return;
+  if (!inspectRes.ok) {
+    showToast(inspectRes.error || 'File sao lưu không hợp lệ.', 'error');
+    return;
+  }
+
+  const pwdInput = document.getElementById('input-backup-password');
+  let password = pwdInput ? pwdInput.value : '';
+  if (inspectRes.encrypted && !password) {
+    openSettingsModal();
+    if (pwdInput) pwdInput.focus();
+    showToast('File sao lưu có mã hóa. Vui lòng nhập mật khẩu vào ô Sao lưu rồi bấm Khôi phục lại.', 'warning');
+    return;
+  }
+
+  const res = await window.mybk.backupImport({ filePath: inspectRes.filePath, password });
+  if (!res || !res.ok) {
+    showToast((res && res.error) || 'Không thể khôi phục dữ liệu.', 'error');
+    return;
+  }
+  if (pwdInput) pwdInput.value = '';
+  if (res.settings && res.settings.theme) {
+    state.settings = { ...state.settings, ...res.settings };
+    applyThemeUI(res.settings.theme);
   }
 }
 

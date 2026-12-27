@@ -7,6 +7,76 @@
  * 4. dkmh      — Xếp lịch ĐKMH (lưới tuần T2–T7 Tiết 1–16, 2–3 phương án, Highlight ĐKMH, Copy, .ics)
  * 5. reminders — Nhắc nhở & Điện thoại (LMS 3d/24h/3h, ĐKMH, giờ yên tĩnh, ntfy.sh & Telegram DPAPI)
  */
+function hcmutGrade10To4(g10) {
+  const n = Number(g10);
+  if (!Number.isFinite(n)) return 0;
+  if (n >= 8.5) return 4.0;
+  if (n >= 8.0) return 3.5;
+  if (n >= 7.0) return 3.0;
+  if (n >= 6.5) return 2.5;
+  if (n >= 5.5) return 2.0;
+  if (n >= 5.0) return 1.5;
+  if (n >= 4.0) return 1.0;
+  return 0.0;
+}
+
+window.simulateRetakeGpa = function simulateRetakeGpa(courses = [], overrides = {}) {
+  const list = Array.isArray(courses) ? courses : Object.values(courses || {});
+  const ov = overrides && typeof overrides === 'object' ? overrides : {};
+  let totalCredits = 0;
+  let curSum4 = 0;
+  let curSum10 = 0;
+  let projSum4 = 0;
+  let projSum10 = 0;
+  let modifiedCount = 0;
+
+  for (const c of list) {
+    if (!c || typeof c !== 'object') continue;
+    const code = String(c.code || '').trim().toUpperCase();
+    if (!code || /^PE\d/i.test(code) || /^MI\d/i.test(code)) continue; // Exclude PE & GDQP
+    const credits = Number(c.credits) || 0;
+    if (credits <= 0) continue;
+    const hasGrade10 = c.grade10 !== null && c.grade10 !== undefined && Number.isFinite(Number(c.grade10));
+    const hasGrade4 = c.grade4 !== null && c.grade4 !== undefined && Number.isFinite(Number(c.grade4));
+    if (!hasGrade10 && !hasGrade4) continue;
+    if (c.status !== 'completed' && c.status !== 'failed') continue;
+
+    const g10 = hasGrade10 ? Number(c.grade10) : Number(c.grade4) * 2.5;
+    const g4 = hasGrade4 ? Number(c.grade4) : hcmutGrade10To4(g10);
+
+    totalCredits += credits;
+    curSum10 += g10 * credits;
+    curSum4 += g4 * credits;
+
+    if (Object.prototype.hasOwnProperty.call(ov, code) && Number.isFinite(Number(ov[code]))) {
+      const newG10 = Math.max(0, Math.min(10, Number(ov[code])));
+      const newG4 = hcmutGrade10To4(newG10);
+      projSum10 += newG10 * credits;
+      projSum4 += newG4 * credits;
+      modifiedCount += 1;
+    } else {
+      projSum10 += g10 * credits;
+      projSum4 += g4 * credits;
+    }
+  }
+
+  const currentGpa4 = totalCredits > 0 ? Math.round((curSum4 / totalCredits) * 100) / 100 : 0;
+  const currentGpa10 = totalCredits > 0 ? Math.round((curSum10 / totalCredits) * 100) / 100 : 0;
+  const projectedGpa4 = totalCredits > 0 ? Math.round((projSum4 / totalCredits) * 100) / 100 : 0;
+  const projectedGpa10 = totalCredits > 0 ? Math.round((projSum10 / totalCredits) * 100) / 100 : 0;
+
+  return {
+    totalCredits,
+    modifiedCount,
+    currentGpa4,
+    currentGpa10,
+    projectedGpa4,
+    projectedGpa10,
+    delta4: Math.round((projectedGpa4 - currentGpa4) * 100) / 100,
+    delta10: Math.round((projectedGpa10 - currentGpa10) * 100) / 100,
+  };
+};
+
 window.createStudyPlanner = function createStudyPlanner({ showToast }) {
   const dom = {
     root: document.getElementById('planner-studio'),
@@ -572,6 +642,57 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
 
         ${renderDegreeTargetBar(progress, la)}
 
+        ${(() => {
+          const allCourses = Object.values((ui.data && ui.data.academic && ui.data.academic.courses) || {});
+          const retakeable = allCourses
+            .filter((c) => c && c.code && !/^PE\d/i.test(c.code) && !/^MI\d/i.test(c.code) && (Number(c.credits) || 0) > 0 && (c.status === 'completed' || c.status === 'failed') && (c.grade10 != null || c.grade4 != null))
+            .sort((a, b) => (Number(a.grade10 ?? 10) - Number(b.grade10 ?? 10)));
+          if (retakeable.length === 0) return '';
+          const overrides = ui.retakeOverrides || {};
+          const sim = window.simulateRetakeGpa(retakeable, overrides);
+          const selectedCodes = Object.keys(overrides);
+          return `
+            <div class="gpa-unassigned-bar gpa-retake-bar">
+              <div class="planner-card-head" style="margin-bottom:${ui.gpaShowRetakeSim ? '10px' : '0'};">
+                <span class="muted" style="font-size:12px;">🎯 <strong>Mô phỏng học cải thiện GPA</strong> (không tính môn Thể dục PE)</span>
+                <button type="button" class="clean-link-btn" id="btn-toggle-retake-sim">${ui.gpaShowRetakeSim ? 'Thu gọn' : 'Mở mô phỏng ›'}</button>
+              </div>
+              ${ui.gpaShowRetakeSim ? `
+                <div class="gpa-retake-controls">
+                  <select id="sel-retake-course" class="planner-input" style="flex:1; min-width:180px;">
+                    <option value="">+ Chọn môn muốn học cải thiện...</option>
+                    ${retakeable.map((c) => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.name || '')} (${Number(c.grade10 ?? (Number(c.grade4 || 0) * 2.5)).toFixed(1)} · ${c.credits} TC)</option>`).join('')}
+                  </select>
+                  <button type="button" class="secondary-btn" id="btn-retake-reset">Đặt lại</button>
+                </div>
+                ${selectedCodes.length > 0 ? `
+                  <div class="gpa-retake-list">
+                    ${selectedCodes.map((code) => {
+                      const c = retakeable.find((x) => x.code === code);
+                      if (!c) return '';
+                      const curG10 = Number(c.grade10 ?? (Number(c.grade4 || 0) * 2.5)).toFixed(1);
+                      return `
+                        <div class="gpa-retake-row">
+                          <span class="code-mono">${esc(code)}</span>
+                          <span class="muted" style="flex:1; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(c.name || '')} (${curG10} →)</span>
+                          <input type="number" class="inp-retake-grade planner-input" data-code="${esc(code)}" min="0" max="10" step="0.1" value="${overrides[code]}" style="width:72px;" />
+                          <button type="button" class="ghost-btn btn-retake-remove" data-code="${esc(code)}" title="Bỏ môn">✕</button>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : '<div class="muted" style="font-size:12px; margin-top:6px;">Chọn một hoặc nhiều môn đã học ở trên để xem mức tăng GPA tích lũy.</div>'}
+                <div class="gpa-retake-summary">
+                  <span>Hiện tại: <strong>${sim.currentGpa4.toFixed(2)}</strong>/4.0 (${sim.currentGpa10.toFixed(2)}/10)</span>
+                  <span>→ Dự kiến: <strong>${sim.projectedGpa4.toFixed(2)}</strong>/4.0 (${sim.projectedGpa10.toFixed(2)}/10)
+                    <strong class="gpa-delta ${sim.delta4 >= 0 ? 'up' : 'down'}">${sim.delta4 >= 0 ? '+' : ''}${sim.delta4.toFixed(2)}</strong>
+                  </span>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        })()}
+
         ${unassigned.length > 0 ? `
           <div class="gpa-unassigned-bar">
             <div class="planner-card-head" style="margin-bottom:${ui.gpaShowTermEditor ? '8px' : '0'};">
@@ -1109,6 +1230,46 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         renderOverview();
       });
     }
+
+    const btnRetakeSim = document.getElementById('btn-toggle-retake-sim');
+    if (btnRetakeSim) {
+      btnRetakeSim.addEventListener('click', () => {
+        ui.gpaShowRetakeSim = !ui.gpaShowRetakeSim;
+        renderOverview();
+      });
+    }
+    const selRetakeCourse = document.getElementById('sel-retake-course');
+    if (selRetakeCourse) {
+      selRetakeCourse.addEventListener('change', () => {
+        const code = selRetakeCourse.value;
+        if (!code) return;
+        ui.retakeOverrides = ui.retakeOverrides || {};
+        if (ui.retakeOverrides[code] === undefined) ui.retakeOverrides[code] = 8.5;
+        renderOverview();
+      });
+    }
+    const btnRetakeReset = document.getElementById('btn-retake-reset');
+    if (btnRetakeReset) {
+      btnRetakeReset.addEventListener('click', () => {
+        ui.retakeOverrides = {};
+        renderOverview();
+      });
+    }
+    dom.content.querySelectorAll('.inp-retake-grade').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const code = inp.dataset.code;
+        const val = Math.max(0, Math.min(10, Number(inp.value) || 0));
+        ui.retakeOverrides = ui.retakeOverrides || {};
+        ui.retakeOverrides[code] = val;
+        renderOverview();
+      });
+    });
+    dom.content.querySelectorAll('.btn-retake-remove').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (ui.retakeOverrides) delete ui.retakeOverrides[btn.dataset.code];
+        renderOverview();
+      });
+    });
 
     dom.content.querySelectorAll('.sel-assign-course-sem').forEach((sel) => {
       sel.addEventListener('change', async () => {

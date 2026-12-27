@@ -19,16 +19,13 @@
 const { isSsoUrl, isLmsLoginUrl, matchPortalIdForUrl } = require('./portals');
 const { getCourseByCode } = require('./curriculum-data');
 const { analyzeLearningStyle, buildPersonalizedRoadmap } = require('./learning-profile');
+const { loadBundledSelectors } = require('./selector-config');
 
-const STINFO_URL = 'https://mybk.hcmut.edu.vn/app/';
-const STINFO_FALLBACK_ROUTES = [
-  'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/thoi-khoa-bieu',
-  'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/ket-qua-hoc-tap',
-  'https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/lich-thi',
-  'https://mybk.hcmut.edu.vn/stinfo/',
-];
-const LMS_URL = 'https://lms.hcmut.edu.vn/my/';
-const DKMH_URL = 'https://mybk.hcmut.edu.vn/dkmh/home.action';
+const BUNDLED_SELECTORS = loadBundledSelectors();
+const STINFO_URL = BUNDLED_SELECTORS.portals.stinfoUrl;
+const STINFO_FALLBACK_ROUTES = BUNDLED_SELECTORS.portals.stinfoFallbackRoutes;
+const LMS_URL = BUNDLED_SELECTORS.portals.lmsUrl;
+const DKMH_URL = BUNDLED_SELECTORS.portals.dkmhUrl;
 const MAX_DEEP_LMS_COURSES = 8;
 const MAX_DEEP_AI_SUMMARIES = 3;
 
@@ -36,21 +33,25 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildStInfoSpaNavScript(keywords = []) {
+function buildStInfoSpaNavScript(keywords = [], selectors = BUNDLED_SELECTORS.selectors) {
   const safeKw = JSON.stringify(keywords);
+  const s = selectors || BUNDLED_SELECTORS.selectors;
+  const safeToggle = JSON.stringify(s.sidebarToggle || BUNDLED_SELECTORS.selectors.sidebarToggle);
+  const safeNavVis = JSON.stringify(s.navVisible || BUNDLED_SELECTORS.selectors.navVisible);
+  const safeCand = JSON.stringify(s.spaNavCandidates || BUNDLED_SELECTORS.selectors.spaNavCandidates);
   return `(() => {
     try {
       const kws = ${safeKw};
       const norm = (s) => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
       // Try expanding sidebar toggle if menu is collapsed
-      const toggle = document.querySelector('.sidebar-toggle, [data-widget="pushmenu"], button[aria-label*="menu" i], .navbar-toggler');
+      const toggle = document.querySelector(${safeToggle});
       if (toggle && typeof toggle.click === 'function') {
-        const navVisible = document.querySelector('nav a, .sidebar a, aside a');
+        const navVisible = document.querySelector(${safeNavVis});
         if (!navVisible || navVisible.offsetWidth === 0) {
           toggle.click();
         }
       }
-      const candidates = Array.from(document.querySelectorAll('a, button, [role="menuitem"], .nav-link, .menu-item, .card, li'));
+      const candidates = Array.from(document.querySelectorAll(${safeCand}));
       for (const el of candidates) {
         const txt = norm(el.innerText || el.textContent || '');
         if (!txt || txt.length > 75) continue;
@@ -68,10 +69,12 @@ function buildStInfoSpaNavScript(keywords = []) {
   })();`;
 }
 
-function buildDomReadyCheckScript() {
+function buildDomReadyCheckScript(selectors = BUNDLED_SELECTORS.selectors) {
+  const s = selectors || BUNDLED_SELECTORS.selectors;
+  const safeDomReady = JSON.stringify(s.domReady || BUNDLED_SELECTORS.selectors.domReady);
   return `(() => {
     try {
-      const hasTable = document.querySelectorAll('table tr, [role="row"], .course-info-container, .dashboard-card, [data-region="event-list-item"]').length >= 2;
+      const hasTable = document.querySelectorAll(${safeDomReady}).length >= 2;
       const textLen = document.body ? (document.body.innerText || '').trim().length : 0;
       return { ready: hasTable || textLen > 400, hasTable, textLen };
     } catch {
@@ -90,10 +93,12 @@ function createSyncOrchestrator({
   portalSync,
   plannerAi,
   aiKeyVault,
+  selectorConfigManager = null,
   onProgress = () => {},
   settleDelayMs = 1500,
   ssoWaitTimeoutMs = 90000,
 } = {}) {
+  const getCfg = () => (selectorConfigManager ? selectorConfigManager.getConfig() : BUNDLED_SELECTORS);
   let activeRun = null;
   let inspectorWin = null;
   let windowVisible = false;
@@ -150,7 +155,7 @@ function createSyncOrchestrator({
         });
       }
       if (win && typeof win.loadURL === 'function') {
-        win.loadURL(STINFO_URL).catch(() => {});
+        win.loadURL(getCfg().portals.stinfoUrl).catch(() => {});
       }
     }
 
@@ -198,7 +203,7 @@ function createSyncOrchestrator({
     while (Date.now() < deadline) {
       if (!win || win.isDestroyed() || (runState && runState.cancelled)) return;
       try {
-        const st = await win.webContents.executeJavaScript(buildDomReadyCheckScript(), true);
+        const st = await win.webContents.executeJavaScript(buildDomReadyCheckScript(getCfg().selectors), true);
         if (st && (st.hasTable || st.ready)) return;
       } catch {
         return;
@@ -422,7 +427,7 @@ function createSyncOrchestrator({
       await waitWhilePaused(runState);
       if (runState.cancelled || win.isDestroyed()) break;
       try {
-        const navRes = await win.webContents.executeJavaScript(buildStInfoSpaNavScript(tabKeywords), true);
+        const navRes = await win.webContents.executeJavaScript(buildStInfoSpaNavScript(tabKeywords, getCfg().selectors), true);
         if (navRes && navRes.clicked) {
           await waitForPageReady(win, runState);
           const subRaw = await win.webContents.executeJavaScript(extractScript, true);
@@ -526,7 +531,7 @@ function createSyncOrchestrator({
       // STEP 1: StInfo (/app/ + SPA tabs + direct TKB/transcript routes if needed)
       emit(0, 'Bước 1: Đang đọc Thông tin SV (Bảng điểm, TKB, Lịch thi)...');
       runState.portalStatus.stinfo = 'running';
-      const stRes = await navigateAndExtract(win, runState, STINFO_URL, portalSync.buildStInfoExtractScript(), {
+      const stRes = await navigateAndExtract(win, runState, getCfg().portals.stinfoUrl, portalSync.buildStInfoExtractScript(), {
         spaTabs: [
           ['thoi khoa bieu', 'lich hoc'],
           ['bang diem', 'ket qua hoc tap'],
@@ -563,7 +568,7 @@ function createSyncOrchestrator({
 
       // If timetable or transcript still missing, visit direct known HCMUT StInfo sub-routes
       if (!runState.cancelled && (stTimetableFound === 0 || stCoursesFound === 0)) {
-        for (const route of STINFO_FALLBACK_ROUTES) {
+        for (const route of getCfg().portals.stinfoFallbackRoutes) {
           if (runState.cancelled || win.isDestroyed()) break;
           if (route.includes('thoi-khoa-bieu') && stTimetableFound > 0) continue;
           if (route.includes('ket-qua-hoc-tap') && stCoursesFound > 0) continue;
@@ -614,7 +619,7 @@ function createSyncOrchestrator({
       // STEP 2: BK-LMS Dashboard
       emit(1, 'Bước 2: Đang đọc BK-LMS (Môn đang học & Deadline)...');
       runState.portalStatus.lms = 'running';
-      const lmsRes = await navigateAndExtract(win, runState, LMS_URL, portalSync.buildLmsExtractScript());
+      const lmsRes = await navigateAndExtract(win, runState, getCfg().portals.lmsUrl, portalSync.buildLmsExtractScript());
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
       let discoveredLmsCourses = [];
@@ -672,7 +677,7 @@ function createSyncOrchestrator({
       const dkmhStepIdx = normalizedMode === 'deep' ? 3 : 2;
       emit(dkmhStepIdx, `Bước ${dkmhStepIdx + 1}: Đang kiểm tra ĐKMH (Đợt mở & Nhóm lớp)...`);
       runState.portalStatus.dkmh = 'running';
-      const dkmhRes = await navigateAndExtract(win, runState, DKMH_URL, portalSync.buildDkmhExtractScript());
+      const dkmhRes = await navigateAndExtract(win, runState, getCfg().portals.dkmhUrl, portalSync.buildDkmhExtractScript());
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
       if (dkmhRes.error) {

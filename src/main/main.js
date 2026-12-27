@@ -19,6 +19,11 @@ const { createSettingsStore } = require('./settings');
 const { createCredentialVault } = require('./credentials');
 const { createExamsStore } = require('./exams-store');
 const { createNotesStore } = require('./notes-store');
+const {
+  createBackupArchive,
+  inspectBackupEnvelope,
+  restoreBackupToDir,
+} = require('./backup-manager');
 const { checkForUpdates, downloadUpdateInstaller } = require('./updater');
 const {
   CURRICULUM_META,
@@ -56,6 +61,7 @@ const {
   buildPersonalizedRoadmap,
 } = require('./learning-profile');
 const { createSyncOrchestrator } = require('./sync-orchestrator');
+const { createSelectorConfigManager } = require('./selector-config');
 const {
   createAiKeyVault,
   extractExamWithAi,
@@ -105,6 +111,7 @@ let academicStore = null;
 let telegramVault = null;
 let reminderEngine = null;
 let syncOrchestrator = null;
+let selectorConfigManager = null;
 let currentSettings = null;
 let activePortalId = 'lms';
 let activeMode = 'portal'; // 'portal' | 'exam' | 'planner'
@@ -2023,6 +2030,98 @@ function registerIpcHandlers() {
     return reminderEngine.sendTestMobile(channel || 'both');
   });
 
+  ipcMain.handle('backup:export', async (_event, opts = {}) => {
+    try {
+      const userDataDir = app.getPath('userData');
+      const password = String((opts && opts.password) || '');
+      const stamp = new Date().toISOString().slice(0, 10);
+      const saveRes = await dialog.showSaveDialog(mainWindow, {
+        title: 'Xuất bản sao lưu dữ liệu MyBK Desktop',
+        defaultPath: `mybk-backup-${stamp}.mybkbackup`,
+        filters: [{ name: 'MyBK Backup', extensions: ['mybkbackup', 'json'] }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { ok: false, canceled: true };
+      }
+      const { envelope, fileNames } = createBackupArchive(userDataDir, {
+        password,
+        appVersion: app.getVersion(),
+      });
+      fs.writeFileSync(saveRes.filePath, JSON.stringify(envelope, null, 2), 'utf8');
+      return {
+        ok: true,
+        filePath: saveRes.filePath,
+        encrypted: envelope.encrypted,
+        fileCount: fileNames.length,
+        fileNames,
+      };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể xuất bản sao lưu.' };
+    }
+  });
+
+  ipcMain.handle('backup:inspect', async () => {
+    try {
+      const openRes = await dialog.showOpenDialog(mainWindow, {
+        title: 'Chọn file sao lưu MyBK Desktop để khôi phục',
+        properties: ['openFile'],
+        filters: [{ name: 'MyBK Backup', extensions: ['mybkbackup', 'json'] }],
+      });
+      if (openRes.canceled || !openRes.filePaths || !openRes.filePaths[0]) {
+        return { ok: false, canceled: true };
+      }
+      const filePath = openRes.filePaths[0];
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const meta = inspectBackupEnvelope(raw);
+      return { ok: true, filePath, ...meta };
+    } catch (err) {
+      return { ok: false, error: err.message || 'File backup không hợp lệ.' };
+    }
+  });
+
+  ipcMain.handle('backup:import', async (_event, opts = {}) => {
+    try {
+      const filePath = String((opts && opts.filePath) || '');
+      if (!filePath || !fs.existsSync(filePath)) {
+        return { ok: false, error: 'Không tìm thấy file sao lưu đã chọn.' };
+      }
+      const password = String((opts && opts.password) || '');
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const userDataDir = app.getPath('userData');
+      const result = restoreBackupToDir(userDataDir, raw, { password });
+
+      // Reload in-memory stores so restored data takes effect immediately
+      settingsStore = createSettingsStore(userDataDir);
+      examsStore = createExamsStore(userDataDir);
+      notesStore = createNotesStore(userDataDir);
+      academicStore = createAcademicStore(path.join(userDataDir, 'academic-db.json'));
+      broadcastPlannerUpdated();
+      sendToShell('app:toast', {
+        message: `Đã khôi phục ${result.restoredFiles.length} tệp dữ liệu (đã lưu .bak dự phòng).`,
+        type: 'success',
+      });
+
+      return {
+        ok: true,
+        restoredFiles: result.restoredFiles,
+        backedUpFiles: result.backedUpFiles,
+        settings: settingsStore.get(),
+      };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể khôi phục dữ liệu.' };
+    }
+  });
+
+  ipcMain.handle('sync:get-selector-status', () => {
+    if (!selectorConfigManager) return { ok: false, error: 'Chưa khởi tạo selector config.' };
+    return { ok: true, status: selectorConfigManager.getStatus() };
+  });
+
+  ipcMain.handle('sync:refresh-selectors', async () => {
+    if (!selectorConfigManager) return { ok: false, error: 'Chưa khởi tạo selector config.' };
+    return selectorConfigManager.refresh();
+  });
+
   ipcMain.handle('ui:set-modal-open', (_event, open) => {
     isModalOpen = Boolean(open);
     layoutActiveView();
@@ -2109,7 +2208,12 @@ if (!gotLock) {
     });
     reminderEngine.start(60000);
 
+    selectorConfigManager = createSelectorConfigManager({ userDataDir });
+    // Non-blocking background refresh on startup (falls back to bundled/cache if offline)
+    selectorConfigManager.refresh().catch(() => {});
+
     syncOrchestrator = createSyncOrchestrator({
+      selectorConfigManager,
       createHiddenWindow: () =>
         new BrowserWindow({
           width: 1200,
