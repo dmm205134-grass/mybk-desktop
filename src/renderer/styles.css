@@ -6050,3 +6050,11 @@ html[data-theme="light"] .roadmap-course-chip.chip-warn {
   gap: 8px;
   font-size: 12px;
 }
+
+/* === v5.1.1: GPA Simulator label spacing fix === */
+.gpa-sim-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}

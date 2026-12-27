@@ -343,7 +343,11 @@ function analyzeLearningStyle(academicState = {}) {
   const entries = Object.values(coursesMap).filter((c) => c && typeof c === 'object');
 
   const completed = entries.filter((c) => c.status === 'completed');
-  const failed = entries.filter((c) => c.status === 'failed');
+  const failed = entries.filter(
+    (c) =>
+      c.status === 'failed' &&
+      !(c.grade10 === 0 && !c.semesterTaken && !c.semester && !c.manualOverride)
+  );
   const { completedSet, inProgressSet } = collectEffectiveStatuses(academicState);
 
   const creditsByTerm = new Map();
@@ -388,19 +392,19 @@ function analyzeLearningStyle(academicState = {}) {
 
     if (tc > 0 && c.status === 'completed') {
       bucket.totalCredits += tc;
-    }
-    if (tc > 0 && g10 !== null && g4 !== null) {
-      bucket.sum10 += g10 * tc;
-      bucket.sum4 += g4 * tc;
-      bucket.gpaCredits += tc;
-      if (!parsed) {
-        unassignedGpaCourses.push({
-          code,
-          name: c.name || (cat && cat.name) || code,
-          credits: tc,
-          grade10: g10,
-          grade4: g4,
-        });
+      if (g10 !== null && g4 !== null) {
+        bucket.sum10 += g10 * tc;
+        bucket.sum4 += g4 * tc;
+        bucket.gpaCredits += tc;
+        if (!parsed) {
+          unassignedGpaCourses.push({
+            code,
+            name: c.name || (cat && cat.name) || code,
+            credits: tc,
+            grade10: g10,
+            grade4: g4,
+          });
+        }
       }
     }
     bucket.courses.push({

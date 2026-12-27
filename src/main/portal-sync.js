@@ -615,6 +615,10 @@ function convertGrade(rawGrade10, rawLetter) {
     if (grade10 >= 4.0) {
       return { grade10, grade4: 1.0, letter: upperLetter || 'D', status: 'completed' };
     }
+    // A bare "0" with no explicit "F" letter usually comes from untaken/blank curriculum rows on StInfo
+    if (grade10 === 0 && upperLetter !== 'F') {
+      return { grade10: null, grade4: null, letter: '', status: 'not_started' };
+    }
     return { grade10, grade4: 0.0, letter: upperLetter || 'F', status: 'failed' };
   }
 

@@ -61,3 +61,35 @@ test('v5.1 P0.3: simulateRetakeGpa computes cumulative GPA delta and strictly ex
   assert.equal(sim.delta4, 1.0);
   assert.equal(sim.modifiedCount, 1);
 });
+
+test('v5.1.1: phantom 0.0 grades without letter F are not marked failed and failed rows do not drag semester GPA chart', () => {
+  const { normalizeStInfoPayload } = require('../src/main/portal-sync');
+  const { analyzeLearningStyle } = require('../src/main/learning-profile');
+
+  // Simulate StInfo payload with a bare 0 (no letter F) vs explicit F
+  const normalized = normalizeStInfoPayload({
+    courses: [
+      { code: 'EE2023', name: 'Untaken', credits: 3, grade10: '0', letter: '' },
+      { code: 'EE2025', name: 'Real Fail', credits: 3, grade10: '0', letter: 'F', semesterTaken: 'HK251' },
+      { code: 'MT1003', name: 'Giai tich 1', credits: 4, grade10: '8.5', letter: 'A', semesterTaken: 'HK252' },
+    ],
+  });
+  const byCode = Object.fromEntries(normalized.courses.map((c) => [c.code, c]));
+  assert.equal(byCode.EE2023.status, 'not_started');
+  assert.equal(byCode.EE2023.grade10, null);
+  assert.equal(byCode.EE2025.status, 'failed');
+
+  // Even if legacy academic-db.json already has phantom failed 0.0 rows without semester,
+  // analyzeLearningStyle must exclude them from GPA buckets and retakeCandidates.
+  const analysis = analyzeLearningStyle({
+    courses: {
+      EE2023: { code: 'EE2023', credits: 3, status: 'failed', grade10: 0, grade4: 0, letter: 'F' },
+      MT1003: { code: 'MT1003', credits: 4, status: 'completed', grade10: 8.5, grade4: 4.0, semesterTaken: '' },
+    },
+  });
+  assert.equal(analysis.retakeCandidates.some((x) => x.code === 'EE2023'), false);
+  const khac = analysis.gpaHistory.find((s) => s.semester === 'KHAC');
+  assert.ok(khac);
+  assert.equal(khac.gpa10, 8.5);
+});
+
