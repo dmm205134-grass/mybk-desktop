@@ -694,6 +694,24 @@ function createAcademicStore(filePath) {
       state.lmsCourses = res.items;
       totalProcessed += res.count;
 
+      // If syncing the current-semester BK-LMS dashboard, reset stale automated in_progress
+      // courses that are NOT in the current semester back to not_started.
+      if (normalizedSource === 'lms' && data.replaceStaleInProgress === true) {
+        const activeLmsCodes = new Set(
+          data.lmsCourses
+            .map((lc) => normalizeCode(lc && (lc.courseCode || lc.code)))
+            .filter((c) => /^[A-Z]{2}\d{4}$/.test(c))
+        );
+        if (activeLmsCodes.size > 0) {
+          for (const [oldCode, oldEntry] of Object.entries(state.courses)) {
+            if (!oldEntry || oldEntry.manualOverride === true) continue;
+            if (oldEntry.status === 'in_progress' && !activeLmsCodes.has(oldCode)) {
+              state.courses[oldCode] = { ...oldEntry, status: 'not_started' };
+            }
+          }
+        }
+      }
+
       // Reflect active LMS courses in student's actual course statuses (without overriding completed or manualOverride)
       for (const lc of data.lmsCourses) {
         const code = normalizeCode(lc && (lc.courseCode || lc.code));

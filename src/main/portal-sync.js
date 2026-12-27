@@ -1863,10 +1863,24 @@ function normalizeLmsPayload(raw) {
         ? input.lmsCourses
         : (Array.isArray(input.courses) ? input.courses : []));
 
+  const isNonCreditLmsCard = (shortN, fullN) => {
+    const combined = `${shortN} ${fullN}`;
+    if (/(?:^|[_\s(])LCN(?:[_\s)]|$)/i.test(combined)) return true;
+    if (/lớp\s*chủ\s*nhiệm/i.test(combined)) return true;
+    return false;
+  };
+
+  // Detect if rawCourses has explicit semesterGroup headers (e.g. "Học kỳ (Semester) 1/2026-2027")
+  const firstSemGroup = rawCourses.find((x) => x && x.semesterGroup)?.semesterGroup || '';
+
   for (const item of rawCourses) {
     if (!item || typeof item !== 'object') continue;
+    if (firstSemGroup && item.semesterGroup && item.semesterGroup !== firstSemGroup) continue;
+
     const name = normalizeWhitespace(item.name || '');
     const shortName = normalizeWhitespace(item.shortName || '');
+    if (isNonCreditLmsCard(shortName, name)) continue;
+
     const url = normalizeWhitespace(item.url || '');
     const id = normalizeWhitespace(item.lmsId || item.id || '');
     const code =
@@ -1887,7 +1901,7 @@ function normalizeLmsPayload(raw) {
         name: name || shortName || code,
         shortName,
         url,
-        semester: normalizeSemesterTag(item.semester || shortName || name),
+        semester: normalizeSemesterTag(item.semester || item.semesterGroup || shortName || name),
         lecturer: normalizeWhitespace(item.lecturer || ''),
         progress: progressNum == null ? null : Math.max(0, Math.min(100, progressNum)),
         sections: Array.isArray(item.sections) ? item.sections : [],
@@ -2000,11 +2014,13 @@ function normalizeLmsPayload(raw) {
     }
   }
 
+  const lmsCoursesList = Array.from(courseMap.values());
   return {
     source: 'lms',
     extractedAt,
     pageUrl,
-    lmsCourses: Array.from(courseMap.values()),
+    lmsCourses: lmsCoursesList,
+    replaceStaleInProgress: lmsCoursesList.length > 0 && !rawSections.length,
     deadlines,
     announcements: Array.from(annMap.values()),
   };

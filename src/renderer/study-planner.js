@@ -1574,7 +1574,25 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const { state } = ui.data;
     const summaries = state.summaries || {};
     const allDeadlines = Array.isArray(state.deadlines) ? state.deadlines : [];
-    const allCourses = buildMergedCourseList();
+    const rawAllCourses = buildMergedCourseList();
+
+    // Detect if student has already passed at least 1 PE1 (Học phần 1) or PE2 (Học phần 2) course
+    const isPe1 = (c) => /^PE1\d{3}$/i.test(c.code) || (/^PE\d{4}$/i.test(c.code) && /học\s*phần\s*1/i.test(c.name || ''));
+    const isPe2 = (c) => /^PE2\d{3}$/i.test(c.code) || (/^PE\d{4}$/i.test(c.code) && /học\s*phần\s*2/i.test(c.name || ''));
+    const hasPassedPe1 = rawAllCourses.some((c) => isPe1(c) && c.status === 'completed');
+    const hasPassedPe2 = rawAllCourses.some((c) => isPe2(c) && c.status === 'completed');
+
+    let hiddenPeCount = 0;
+    const allCourses = rawAllCourses.filter((c) => {
+      const redundantPe =
+        c.status !== 'completed' &&
+        ((hasPassedPe1 && isPe1(c)) || (hasPassedPe2 && isPe2(c)));
+      if (redundantPe && !ui.showHiddenPe) {
+        hiddenPeCount += 1;
+        return false;
+      }
+      return true;
+    });
 
     const inProgList = allCourses.filter((c) => c.status === 'in_progress');
     const compList = allCourses.filter((c) => c.status === 'completed' || c.status === 'failed');
@@ -1600,7 +1618,10 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
           <button type="button" class="semester-pill${ui.courseFilter === 'mine' ? ' active' : ''}" data-cfilter="mine">📚 Của tôi (${mineList.length})</button>
           <button type="button" class="semester-pill${ui.courseFilter === 'catalog' ? ' active' : ''}" data-cfilter="catalog">📖 Toàn bộ CTĐT (${allCourses.length})</button>
         </div>
-        <input type="search" id="planner-course-search" class="subject-search-input" value="${esc(ui.courseSearch)}" placeholder="Tìm mã hoặc tên môn..." />
+        <div style="display:flex; align-items:center; gap:8px;">
+          ${(hiddenPeCount > 0 || ui.showHiddenPe) ? `<button type="button" id="btn-toggle-hidden-pe" class="clean-link-btn">${ui.showHiddenPe ? 'Ẩn môn TDTT đã đủ' : `Hiện ${hiddenPeCount} môn TDTT đã ẩn`}</button>` : ''}
+          <input type="search" id="planner-course-search" class="subject-search-input" value="${esc(ui.courseSearch)}" placeholder="Tìm mã hoặc tên môn..." />
+        </div>
       </div>
 
       <div class="course-master-detail">
@@ -1608,6 +1629,14 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         <div class="course-detail-pane" id="planner-course-detail-pane"></div>
       </div>
     `;
+
+    const btnTogglePe = document.getElementById('btn-toggle-hidden-pe');
+    if (btnTogglePe) {
+      btnTogglePe.addEventListener('click', () => {
+        ui.showHiddenPe = !ui.showHiddenPe;
+        renderCourses();
+      });
+    }
 
     const renderMasterAndDetail = () => {
       const listEl = document.getElementById('planner-course-master-list');

@@ -739,20 +739,26 @@ function createSyncOrchestrator({
             }
           }
 
+          // Auto-summarize current-semester BK-LMS courses (both quick & deep modes)
+          // so AI infers what each English/Vietnamese LMS course is and caches a short analysis.
           if (typeof plannerAi.summarizeCourseWithAi === 'function') {
             const existingSummaries = currentState.summaries || {};
             const activeLmsCodes = (currentState.lmsCourses || [])
-              .map((c) => String(c.code || '').toUpperCase())
-              .filter((code) => code && !existingSummaries[code])
-              .slice(0, MAX_DEEP_AI_SUMMARIES);
+              .map((c) => String(c.code || c.courseCode || '').toUpperCase())
+              .filter((code) => /^[A-Z]{2}\d{4}$/.test(code) && !existingSummaries[code])
+              .slice(0, Math.max(MAX_DEEP_AI_SUMMARIES, 6));
 
             for (const code of activeLmsCodes) {
               if (runState.cancelled) break;
               try {
-                const course = getCourseByCode(code) || { code, name: code, credits: 3 };
                 const lmsData = (currentState.lmsCourses || []).find(
-                  (c) => String(c.code || '').toUpperCase() === code
+                  (c) => String(c.code || c.courseCode || '').toUpperCase() === code
                 );
+                const course = getCourseByCode(code) || {
+                  code,
+                  name: (lmsData && lmsData.name) || code,
+                  credits: 3,
+                };
                 const summary = await plannerAi.summarizeCourseWithAi({ apiKey, course, lmsData });
                 academicStore.saveCourseSummary(code, summary);
                 runState.stats.aiSummariesGenerated += 1;
