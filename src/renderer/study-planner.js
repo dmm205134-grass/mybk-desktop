@@ -91,6 +91,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     btnOpenManual: document.getElementById('btn-planner-open-manual'),
     btnSyncAll: document.getElementById('btn-planner-sync-all'),
     btnSyncDeep: document.getElementById('btn-planner-sync-deep'),
+    btnResetSync: document.getElementById('btn-planner-reset-sync'),
     btnToggleSyncWin: document.getElementById('btn-planner-toggle-sync-win'),
     btnCaptureSync: document.getElementById('btn-planner-capture-sync'),
     btnCaptureSyncInline: document.getElementById('btn-planner-capture-sync-inline'),
@@ -439,10 +440,11 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
 
     const svgW = 580;
     const svgH = 225;
-    const padL = 38;
+    const padL = 44;
     const padR = 26;
     const padT = 24;
     const padB = 32;
+    const innerPadX = 16;
     const plotW = svgW - padL - padR;
     const plotH = svgH - padT - padB;
     const baseY = padT + plotH;
@@ -454,7 +456,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       : Math.max(0, Math.floor(minValRaw - 1.2));
     const span = Math.max(is4 ? 1.0 : 2.0, maxScale - minScale);
 
-    const xFor = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + (plotW * idx) / (points.length - 1));
+    const xFor = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + innerPadX + ((plotW - innerPadX * 2) * idx) / (points.length - 1));
     const yFor = (val) => padT + plotH - ((Math.max(minScale, Math.min(maxScale, val)) - minScale) / span) * plotH;
 
     const mapped = points.map((p, idx) => ({
@@ -1479,6 +1481,49 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     return 3;
   }
 
+  function cleanUiCourseName(rawName) {
+    let n = String(rawName || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    n = n.replace(/^Course\s*name\s*:?\s*/i, '').trim();
+    if (!n) return '';
+    const codeMatch = n.match(/\(([A-Z]{2}\d{4})\)/i);
+    if (codeMatch) {
+      const firstIdx = n.indexOf(codeMatch[0]);
+      const secondIdx = n.indexOf(codeMatch[0], firstIdx + codeMatch[0].length);
+      if (secondIdx > firstIdx + 6) {
+        const prefixBeforeCode = n.slice(0, firstIdx).trim();
+        if (prefixBeforeCode.length >= 4) {
+          const dupStart = n.indexOf(prefixBeforeCode, firstIdx + 1);
+          if (dupStart > firstIdx) {
+            n = n.slice(0, dupStart).trim();
+          }
+        }
+      }
+    }
+    if (n.length >= 40) {
+      const probe = n.slice(0, 22).trim();
+      if (probe.length >= 16) {
+        const dupIdx = n.indexOf(probe, 22);
+        if (dupIdx > 22) n = n.slice(0, dupIdx).trim();
+      }
+    }
+    return n.replace(/\s*(?:\.{3}|…)\s*$/, '').trim();
+  }
+
+  function inferUiCredits(code, name, recCredits, catCredits) {
+    if (catCredits != null && Number(catCredits) > 0 && (recCredits == null || recCredits === '' || Number(recCredits) <= 0)) {
+      return Number(catCredits);
+    }
+    if (recCredits != null && recCredits !== '' && Number.isFinite(Number(recCredits))) {
+      const num = Number(recCredits);
+      if (num > 0) return num;
+      if (/^(PE|MI|SA|SK)\d/i.test(code)) return 0;
+    }
+    if (/^(PE|MI|SA|SK)\d/i.test(code)) return 0;
+    if (/(?:\(lab\)|thí\s*nghiệm|thực\s*hành)/i.test(String(name || ''))) return 1;
+    if (catCredits != null && Number.isFinite(Number(catCredits))) return Number(catCredits);
+    return 3;
+  }
+
   function buildMergedCourseList() {
     const { state, curriculum } = ui.data;
     const coursesMap = state.courses || {};
@@ -1493,11 +1538,16 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     for (const [code, rec] of Object.entries(coursesMap)) {
       if (!rec || typeof rec !== 'object') continue;
       const cat = catalogByCode.get(code);
+      const cleanName = cleanUiCourseName(rec.name || '');
+      const displayName = (cat && cat.name && (!cleanName || cleanName === code || /_[A-Z0-9]{2,}/.test(cleanName)))
+        ? cat.name
+        : (cleanName || (cat && cat.name) || code);
+      const semTag = rec.semesterTaken || rec.semester || (cat && cat.semester) || 'Ngoài khung';
       merged.set(code, {
         code,
-        name: rec.name || (cat && cat.name) || code,
-        credits: resolveCredits(rec.credits, cat && cat.credits, 3),
-        semester: rec.semester || (cat && cat.semester) || 'Ngoài khung',
+        name: displayName,
+        credits: inferUiCredits(code, displayName, rec.credits, cat && cat.credits),
+        semester: semTag,
         status: rec.status || 'not_started',
         grade10: rec.grade10 ?? null,
         letter: rec.letter || '',
@@ -1513,17 +1563,21 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       if (!isValidHcmutCode(code)) continue;
       const cat = catalogByCode.get(code);
       const prev = merged.get(code);
+      const cleanLmsName = cleanUiCourseName(lc.name || '');
+      const prevRealName = prev && prev.name && prev.name !== code ? cleanUiCourseName(prev.name) : '';
+      const displayName = (cat && cat.name) || (prevRealName && !/_[A-Z0-9]{2,}/.test(prevRealName) ? prevRealName : '') || cleanLmsName || prevRealName || code;
+      const prevRealSem = prev && prev.semester && prev.semester !== 'Ngoài khung' ? prev.semester : '';
       merged.set(code, {
         code,
-        name: (prev && prev.name && prev.name !== code ? prev.name : '') || (cat && cat.name) || lc.name || code,
-        credits: resolveCredits(prev && prev.credits, cat && cat.credits, 3),
-        semester: (prev && prev.semester) || lc.semester || (cat && cat.semester) || 'Kỳ này',
+        name: displayName,
+        credits: inferUiCredits(code, displayName, prev && prev.credits, cat && cat.credits),
+        semester: lc.semester || prevRealSem || (cat && cat.semester) || 'Kỳ này',
         status: (prev && prev.status === 'completed') ? 'completed' : 'in_progress',
         grade10: prev ? prev.grade10 : null,
         letter: prev ? prev.letter : '',
         prerequisites: (cat && cat.prerequisites) || [],
         inCatalog: Boolean(cat),
-        lms: lc,
+        lms: { ...lc, name: cleanLmsName || lc.name },
       });
     }
 
@@ -1534,10 +1588,11 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       const cat = catalogByCode.get(code);
       const prev = merged.get(code);
       if (!prev) {
+        const displayName = (cat && cat.name) || cleanUiCourseName(tt.courseName || tt.name || '') || code;
         merged.set(code, {
           code,
-          name: (cat && cat.name) || tt.courseName || tt.name || code,
-          credits: resolveCredits(cat && cat.credits, 3),
+          name: displayName,
+          credits: inferUiCredits(code, displayName, null, cat && cat.credits),
           semester: tt.semester || (cat && cat.semester) || 'Kỳ này',
           status: 'in_progress',
           grade10: null,
@@ -2957,6 +3012,32 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     }
     if (dom.btnSyncAll) dom.btnSyncAll.disabled = Boolean(p.running);
     if (dom.btnSyncDeep) dom.btnSyncDeep.disabled = Boolean(p.running);
+    if (dom.btnResetSync) dom.btnResetSync.disabled = Boolean(p.running);
+  }
+
+  async function triggerResetAndSync(mode = 'quick') {
+    if (typeof window.mybk.plannerResetAndSync !== 'function') {
+      return triggerSyncAll(mode);
+    }
+    if (!window.confirm('Xóa toàn bộ dữ liệu điểm/môn/lịch đồng bộ cũ bị lỗi và tải mới 100% từ MyBK & BK-LMS? (Nhắc nhở & phương án ĐKMH đã lưu vẫn được giữ nguyên.)')) {
+      return;
+    }
+    if (dom.syncBadge) dom.syncBadge.textContent = 'Đang làm sạch & đồng bộ lại...';
+    const res = await window.mybk.plannerResetAndSync({ mode });
+    if (res && res.data) {
+      ui.data = res.data;
+      render();
+    }
+    if (res && res.ok) {
+      if (dom.syncBadge) dom.syncBadge.textContent = `Đồng bộ lại lúc ${new Date().toLocaleTimeString('vi-VN')}`;
+      showToast('Đã làm sạch dữ liệu cũ và đồng bộ mới 100%!', 'success');
+    } else if (res && res.cancelled) {
+      if (dom.syncBadge) dom.syncBadge.textContent = 'Đã hủy đồng bộ';
+      showToast('Đã hủy tiến trình đồng bộ.', 'info');
+    } else {
+      if (dom.syncBadge) dom.syncBadge.textContent = 'Đồng bộ chưa hoàn tất';
+      showToast((res && res.error) || 'Không thể làm sạch & đồng bộ lại.', 'error');
+    }
   }
 
   async function triggerSyncAll(mode = 'quick') {
@@ -3032,6 +3113,12 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       dom.btnSyncDeep.addEventListener('click', () => {
         closeSyncMenu();
         triggerSyncAll('deep');
+      });
+    }
+    if (dom.btnResetSync) {
+      dom.btnResetSync.addEventListener('click', () => {
+        closeSyncMenu();
+        triggerResetAndSync('quick');
       });
     }
     if (dom.btnToggleSyncWin) {

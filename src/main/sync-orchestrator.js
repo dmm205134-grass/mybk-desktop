@@ -42,7 +42,15 @@ function buildStInfoSpaNavScript(keywords = [], selectors = BUNDLED_SELECTORS.se
   return `(() => {
     try {
       const kws = ${safeKw};
-      const norm = (s) => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+      const norm = (s) => String(s || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const docs = [document];
+      try {
+        for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+          try {
+            if (frame.contentDocument && frame.contentDocument.body) docs.push(frame.contentDocument);
+          } catch {}
+        }
+      } catch {}
       // Try expanding sidebar toggle if menu is collapsed
       const toggle = document.querySelector(${safeToggle});
       if (toggle && typeof toggle.click === 'function') {
@@ -51,15 +59,25 @@ function buildStInfoSpaNavScript(keywords = [], selectors = BUNDLED_SELECTORS.se
           toggle.click();
         }
       }
-      const candidates = Array.from(document.querySelectorAll(${safeCand}));
-      for (const el of candidates) {
-        const txt = norm(el.innerText || el.textContent || '');
-        if (!txt || txt.length > 75) continue;
-        if (kws.some((kw) => txt.includes(kw))) {
+      const candidates = [];
+      for (const doc of docs) {
+        for (const el of Array.from(doc.querySelectorAll(${safeCand}))) {
+          const txt = norm(el.innerText || el.textContent || '');
+          if (!txt || txt.length > 75) continue;
           if (typeof el.click === 'function') {
-            el.click();
-            return { clicked: true, label: (el.innerText || '').trim().slice(0, 60) };
+            candidates.push({ el, txt });
           }
+        }
+      }
+      for (const kw of kws) {
+        const kwNorm = norm(kw);
+        const matches = candidates
+          .filter((c) => c.txt.includes(kwNorm))
+          .sort((a, b) => a.txt.length - b.txt.length);
+        if (matches.length > 0) {
+          const best = matches[0];
+          best.el.click();
+          return { clicked: true, label: (best.el.innerText || '').trim().slice(0, 60) };
         }
       }
       return { clicked: false };
@@ -69,12 +87,46 @@ function buildStInfoSpaNavScript(keywords = [], selectors = BUNDLED_SELECTORS.se
   })();`;
 }
 
-function buildDomReadyCheckScript(selectors = BUNDLED_SELECTORS.selectors) {
+function buildDomReadyCheckScript(selectors = BUNDLED_SELECTORS.selectors, expectKind = '') {
   const s = selectors || BUNDLED_SELECTORS.selectors;
   const safeDomReady = JSON.stringify(s.domReady || BUNDLED_SELECTORS.selectors.domReady);
+  const safeExpect = JSON.stringify(expectKind || '');
   return `(() => {
     try {
-      const hasTable = document.querySelectorAll(${safeDomReady}).length >= 2;
+      const expectKind = ${safeExpect};
+      const docs = [document];
+      try {
+        for (const frame of Array.from(document.querySelectorAll('iframe'))) {
+          try {
+            if (frame.contentDocument && frame.contentDocument.body) docs.push(frame.contentDocument);
+          } catch {}
+        }
+      } catch {}
+      if (expectKind === 'lms') {
+        const courseCount = docs.reduce((sum, d) => sum + d.querySelectorAll('.course-info-container, .dashboard-card, .coursebox, a[href*="/course/view.php?id="]').length, 0);
+        return { ready: courseCount >= 1, courseCount };
+      }
+      if (expectKind === 'transcript') {
+        let rows = 0;
+        let hasText = false;
+        for (const d of docs) {
+          rows += d.querySelectorAll('table tr, [role="row"]').length;
+          const bt = d.body ? (d.body.innerText || '') : '';
+          if (/tích\\s*lũy|tich\\s*luy|điểm\\s*tổng\\s*kết|diem\\s*tk|[A-Z]{2}\\d{4}/i.test(bt)) hasText = true;
+        }
+        return { ready: rows >= 3 && hasText, rows, hasText };
+      }
+      if (expectKind === 'timetable') {
+        let rows = 0;
+        let hasCode = false;
+        for (const d of docs) {
+          rows += d.querySelectorAll('table tr, [role="row"]').length;
+          const bt = d.body ? (d.body.innerText || '') : '';
+          if (/[A-Z]{2}\\d{4}/i.test(bt)) hasCode = true;
+        }
+        return { ready: rows >= 2 && hasCode, rows, hasCode };
+      }
+      const hasTable = docs.some((d) => d.querySelectorAll(${safeDomReady}).length >= 2);
       const textLen = document.body ? (document.body.innerText || '').trim().length : 0;
       return { ready: hasTable || textLen > 400, hasTable, textLen };
     } catch {
@@ -192,19 +244,19 @@ function createSyncOrchestrator({
     }
   }
 
-  async function waitForPageReady(win, runState) {
+  async function waitForPageReady(win, runState, expectKind = '') {
     if (settleDelayMs <= 50) {
       await sleep(settleDelayMs);
       return;
     }
     const maxWait = Math.max(settleDelayMs, 200);
-    const deadline = Date.now() + Math.min(maxWait * 3, 5500);
+    const deadline = Date.now() + Math.min(maxWait * 4, 7000);
     await sleep(Math.min(settleDelayMs, 900));
     while (Date.now() < deadline) {
       if (!win || win.isDestroyed() || (runState && runState.cancelled)) return;
       try {
-        const st = await win.webContents.executeJavaScript(buildDomReadyCheckScript(getCfg().selectors), true);
-        if (st && (st.hasTable || st.ready)) return;
+        const st = await win.webContents.executeJavaScript(buildDomReadyCheckScript(getCfg().selectors, expectKind), true);
+        if (st && (st.ready || (!expectKind && st.hasTable))) return;
       } catch {
         return;
       }
@@ -393,7 +445,7 @@ function createSyncOrchestrator({
     return false;
   }
 
-  async function navigateAndExtract(win, runState, url, extractScript, { spaTabs = [] } = {}) {
+  async function navigateAndExtract(win, runState, url, extractScript, { spaTabs = [], expectKind = '' } = {}) {
     await waitWhilePaused(runState);
     if (runState.cancelled || win.isDestroyed()) {
       runState.cancelled = true;
@@ -408,7 +460,7 @@ function createSyncOrchestrator({
       }
     }
 
-    await waitForPageReady(win, runState);
+    await waitForPageReady(win, runState, expectKind);
     const authed = await ensureAuthenticated(win, runState, url);
     if (!authed) {
       return { error: 'Chưa đăng nhập SSO HCMUT.', payloads: [] };
@@ -422,14 +474,19 @@ function createSyncOrchestrator({
       return { error: err.message || 'Lỗi đọc dữ liệu trang.', payloads };
     }
 
-    // Optional SPA sub-tab traversal (for MyBK /app/ Bảng điểm, TKB, Lịch thi)
+    // Optional SPA sub-tab traversal (for MyBK /app/ Bảng điểm học kỳ, TKB, Lịch thi)
     for (const tabKeywords of spaTabs) {
       await waitWhilePaused(runState);
       if (runState.cancelled || win.isDestroyed()) break;
       try {
         const navRes = await win.webContents.executeJavaScript(buildStInfoSpaNavScript(tabKeywords, getCfg().selectors), true);
         if (navRes && navRes.clicked) {
-          await waitForPageReady(win, runState);
+          const tabExpect = tabKeywords.some((k) => String(k).includes('bang diem') || String(k).includes('diem hoc ky'))
+            ? 'transcript'
+            : tabKeywords.some((k) => String(k).includes('thoi khoa bieu') || String(k).includes('lich hoc'))
+              ? 'timetable'
+              : '';
+          await waitForPageReady(win, runState, tabExpect);
           const subRaw = await win.webContents.executeJavaScript(extractScript, true);
           if (subRaw) payloads.push(subRaw);
         }
@@ -534,7 +591,8 @@ function createSyncOrchestrator({
       const stRes = await navigateAndExtract(win, runState, getCfg().portals.stinfoUrl, portalSync.buildStInfoExtractScript(), {
         spaTabs: [
           ['thoi khoa bieu', 'lich hoc'],
-          ['bang diem hoc ky', 'ket qua hoc tap', 'bang diem'],
+          ['ket qua hoc tap'],
+          ['bang diem hoc ky', 'diem hoc ky', 'bang diem'],
           ['lich thi'],
         ],
       });
@@ -542,17 +600,22 @@ function createSyncOrchestrator({
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
       let stCoursesFound = 0;
+      let stTranscriptFound = 0;
       let stTimetableFound = 0;
       let stExamsFound = 0;
 
       const absorbStInfoPayloads = (payloads = []) => {
         for (const raw of payloads) {
           const norm = portalSync.normalizeStInfoPayload(raw);
-          stCoursesFound += (norm.courses || []).length;
+          const coursesCount = (norm.courses || []).length;
+          const termsCount = Object.keys(norm.termSummaries || {}).length;
+          stCoursesFound += coursesCount;
+          stTranscriptFound += coursesCount + termsCount;
           stTimetableFound += (norm.timetable || []).length;
           stExamsFound += (norm.exams || []).length;
           if (
-            (norm.courses || []).length > 0 ||
+            coursesCount > 0 ||
+            termsCount > 0 ||
             (norm.timetable || []).length > 0 ||
             (norm.exams || []).length > 0 ||
             (norm.profile && norm.profile.studentId)
@@ -567,13 +630,27 @@ function createSyncOrchestrator({
       }
 
       // If timetable or transcript still missing, visit direct known HCMUT StInfo sub-routes
-      if (!runState.cancelled && (stTimetableFound === 0 || stCoursesFound === 0)) {
+      if (!runState.cancelled && (stTimetableFound === 0 || stTranscriptFound === 0)) {
         for (const route of getCfg().portals.stinfoFallbackRoutes) {
           if (runState.cancelled || win.isDestroyed()) break;
           if (route.includes('thoi-khoa-bieu') && stTimetableFound > 0) continue;
-          if (route.includes('ket-qua-hoc-tap') && stCoursesFound > 0) continue;
+          if (route.includes('ket-qua-hoc-tap') && stTranscriptFound > 0) continue;
           if (route.includes('lich-thi') && stExamsFound > 0) continue;
-          const subRes = await navigateAndExtract(win, runState, route, portalSync.buildStInfoExtractScript());
+          const isTranscriptRoute = route.includes('ket-qua-hoc-tap') || route.includes('/stinfo');
+          const subRes = await navigateAndExtract(
+            win,
+            runState,
+            route,
+            portalSync.buildStInfoExtractScript(),
+            isTranscriptRoute
+              ? {
+                  expectKind: 'transcript',
+                  spaTabs: [['bang diem hoc ky', 'diem hoc ky', 'bang diem']],
+                }
+              : route.includes('thoi-khoa-bieu')
+                ? { expectKind: 'timetable' }
+                : {}
+          );
           if (!subRes.error) {
             absorbStInfoPayloads(subRes.payloads);
           }
@@ -619,7 +696,9 @@ function createSyncOrchestrator({
       // STEP 2: BK-LMS Dashboard
       emit(1, 'Bước 2: Đang đọc BK-LMS (Môn đang học & Deadline)...');
       runState.portalStatus.lms = 'running';
-      const lmsRes = await navigateAndExtract(win, runState, getCfg().portals.lmsUrl, portalSync.buildLmsExtractScript());
+      const lmsRes = await navigateAndExtract(win, runState, getCfg().portals.lmsUrl, portalSync.buildLmsExtractScript(), {
+        expectKind: 'lms',
+      });
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
       let discoveredLmsCourses = [];
@@ -699,7 +778,7 @@ function createSyncOrchestrator({
         }
       }
 
-      // FINAL STEP: Analyze Personalized Learning Profile (+ AI Roadmap & Summaries in deep mode)
+      // FINAL STEP: Analyze Personalized Learning Profile (+ AI Roadmap in deep mode, AI Course Summaries in both quick & deep modes)
       const finalStepIdx = normalizedMode === 'deep' ? 4 : 3;
       emit(finalStepIdx, `Bước ${finalStepIdx + 1}: Đang phân tích phong cách học & tối ưu lộ trình...`);
       runState.portalStatus.analysis = 'running';
@@ -708,10 +787,10 @@ function createSyncOrchestrator({
       const learningAnalysis = analyzeLearningStyle(currentState);
       const deterministicPlan = buildPersonalizedRoadmap(currentState);
 
-      if (normalizedMode === 'deep' && !runState.cancelled) {
+      if (!runState.cancelled) {
         const apiKey = aiKeyVault && typeof aiKeyVault.loadApiKey === 'function' ? aiKeyVault.loadApiKey() : null;
         if (apiKey && plannerAi) {
-          if (typeof plannerAi.generateRoadmapWithAi === 'function') {
+          if (normalizedMode === 'deep' && typeof plannerAi.generateRoadmapWithAi === 'function') {
             try {
               const coursesMap = currentState.courses || {};
               const completedCodes = Object.values(coursesMap)
@@ -739,7 +818,7 @@ function createSyncOrchestrator({
             }
           }
 
-          // Auto-summarize current-semester BK-LMS courses (both quick & deep modes)
+          // Auto-summarize current-semester BK-LMS courses in both quick & deep modes
           // so AI infers what each English/Vietnamese LMS course is and caches a short analysis.
           if (typeof plannerAi.summarizeCourseWithAi === 'function') {
             const existingSummaries = currentState.summaries || {};

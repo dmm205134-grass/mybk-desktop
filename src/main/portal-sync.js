@@ -111,6 +111,37 @@ function parseVietnameseDay(raw) {
   return null;
 }
 
+function cleanLmsCourseName(rawName) {
+  let n = normalizeWhitespace(rawName || '').replace(/^Course\s*name\s*:?\s*/i, '').trim();
+  if (!n) return '';
+  // Deduplicate Moodle .multiline repeated title (e.g. "Title (EE1010)_GV ... Title (EE1010)_GV ...")
+  const codeMatch = n.match(/\(([A-Z]{2}\d{4})\)/i);
+  if (codeMatch) {
+    const firstIdx = n.indexOf(codeMatch[0]);
+    const secondIdx = n.indexOf(codeMatch[0], firstIdx + codeMatch[0].length);
+    if (secondIdx > firstIdx + 6) {
+      const prefixBeforeCode = n.slice(0, firstIdx).trim();
+      if (prefixBeforeCode.length >= 4) {
+        const dupStart = n.indexOf(prefixBeforeCode, firstIdx + 1);
+        if (dupStart > firstIdx) {
+          n = n.slice(0, dupStart).trim();
+        }
+      }
+    }
+  }
+  if (n.length >= 40) {
+    const probe = n.slice(0, 22).trim();
+    if (probe.length >= 16) {
+      const dupIdx = n.indexOf(probe, 22);
+      if (dupIdx > 22) {
+        n = n.slice(0, dupIdx).trim();
+      }
+    }
+  }
+  n = n.replace(/\s*(?:\.{3}|…)\s*$/, '').trim();
+  return n;
+}
+
 function parsePeriods(raw) {
   if (raw == null) return null;
 
@@ -678,15 +709,15 @@ function normalizeSemesterTag(raw) {
   if (!s) return '';
 
   // Strict HCMUT 3-digit semester tag: HK201..HK353 (years 2020-2035, term 1/2/3)
-  const hk3 = s.match(/\bHK\s*(2\d|3[0-5])([123])\b/i);
+  const hk3 = s.match(/(?:^|[^A-Z0-9])HK\s*(2\d|3[0-5])([123])(?=$|[^0-9])/i);
   if (hk3) return `HK${hk3[1]}${hk3[2]}`;
 
   // 5-digit HCMUT StInfo code: 20241, 20252, 20261, 20263
-  const code5 = s.match(/\b(20[2-3]\d)([123])\b/);
+  const code5 = s.match(/(?:^|[^0-9])(20[2-3]\d)([123])(?=$|[^0-9])/);
   if (code5) return `HK${code5[1].slice(-2)}${code5[2]}`;
 
   const folded = stripDiacritics(s);
-  const fullMatch = folded.match(/(?:hoc\s*ky|hk)\s*([123]|he|summer)\s*(?:nam\s*hoc\s*)?[-/(\s]*(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\)?/i);
+  const fullMatch = folded.match(/(?:hoc\s*ky|hk|semester)\s*(?:\(\s*semester\s*\)\s*)?([123]|he|summer)\s*(?:nam\s*hoc\s*)?[-/(\s]*(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\)?/i);
   if (fullMatch) {
     const tRaw = fullMatch[1].toLowerCase();
     const term = (tRaw === 'he' || tRaw === 'summer') ? '3' : tRaw;
@@ -798,6 +829,7 @@ function buildStInfoExtractScript() {
       }
 
       const rawTranscriptRows = [];
+      const rawTermSummaries = [];
       const rawTimetableRows = [];
       const rawExamRows = [];
 
@@ -812,13 +844,41 @@ function buildStInfoExtractScript() {
         }
       } catch {}
 
+      const getExpandedColCount = (row) => {
+        const cells = Array.from(row.querySelectorAll('th, td'));
+        let total = 0;
+        for (const c of cells) {
+          const rawSpan = (c && typeof c.getAttribute === 'function' && c.getAttribute('colspan')) || (c && c.colSpan) || 1;
+          const spanAttr = parseInt(rawSpan, 10);
+          total += Number.isFinite(spanAttr) && spanAttr > 1 && spanAttr <= 6 ? spanAttr : 1;
+        }
+        return total;
+      };
+
       const collectTableGrid = (tableEl) => {
         if (tableEl.tagName === 'TABLE') {
           const allRows = Array.from(tableEl.querySelectorAll('tr'));
-          const theadRow = tableEl.querySelector('thead tr');
+          const theadRows = Array.from(tableEl.querySelectorAll('thead tr'));
+          let headerRow = null;
+          if (theadRows.length > 0) {
+            let bestCount = -1;
+            for (const r of theadRows) {
+              const cnt = getExpandedColCount(r);
+              if (cnt >= bestCount) {
+                bestCount = cnt;
+                headerRow = r;
+              }
+            }
+            const theadSet = new Set(theadRows);
+            return {
+              headerRow,
+              dataRows: allRows.filter((r) => !theadSet.has(r)),
+              getCells: (row) => Array.from(row.querySelectorAll('th, td')),
+            };
+          }
           return {
-            headerRow: theadRow || allRows[0] || null,
-            dataRows: theadRow ? allRows.filter((r) => r !== theadRow) : allRows.slice(1),
+            headerRow: allRows[0] || null,
+            dataRows: allRows.slice(1),
             getCells: (row) => Array.from(row.querySelectorAll('th, td')),
           };
         }
@@ -829,6 +889,39 @@ function buildStInfoExtractScript() {
           dataRows: allRows.filter((r) => r !== headerRow),
           getCells: (row) => Array.from(row.querySelectorAll('[role="columnheader"], [role="cell"], [role="gridcell"], th, td')),
         };
+      };
+
+      const extractPureNumbers = (arr) =>
+        arr
+          .map((c) => clean(c).replace(',', '.'))
+          .filter((s) => /^\\d+(?:\\.\\d+)?$/.test(s))
+          .map(Number);
+
+      const LETTER_TOKEN_RE = /^(A\\+|A|B\\+|B|C\\+|C|D\\+|D|F|DT|MT|M|P|R|W|I|VT|Đ|ĐẠT|ĐÃ ĐẠT|DA DAT|PASS)$/i;
+
+      const findTableContextHeading = (tbl) => {
+        const texts = [];
+        let node = tbl;
+        for (let depth = 0; depth < 4 && node; depth += 1) {
+          let prev = node.previousElementSibling;
+          let steps = 0;
+          while (prev && steps < 4) {
+            const txt = getText(prev);
+            if (txt && txt.length <= 160) texts.push(txt);
+            prev = prev.previousElementSibling;
+            steps += 1;
+          }
+          const parent = node.parentElement;
+          if (parent && typeof parent.querySelector === 'function') {
+            const headEl = parent.querySelector(':scope > .card-header, :scope > .panel-heading, :scope > .p-accordion-header, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > .semester-title, .nav-link.active, [role="tab"][aria-selected="true"]');
+            if (headEl && headEl !== node) {
+              const txt = getText(headEl);
+              if (txt && txt.length <= 160) texts.push(txt);
+            }
+          }
+          node = parent;
+        }
+        return fold(texts.join(' | '));
       };
 
       const tables = [];
@@ -864,6 +957,7 @@ function buildStInfoExtractScript() {
           }
         }
         const headerJoined = headers.join(' | ');
+        const headerNoLocation = headerJoined.replace(/dia\\s*diem/g, ' ');
 
         const findCol = (patterns) => {
           for (let i = 0; i < headers.length; i += 1) {
@@ -881,11 +975,59 @@ function buildStInfoExtractScript() {
           !isExamTable &&
           (/(thu|\\bday\\b)/.test(headerJoined)) &&
           (/(tiet|phong|tuan|period|room|week|gio\\s*hoc)/.test(headerJoined));
-        const isTranscriptTable =
+        let isTranscriptTable =
           !isExamTable &&
           !isTimetableTable &&
           (/(ma\\s*mh|ma\\s*mon|ma\\s*hp|ma\\s*hoc\\s*phan|course\\s*id|course\\s*code|subject\\s*code)/.test(headerJoined)) &&
-          (/(diem|tk|tong\\s*ket|chu|tin\\s*chi|\\btc\\b|credit|grade|gpa)/.test(headerJoined));
+          (/(diem\\s*tk|tong\\s*ket|diem\\s*so|diem\\s*10|he\\s*10|diem\\s*chu|diem\\s*4|he\\s*4|\\bdiem\\b|\\bscore\\b|\\bgrade\\b|\\bgpa\\b)/.test(headerNoLocation));
+
+        // Reject Curriculum Checklist ("Chương trình đào tạo") tables from being misread as transcripts
+        if (isTranscriptTable) {
+          const ctxHeading = findTableContextHeading(table);
+          if (/chuong\\s*trinh\\s*dao\\s*tao/.test(ctxHeading) && !/bang\\s*diem\\s*hoc\\s*ky/.test(ctxHeading)) {
+            isTranscriptTable = false;
+          } else {
+            let yearSemBanners = 0;
+            let genericSemBanners = 0;
+            let courseRowCount = 0;
+            let ungradedCourseRowCount = 0;
+            for (const tr of grid.dataRows) {
+              const rc = grid.getCells(tr).map((c) => getText(c));
+              if (!rc.length) continue;
+              const rt = rc.join(' ');
+              const frt = fold(rt);
+              const hasCode = /\\b[A-Z]{2}\\d{4}\\b/i.test(rt);
+              if (!hasCode) {
+                if (/(\\b20[2-3]\\d\\s*[-–/]\\s*20[2-3]\\d|\\bhk\\s*(?:2\\d|3[0-5])[123]\\b|\\b20[2-3]\\d[123]\\b|tich\\s*luy\\s*hoc\\s*ky|tich\\s*luy\\s*chung)/i.test(frt)) {
+                  yearSemBanners += 1;
+                } else if (/^\\s*(?:hoc\\s*ky|hk)\\s*[1-9]\\b/i.test(frt)) {
+                  genericSemBanners += 1;
+                }
+              } else {
+                courseRowCount += 1;
+                const codeCellIdx = rc.findIndex((c) => /\\b[A-Z]{2}\\d{4}\\b/i.test(c));
+                const afterCells = rc.slice(Math.max(0, codeCellIdx) + 2);
+                const hasGrade = afterCells.some((cellVal) => {
+                  const cv = clean(cellVal).replace(',', '.');
+                  if (!cv) return false;
+                  if (LETTER_TOKEN_RE.test(cv)) return true;
+                  if (/^\\d+(?:\\.\\d+)?$/.test(cv)) {
+                    const num = Number(cv);
+                    return Number.isFinite(num) && num >= 0 && num <= 21;
+                  }
+                  return false;
+                });
+                if (!hasGrade) ungradedCourseRowCount += 1;
+              }
+            }
+            if (
+              (yearSemBanners === 0 && genericSemBanners >= 2) ||
+              (courseRowCount >= 4 && ungradedCourseRowCount > courseRowCount * 0.45)
+            ) {
+              isTranscriptTable = false;
+            }
+          }
+        }
 
         if (!isExamTable && !isTimetableTable && !isTranscriptTable) continue;
 
@@ -928,20 +1070,36 @@ function buildStInfoExtractScript() {
           const rowText = cells.join(' ');
           const foldedRow = fold(rowText);
           if (!/[A-Z]{2}\\d{4}/i.test(rowText)) {
-            if (/tich\\s*luy\\s*hoc\\s*ky/i.test(foldedRow)) {
+            const isTermSummaryRow = /tich\\s*luy\\s*hoc\\s*ky/i.test(foldedRow);
+            const isCumSummaryRow = /tich\\s*luy\\s*chung/i.test(foldedRow);
+            if (/(nam\\s*hoc|hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(foldedRow) && !/^tich\\s*luy\\s*hoc\\s*ky$/i.test(foldedRow)) {
+              const semCell = cells.find((c) => /(nam\\s*hoc|hoc\\s*ky\\s*(?:[123]|he)|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(fold(c)) && !/tich\\s*luy/i.test(fold(c)));
+              if (semCell) currentSemester = clean(semCell);
+            }
+            if (isCumSummaryRow) {
+              const nums = extractPureNumbers(cells);
+              const g4 = nums.find((n) => n >= 0 && n <= 4);
+              const cr = nums.find((n, idx) => idx > 0 && Number.isInteger(n) && n >= 0 && n <= 300);
+              rawTermSummaries.push({
+                semester: currentSemester,
+                kind: 'cumulative',
+                gpa4: g4 != null ? g4 : null,
+                credits: cr != null ? cr : null,
+              });
+              if (g4 != null && profile.gpa4 == null) profile.gpa4 = g4;
+              if (cr != null && profile.completedCredits == null) profile.completedCredits = cr;
               continue;
             }
-            if (/(nam\\s*hoc|hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(foldedRow)) {
-              // Extract just the semester label cell if multiple cells exist (e.g. ["Năm học 2025 - 2026 / Học kỳ 3", "3.8", "42", "Tích lũy chung"])
-              const semCell = cells.find((c) => /(nam\\s*hoc|hoc\\s*ky|hk\\s*\\d{3}|semester)/i.test(fold(c))) || rowText;
-              currentSemester = clean(semCell);
-            }
-            if (/tich\\s*luy\\s*chung/i.test(foldedRow)) {
-              const nums = cells.map((c) => Number(String(c).replace(',', '.'))).filter((n) => Number.isFinite(n));
-              if (nums.length >= 2 && !profile.gpa4) {
-                if (nums[0] >= 0 && nums[0] <= 4) profile.gpa4 = String(nums[0]);
-                if (nums[1] >= 0 && nums[1] <= 300) profile.completedCredits = String(nums[1]);
-              }
+            if (isTermSummaryRow) {
+              const nums = extractPureNumbers(cells);
+              const g4 = nums.find((n) => n >= 0 && n <= 4);
+              const cr = nums.find((n, idx) => idx > 0 && Number.isInteger(n) && n >= 0 && n <= 100);
+              rawTermSummaries.push({
+                semester: currentSemester,
+                kind: 'term',
+                gpa4: g4 != null ? g4 : null,
+                credits: cr != null ? cr : null,
+              });
               continue;
             }
             if (cells.length <= 3 && /(hoc\\s*ky|hk\\s*\\d{3}|\\b20[2-3]\\d[123]\\b|semester)/i.test(foldedRow)) {
@@ -960,33 +1118,87 @@ function buildStInfoExtractScript() {
             let letterIdx = findCol([/diem\\s*chu/, /^chu$/, /ket\\s*qua/, /letter/]);
             const semIdx = findCol([/hoc\\s*ky/, /\\bhk\\b/, /nam\\s*hoc/, /semester/]);
 
-            // Fix HCMUT StInfo colspan="2" on "Điểm tổng kết" header:
-            // When the header has 1 "Điểm tổng kết" cell but data rows have 2 cells (numeric score + letter grade),
-            // every column after g10Idx (especially "Tín chỉ") is shifted right by 1!
+            // Fix HCMUT StInfo colspan="2" fallback when headerCells wasn't expanded
             const nextAfterG10 = g10Idx >= 0 ? cellAt(g10Idx + 1) : '';
             const hasSplitGradeCol =
               g10Idx >= 0 &&
               letterIdx < 0 &&
               cells.length > headerCells.length &&
-              /^(A\\+|A|B\\+|B|C\\+|C|D\\+|D|F|DT|MT|M|P|R|W|I|VT|Đ|ĐẠT)$/i.test(nextAfterG10);
+              LETTER_TOKEN_RE.test(nextAfterG10);
             if (hasSplitGradeCol) {
               letterIdx = g10Idx + 1;
               if (credIdx > g10Idx) credIdx += 1;
             }
 
-            const code = cellAt(codeIdx) || rowText;
+            const rawCodeCell = cellAt(codeIdx);
+            const actualCodeIdx = /\\b[A-Z]{2}\\d{4}\\b/i.test(rawCodeCell)
+              ? codeIdx
+              : cells.findIndex((c) => /\\b[A-Z]{2}\\d{4}\\b/i.test(c));
+            const code = (actualCodeIdx >= 0 ? cells[actualCodeIdx] : '') || rawCodeCell || rowText;
             if (!/[A-Z]{2}\\d{4}/i.test(code)) continue;
+
+            let rawG10 = cellAt(g10Idx);
+            let rawG4 = cellAt(g4Idx);
+            let rawLetter = cellAt(letterIdx);
+            let rawCred = cellAt(credIdx);
+
+            // Self-validating cell anchor around unmistakable letter-grade token (A+, B+, DT, MT, F, VT...)
+            const scanStart = Math.max(0, (actualCodeIdx >= 0 ? actualCodeIdx : 0) + 2);
+            const scanEnd = Math.min(cells.length - 1, scanStart + 5);
+            let lIdx = -1;
+            for (let i = scanStart; i <= scanEnd; i += 1) {
+              if (LETTER_TOKEN_RE.test(clean(cells[i]))) {
+                lIdx = i;
+                break;
+              }
+            }
+            if (lIdx >= scanStart) {
+              if (!LETTER_TOKEN_RE.test(clean(rawLetter))) {
+                rawLetter = cells[lIdx];
+              }
+              const credLooksInvalid = !/^\\d{1,2}$/.test(clean(rawCred)) || Number(clean(rawCred)) > 10;
+              const g10LooksInvalid = rawG10 !== '' && !/^\\d+(?:[.,]\\d+)?$/.test(clean(rawG10));
+              if (credLooksInvalid || g10LooksInvalid || (lIdx !== letterIdx && letterIdx >= 0)) {
+                const isValidCredAt = (idx) =>
+                  idx >= 0 &&
+                  idx < cells.length &&
+                  /^\\d{1,2}$/.test(clean(cells[idx])) &&
+                  Number(clean(cells[idx])) <= 10;
+                if (lIdx - 1 >= scanStart && /^\\d+(?:[.,]\\d+)?$/.test(clean(cells[lIdx - 1]))) {
+                  rawG10 = cells[lIdx - 1];
+                }
+                const rightCredOk = isValidCredAt(lIdx + 1);
+                const leftCredOk = lIdx - 2 >= scanStart && isValidCredAt(lIdx - 2);
+                if (credIdx >= 0 && g10Idx >= 0 && credIdx < g10Idx && leftCredOk) {
+                  rawCred = cells[lIdx - 2];
+                } else if (rightCredOk) {
+                  rawCred = cells[lIdx + 1];
+                } else if (leftCredOk) {
+                  rawCred = cells[lIdx - 2];
+                }
+              }
+            }
+
+            // Swap guard: decimal number can never be credits!
+            if (/^\\d+[.,]\\d+$/.test(clean(rawCred)) && /^\\d{1,2}$/.test(clean(rawG10))) {
+              const tmp = rawCred;
+              rawCred = rawG10;
+              rawG10 = tmp;
+            }
+
+            // Skip completely ungraded curriculum rows
+            if (!clean(rawG10) && !clean(rawG4) && !clean(rawLetter)) continue;
 
             const rowSem = cellAt(semIdx);
             if (rowSem) carrySem = rowSem;
 
             rawTranscriptRows.push({
-              code: cellAt(codeIdx) || (code.match(/[A-Z]{2}\\d{4}/i) || [''])[0],
-              name: cellAt(nameIdx),
-              credits: cellAt(credIdx),
-              grade10: cellAt(g10Idx),
-              grade4: cellAt(g4Idx),
-              letter: cellAt(letterIdx),
+              code: (actualCodeIdx >= 0 ? cells[actualCodeIdx] : cellAt(codeIdx)) || (code.match(/[A-Z]{2}\\d{4}/i) || [''])[0],
+              name: cellAt(nameIdx) || (actualCodeIdx >= 0 ? cellAt(actualCodeIdx + 1) : ''),
+              credits: rawCred,
+              grade10: rawG10,
+              grade4: rawG4,
+              letter: rawLetter,
               semesterTaken: rowSem || currentSemester || carrySem,
             });
           } else if (isTimetableTable) {
@@ -1070,6 +1282,7 @@ function buildStInfoExtractScript() {
         title,
         profile,
         rawTranscriptRows,
+        rawTermSummaries,
         rawTimetableRows,
         rawExamRows,
         extractedAt: new Date().toISOString(),
@@ -1085,10 +1298,30 @@ function buildLmsExtractScript() {
     try {
       const clean = (s) => String(s == null ? '' : s).replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
       const getText = (el) => clean(el ? (el.innerText || el.textContent || '') : '');
+      const getCleanTitle = (el) => {
+        if (!el) return '';
+        const ariaHidden = el.querySelector && el.querySelector('.multiline [aria-hidden="true"], [aria-hidden="true"]');
+        if (ariaHidden) {
+          const t = getText(ariaHidden);
+          if (t) return t;
+        }
+        return getText(el).replace(/^Course\\s*name\\s*:?\\s*/i, '');
+      };
       const getAttr = (el, name) => (el && typeof el.getAttribute === 'function' ? el.getAttribute(name) : null);
 
       const pageUrl = (typeof location !== 'undefined' && location && location.href) ? String(location.href) : '';
       const title = (typeof document !== 'undefined' && document && document.title) ? String(document.title) : '';
+
+      let detectedPageSemester = '';
+      try {
+        const semMatches = new Set();
+        for (const el of Array.from(document.querySelectorAll('h1, h2, h3, h4, .categoryname, a[href*="categoryid="], .page-header-headings'))) {
+          const txt = getText(el);
+          const sm = txt.match(/Học\\s*kỳ\\s*(?:\\(Semester\\))?\\s*([123])\\s*\\/\\s*(20\\d{2})\\s*[-–]\\s*(20\\d{2})/i);
+          if (sm) semMatches.add('HK' + sm[2].slice(-2) + sm[1]);
+        }
+        if (semMatches.size === 1) detectedPageSemester = Array.from(semMatches)[0];
+      } catch {}
 
       const rawCourses = [];
       const seenCourseKeys = new Set();
@@ -1099,7 +1332,7 @@ function buildLmsExtractScript() {
       };
 
       const addCourse = (item) => {
-        const name = clean(item.name);
+        const name = clean(item.name).replace(/^Course\\s*name\\s*:?\\s*/i, '');
         const url = clean(item.url);
         const id = clean(item.id || extractCourseId(url));
         if (!name && !url) return;
@@ -1111,6 +1344,7 @@ function buildLmsExtractScript() {
           name,
           shortName: clean(item.shortName || ''),
           url,
+          semester: clean(item.semester || detectedPageSemester || ''),
           progress: item.progress == null ? null : item.progress,
         });
       };
@@ -1139,7 +1373,7 @@ function buildLmsExtractScript() {
 
         addCourse({
           id: getAttr(card, 'data-course-id') || extractCourseId(url),
-          name: getText(nameEl),
+          name: getCleanTitle(nameEl),
           shortName: getText(shortEl),
           url,
           progress,
@@ -1883,6 +2117,59 @@ function normalizeStInfoPayload(raw) {
     }
   }
 
+  // Official term summaries ("Tích lũy học kỳ" & "Tích lũy chung")
+  const termSummaries = {};
+  const upsertTermSummary = (rawSem, kind, g4Val, crVal) => {
+    const semId = normalizeSemesterTag(rawSem);
+    if (!semId) return;
+    if (!termSummaries[semId]) {
+      termSummaries[semId] = {
+        semester: semId,
+        termGpa4: null,
+        termCredits: null,
+        cumulativeGpa4: null,
+        cumulativeCredits: null,
+      };
+    }
+    const g4 = parseNumberOrNull(g4Val);
+    const cr = parseNumberOrNull(crVal);
+    if (kind === 'cumulative') {
+      if (g4 != null && g4 >= 0 && g4 <= 4) termSummaries[semId].cumulativeGpa4 = Math.round(g4 * 100) / 100;
+      if (cr != null && cr >= 0 && cr <= 300) termSummaries[semId].cumulativeCredits = Math.round(cr);
+    } else if (kind === 'term') {
+      if (g4 != null && g4 >= 0 && g4 <= 4) termSummaries[semId].termGpa4 = Math.round(g4 * 100) / 100;
+      if (cr != null && cr >= 0 && cr <= 100) termSummaries[semId].termCredits = Math.round(cr);
+    }
+  };
+
+  if (Array.isArray(input.rawTermSummaries)) {
+    for (const s of input.rawTermSummaries) {
+      if (!s || typeof s !== 'object') continue;
+      upsertTermSummary(s.semester, s.kind, s.gpa4, s.credits);
+    }
+  }
+  if (input.termSummaries && typeof input.termSummaries === 'object' && !Array.isArray(input.termSummaries)) {
+    for (const [semKey, s] of Object.entries(input.termSummaries)) {
+      if (!s || typeof s !== 'object') continue;
+      const semId = normalizeSemesterTag(s.semester || semKey);
+      if (!semId) continue;
+      if (s.termGpa4 != null || s.termCredits != null) upsertTermSummary(semId, 'term', s.termGpa4, s.termCredits);
+      if (s.cumulativeGpa4 != null || s.cumulativeCredits != null) upsertTermSummary(semId, 'cumulative', s.cumulativeGpa4, s.cumulativeCredits);
+    }
+  }
+
+  // Chronologically latest termSummary with cumulativeGpa4 sets official profile.gpa4 / completedCredits
+  const latestCum = Object.values(termSummaries)
+    .filter((s) => s.cumulativeGpa4 != null)
+    .sort((a, b) => a.semester.localeCompare(b.semester))
+    .pop();
+  if (latestCum) {
+    profile.gpa4 = latestCum.cumulativeGpa4;
+    if (latestCum.cumulativeCredits != null) {
+      profile.completedCredits = latestCum.cumulativeCredits;
+    }
+  }
+
   const coursesList = Array.from(courseMap.values());
   return {
     source: 'stinfo',
@@ -1890,7 +2177,8 @@ function normalizeStInfoPayload(raw) {
     pageUrl,
     profile,
     courses: coursesList,
-    replaceStaleTranscript: coursesList.some((c) => Boolean(c.semesterTaken)),
+    termSummaries,
+    replaceStaleTranscript: coursesList.some((c) => Boolean(c.semesterTaken)) || Object.keys(termSummaries).length > 0,
     timetable: Array.from(timetableMap.values()),
     exams: Array.from(examMap.values()),
   };
@@ -1938,25 +2226,7 @@ function normalizeLmsPayload(raw) {
   // Detect if rawCourses has explicit semesterGroup headers (e.g. "Học kỳ (Semester) 1/2026-2027")
   const firstSemGroup = rawCourses.find((x) => x && x.semesterGroup)?.semesterGroup || '';
 
-  const cleanLmsCourseName = (rawName) => {
-    let n = normalizeWhitespace(rawName || '').replace(/^Course\s*name\s*/i, '').trim();
-    // Deduplicate Moodle .multiline repeated title (e.g. "Title (EE1010)_GV ... Title (EE1010)_GV ...")
-    const codeMatch = n.match(/\(([A-Z]{2}\d{4})\)/i);
-    if (codeMatch) {
-      const firstIdx = n.indexOf(codeMatch[0]);
-      const secondIdx = n.indexOf(codeMatch[0], firstIdx + codeMatch[0].length);
-      if (secondIdx > firstIdx + 6) {
-        // Cut right before the duplicated second occurrence starts
-        const prefixBeforeCode = n.slice(0, firstIdx).trim();
-        const dupStart = prefixBeforeCode ? n.indexOf(prefixBeforeCode, firstIdx) : -1;
-        if (dupStart > firstIdx) {
-          n = n.slice(0, dupStart).trim();
-        }
-      }
-    }
-    return n;
-  };
-
+  const candidateLmsItems = [];
   for (const item of rawCourses) {
     if (!item || typeof item !== 'object') continue;
     if (firstSemGroup && item.semesterGroup && item.semesterGroup !== firstSemGroup) continue;
@@ -1972,23 +2242,49 @@ function normalizeLmsPayload(raw) {
       extractCourseCode(shortName) ||
       extractCourseCode(name);
     if (!name && !code && !url) continue;
+    // Skip semester folder/category links without a 6-char course code
+    if (!code && /học\s*kỳ\s*\(semester\)/i.test(`${shortName} ${name}`)) continue;
 
-    const key = url || id || code || name.toLowerCase();
-    const progressNum = parseNumberOrNull(item.progress);
+    const semester =
+      normalizeSemesterTag(item.semester) ||
+      normalizeSemesterTag(item.semesterGroup) ||
+      normalizeSemesterTag(shortName) ||
+      normalizeSemesterTag(name);
+    candidateLmsItems.push({ item, name, shortName, url, id, code, semester });
+  }
+
+  // Smart latest-semester filter: if any courses carry explicit HKxxx tags, drop strictly older semesters
+  let maxSemNum = 0;
+  for (const c of candidateLmsItems) {
+    const m = /^HK(\d{3})$/.exec(c.semester || '');
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxSemNum) maxSemNum = n;
+    }
+  }
+
+  for (const c of candidateLmsItems) {
+    if (maxSemNum > 0) {
+      const m = /^HK(\d{3})$/.exec(c.semester || '');
+      if (m && Number(m[1]) < maxSemNum) continue;
+    }
+
+    const key = c.url || c.id || c.code || c.name.toLowerCase();
+    const progressNum = parseNumberOrNull(c.item.progress);
 
     if (!courseMap.has(key)) {
       courseMap.set(key, {
-        id: id || code || key,
-        lmsId: id || '',
-        code,
-        courseCode: code,
-        name: name || shortName || code,
-        shortName,
-        url,
-        semester: normalizeSemesterTag(item.semester || item.semesterGroup || shortName || name),
-        lecturer: normalizeWhitespace(item.lecturer || ''),
+        id: c.id || c.code || key,
+        lmsId: c.id || '',
+        code: c.code,
+        courseCode: c.code,
+        name: c.name || c.shortName || c.code,
+        shortName: c.shortName,
+        url: c.url,
+        semester: c.semester,
+        lecturer: normalizeWhitespace(c.item.lecturer || ''),
         progress: progressNum == null ? null : Math.max(0, Math.min(100, progressNum)),
-        sections: Array.isArray(item.sections) ? item.sections : [],
+        sections: Array.isArray(c.item.sections) ? c.item.sections : [],
       });
     }
   }
@@ -2719,6 +3015,7 @@ module.exports = {
   parseManualTranscriptText,
   // Pure parsing helpers
   extractCourseCode,
+  cleanLmsCourseName,
   parseVietnameseDay,
   parsePeriods,
   parseWeeks,

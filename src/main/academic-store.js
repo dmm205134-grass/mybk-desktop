@@ -129,6 +129,7 @@ function createDefaultState() {
       currentSemester: '',
     },
     courses: {},
+    termSummaries: {},
     timetable: [],
     exams: [],
     lmsCourses: [],
@@ -242,6 +243,51 @@ function normalizeReminderSettings(raw, defaults) {
   };
 }
 
+function cleanCourseTitle(rawName) {
+  let n = String(rawName || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  n = n.replace(/^Course\s*name\s*:?\s*/i, '').trim();
+  if (!n) return '';
+  const codeMatch = n.match(/\(([A-Z]{2}\d{4})\)/i);
+  if (codeMatch) {
+    const firstIdx = n.indexOf(codeMatch[0]);
+    const secondIdx = n.indexOf(codeMatch[0], firstIdx + codeMatch[0].length);
+    if (secondIdx > firstIdx + 6) {
+      const prefixBeforeCode = n.slice(0, firstIdx).trim();
+      if (prefixBeforeCode.length >= 4) {
+        const dupStart = n.indexOf(prefixBeforeCode, firstIdx + 1);
+        if (dupStart > firstIdx) {
+          n = n.slice(0, dupStart).trim();
+        }
+      }
+    }
+  }
+  if (n.length >= 40) {
+    const probe = n.slice(0, 22).trim();
+    if (probe.length >= 16) {
+      const dupIdx = n.indexOf(probe, 22);
+      if (dupIdx > 22) {
+        n = n.slice(0, dupIdx).trim();
+      }
+    }
+  }
+  return n.replace(/\s*(?:\.{3}|…)\s*$/, '').trim();
+}
+
+function isNonCreditLmsEntry(item) {
+  if (!item || typeof item !== 'object') return true;
+  const combined = `${item.shortName || ''} ${item.name || ''}`;
+  if (/(?:^|[_\s(])LCN(?:[_\s)]|$)/i.test(combined)) return true;
+  if (/lớp\s*chủ\s*nhiệm/i.test(combined)) return true;
+  return false;
+}
+
+function inferFallbackCredits(code, name, catalog) {
+  if (catalog && catalog.credits > 0) return catalog.credits;
+  if (/^(PE|MI|SA|SK)\d/i.test(code)) return 0;
+  if (/(?:\(lab\)|thí\s*nghiệm|thực\s*hành)/i.test(String(name || ''))) return 1;
+  return catalog ? catalog.credits : 0;
+}
+
 function normalizeState(raw) {
   const defaults = createDefaultState();
   if (!isPlainObject(raw)) {
@@ -250,6 +296,21 @@ function normalizeState(raw) {
 
   const profileSrc = isPlainObject(raw.profile) ? raw.profile : {};
   const syncSrc = isPlainObject(raw.syncMeta) ? raw.syncMeta : {};
+
+  // Clean persisted LMS courses first (strip Moodle duplicates & drop LCN)
+  const cleanedLmsCourses = [];
+  const activeLmsByCode = new Map();
+  for (const lc of Array.isArray(raw.lmsCourses) ? raw.lmsCourses : []) {
+    if (!lc || typeof lc !== 'object') continue;
+    if (isNonCreditLmsEntry(lc)) continue;
+    const cleanedName = cleanCourseTitle(lc.name || '');
+    const code = normalizeCode(lc.courseCode || lc.code || '');
+    const entry = { ...lc, name: cleanedName || lc.name || code, courseCode: code || lc.courseCode || '' };
+    cleanedLmsCourses.push(entry);
+    if (/^[A-Z]{2}\d{4}$/.test(code) && !activeLmsByCode.has(code)) {
+      activeLmsByCode.set(code, entry);
+    }
+  }
 
   const normalizedCourses = {};
   if (isPlainObject(raw.courses)) {
@@ -265,10 +326,79 @@ function normalizeState(raw) {
       const canonicalKey = normalizeCode(rawKey);
       if (!canonicalKey || !isPlainObject(val)) continue;
       const prev = normalizedCourses[canonicalKey] || {};
+      const catalog = getCourseByCode(canonicalKey);
+      const semTaken = String(val.semesterTaken || val.semester || '').trim();
+
+      // Self-heal pre-v5.2.2 shifted-column poisoned records with no semester & no manual override
+      if (!val.manualOverride && !semTaken) {
+        const hasRealFailLetter = /^(F|VT|11|13)$/i.test(String(val.letter || '').trim());
+        const isZeroedCatalog =
+          Number(val.credits) === 0 &&
+          catalog &&
+          catalog.credits > 0 &&
+          (val.status === 'completed' || val.status === 'failed');
+        const isCreditsInGradeFail =
+          val.status === 'failed' &&
+          !hasRealFailLetter &&
+          (val.grade10 === 0 || (Number(val.grade4) === 0 && Number(val.credits) === 0));
+        if (isZeroedCatalog || isCreditsInGradeFail) {
+          const activeLc = activeLmsByCode.get(canonicalKey);
+          if (activeLc) {
+            normalizedCourses[canonicalKey] = {
+              code: canonicalKey,
+              name: (catalog && catalog.name) || activeLc.name || canonicalKey,
+              credits: inferFallbackCredits(canonicalKey, activeLc.name, catalog),
+              status: 'in_progress',
+              grade10: null,
+              grade4: null,
+              letter: '',
+              semesterTaken: String(activeLc.semester || '').trim(),
+              electiveGroup: catalog ? catalog.electiveGroup : null,
+              manualOverride: false,
+              updatedAt: val.updatedAt || new Date().toISOString(),
+            };
+          }
+          continue;
+        }
+      }
+
+      // Heal credits
+      let healedCredits = val.credits;
+      if (catalog && catalog.credits > 0) {
+        if (
+          !val.manualOverride ||
+          healedCredits == null ||
+          Number(healedCredits) <= 0 ||
+          !Number.isInteger(Number(healedCredits)) ||
+          Number(healedCredits) > 10
+        ) {
+          healedCredits = catalog.credits;
+        }
+      } else if (!catalog && !/^(PE|MI|SA|SK)\d/i.test(canonicalKey)) {
+        const nm = cleanCourseTitle(val.name || '');
+        if ((healedCredits == null || Number(healedCredits) === 0) && /(?:\(lab\)|thí\s*nghiệm|thực\s*hành)/i.test(nm)) {
+          healedCredits = 1;
+        }
+      }
+
+      // Heal noisy/duplicated LMS course names
+      let cleanedName = cleanCourseTitle(val.name || '');
+      if (
+        catalog &&
+        catalog.name &&
+        !val.manualOverride &&
+        (!cleanedName || cleanedName === canonicalKey || /^Course\s*name/i.test(val.name || '') || /_[A-Z0-9]{2,}/.test(cleanedName))
+      ) {
+        cleanedName = catalog.name;
+      }
+
       normalizedCourses[canonicalKey] = {
         ...prev,
         ...val,
         code: canonicalKey,
+        name: cleanedName || (catalog && catalog.name) || canonicalKey,
+        credits: healedCredits,
+        semesterTaken: semTaken || prev.semesterTaken || '',
       };
     }
   }
@@ -280,9 +410,10 @@ function normalizeState(raw) {
       ...profileSrc,
     },
     courses: normalizedCourses,
+    termSummaries: isPlainObject(raw.termSummaries) ? raw.termSummaries : {},
     timetable: Array.isArray(raw.timetable) ? raw.timetable : [],
     exams: Array.isArray(raw.exams) ? raw.exams : [],
-    lmsCourses: Array.isArray(raw.lmsCourses) ? raw.lmsCourses : [],
+    lmsCourses: cleanedLmsCourses,
     deadlines: Array.isArray(raw.deadlines) ? raw.deadlines : [],
     dkmhWindows: Array.isArray(raw.dkmhWindows) ? raw.dkmhWindows : [],
     dkmhSections: Array.isArray(raw.dkmhSections) ? raw.dkmhSections : [],
@@ -339,7 +470,7 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
   const base = existing || {
     code: canonicalCode,
     name: catalog ? catalog.name : canonicalCode,
-    credits: catalog ? catalog.credits : 0,
+    credits: inferFallbackCredits(canonicalCode, patch.name, catalog),
     status: 'not_started',
     grade10: null,
     grade4: null,
@@ -431,15 +562,25 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
     credits = catalog.credits;
   }
 
-  const name =
+  const manualOverride =
+    patch.manualOverride !== undefined
+      ? Boolean(patch.manualOverride)
+      : defaultManualOverride;
+
+  let name =
     typeof patch.name === 'string' && patch.name.trim()
-      ? patch.name.trim()
+      ? cleanCourseTitle(patch.name)
       : base.name || (catalog ? catalog.name : canonicalCode);
+  if (catalog && catalog.name && !manualOverride && /_[A-Z0-9]{2,}/.test(name)) {
+    name = catalog.name;
+  }
 
   const semesterTaken =
     patch.semesterTaken !== undefined
       ? String(patch.semesterTaken || '').trim()
-      : base.semesterTaken || '';
+      : patch.semester !== undefined
+        ? String(patch.semester || '').trim()
+        : base.semesterTaken || '';
 
   const electiveGroup =
     patch.electiveGroup !== undefined
@@ -449,11 +590,6 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
         : catalog
           ? catalog.electiveGroup
           : null;
-
-  const manualOverride =
-    patch.manualOverride !== undefined
-      ? Boolean(patch.manualOverride)
-      : defaultManualOverride;
 
   return {
     code: canonicalCode,
@@ -681,11 +817,25 @@ function createAcademicStore(filePath) {
       totalProcessed += res.count;
     }
 
+    // 2B. Official Term Summaries ("Tích lũy học kỳ" & "Tích lũy chung")
+    if (data.termSummaries && isPlainObject(data.termSummaries)) {
+      if (normalizedSource === 'stinfo' && data.replaceStaleTranscript === true && Object.keys(data.termSummaries).length > 0) {
+        state.termSummaries = { ...data.termSummaries };
+      } else {
+        state.termSummaries = { ...(state.termSummaries || {}), ...data.termSummaries };
+      }
+      totalProcessed += Object.keys(data.termSummaries).length;
+    }
+
     // 5. LMS Courses
     if (Array.isArray(data.lmsCourses)) {
+      const incomingLms = data.lmsCourses.filter((item) => !isNonCreditLmsEntry(item));
+      const baseLms = normalizedSource === 'lms' && data.replaceStaleInProgress === true && incomingLms.length > 0
+        ? []
+        : state.lmsCourses;
       const res = upsertByKey(
-        state.lmsCourses,
-        data.lmsCourses,
+        baseLms,
+        incomingLms,
         (item) =>
           String(item.lmsId || '').trim() ||
           normalizeCode(item.courseCode) ||
@@ -694,6 +844,7 @@ function createAcademicStore(filePath) {
           ...(prev || {}),
           ...next,
           id: (prev && prev.id) || next.id || createId('lms'),
+          name: cleanCourseTitle(next.name || (prev && prev.name) || ''),
           courseCode: normalizeCode(next.courseCode || (prev && prev.courseCode) || ''),
           updatedAt: now,
         })
@@ -705,7 +856,7 @@ function createAcademicStore(filePath) {
       // courses that are NOT in the current semester back to not_started.
       if (normalizedSource === 'lms' && data.replaceStaleInProgress === true) {
         const activeLmsCodes = new Set(
-          data.lmsCourses
+          incomingLms
             .map((lc) => normalizeCode(lc && (lc.courseCode || lc.code)))
             .filter((c) => /^[A-Z]{2}\d{4}$/.test(c))
         );
@@ -720,7 +871,7 @@ function createAcademicStore(filePath) {
       }
 
       // Reflect active LMS courses in student's actual course statuses (without overriding completed or manualOverride)
-      for (const lc of data.lmsCourses) {
+      for (const lc of incomingLms) {
         const code = normalizeCode(lc && (lc.courseCode || lc.code));
         if (!/^[A-Z]{2}\d{4}$/.test(code)) continue;
         const existing = state.courses[code] || null;
@@ -1174,8 +1325,17 @@ function createAcademicStore(filePath) {
     const freeCounted = Math.min(freeRawCompleted, reqFree);
 
     const totalRequired = CURRICULUM_META.totalRequiredCredits; // 132
-    const completedCredits =
+    const calculatedCompletedCredits =
       compulsoryCompleted + groupACounted + groupBCounted + groupCCounted + freeCounted;
+    const officialCredits =
+      state.profile &&
+      state.profile.completedCredits !== null &&
+      state.profile.completedCredits !== undefined &&
+      Number.isFinite(Number(state.profile.completedCredits)) &&
+      Number(state.profile.completedCredits) > 0
+        ? Math.round(Number(state.profile.completedCredits))
+        : null;
+    const completedCredits = officialCredits !== null ? officialCredits : calculatedCompletedCredits;
     const remainingCredits = Math.max(0, totalRequired - completedCredits);
 
     const gpa10 =
@@ -1422,11 +1582,28 @@ function createAcademicStore(filePath) {
     return clone(state.deadlines);
   }
 
+  function resetSyncedAcademicData() {
+    const state = loadState();
+    state.courses = {};
+    state.lmsCourses = [];
+    state.timetable = [];
+    state.exams = [];
+    state.termSummaries = {};
+    if (state.profile && typeof state.profile === 'object') {
+      state.profile.gpa4 = null;
+      state.profile.gpa10 = null;
+      state.profile.completedCredits = null;
+    }
+    writeState(state);
+    return clone(state);
+  }
+
   return {
     filePath: dbPath,
     getState,
     mergeSyncedData,
     updateCourseStatus,
+    resetSyncedAcademicData,
     saveCourseSummary,
     saveRoadmap,
     saveDkmhPlan,

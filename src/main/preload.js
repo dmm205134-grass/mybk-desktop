@@ -190,6 +190,7 @@ contextBridge.exposeInMainWorld('mybk', {
     return () => ipcRenderer.removeListener('planner:alert', handler);
   },
   plannerSyncAll: (opts) => ipcRenderer.invoke('planner:sync-all', opts),
+  plannerResetAndSync: (opts) => ipcRenderer.invoke('planner:reset-and-sync', opts),
   plannerCancelSync: () => ipcRenderer.invoke('planner:cancel-sync'),
   plannerToggleSyncWindow: (forceShow) => ipcRenderer.invoke('planner:toggle-sync-window', forceShow),
   plannerSetSyncPaused: (paused) => ipcRenderer.invoke('planner:set-sync-paused', paused),

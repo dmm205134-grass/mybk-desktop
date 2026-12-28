@@ -1803,11 +1803,21 @@ function registerIpcHandlers() {
     }
   });
 
+  const syncOpenPortalViews = async () => {
+    for (const pid of ['stinfo', 'lms', 'dkmh']) {
+      const entry = portalViews.get(pid);
+      if (entry && entry.view && !entry.view.webContents.isDestroyed()) {
+        await syncPortalView(pid, entry, true).catch(() => {});
+      }
+    }
+  };
+
   ipcMain.handle('planner:sync-all', async (_event, opts) => {
     try {
       if (!syncOrchestrator) throw new Error('Bộ đồng bộ nền chưa sẵn sàng.');
       const mode = opts && opts.mode === 'deep' ? 'deep' : 'quick';
       const showWindow = Boolean(opts && opts.showWindow);
+      await syncOpenPortalViews();
       const res = await syncOrchestrator.syncAll({ mode, showWindow });
       broadcastPlannerUpdated();
       if (reminderEngine) {
@@ -1816,6 +1826,25 @@ function registerIpcHandlers() {
       return { ...res, data: buildPlannerFullState() };
     } catch (err) {
       return { ok: false, error: err.message || 'Đồng bộ toàn bộ thất bại.' };
+    }
+  });
+
+  ipcMain.handle('planner:reset-and-sync', async (_event, opts) => {
+    try {
+      if (!syncOrchestrator) throw new Error('Bộ đồng bộ nền chưa sẵn sàng.');
+      academicStore.resetSyncedAcademicData();
+      broadcastPlannerUpdated();
+      const mode = opts && opts.mode === 'deep' ? 'deep' : 'quick';
+      const showWindow = Boolean(opts && opts.showWindow);
+      await syncOpenPortalViews();
+      const res = await syncOrchestrator.syncAll({ mode, showWindow });
+      broadcastPlannerUpdated();
+      if (reminderEngine) {
+        reminderEngine.checkNow().catch(() => {});
+      }
+      return { ...res, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message || 'Không thể làm sạch và đồng bộ lại.' };
     }
   });
 

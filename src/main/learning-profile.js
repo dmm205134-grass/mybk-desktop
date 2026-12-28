@@ -92,7 +92,7 @@ function parseValidHcmutSemester(raw) {
   let term = null;
 
   // Match explicit HK252, HK253 (Hè), 252, 20252, or Vietnamese "Học kỳ 1 năm học 2024 - 2025"
-  const mHk = s.match(/\bHK\s*(2\d|3[0-5])([123])\b/);
+  const mHk = s.match(/(?:^|[^A-Z0-9])HK\s*(2\d|3[0-5])([123])(?=$|[^0-9])/);
   if (mHk) {
     year = Number(mHk[1]);
     term = Number(mHk[2]);
@@ -102,13 +102,13 @@ function parseValidHcmutSemester(raw) {
       year = Number(mBare[1]);
       term = Number(mBare[2]);
     } else {
-      const mFull = s.match(/\b(20[2-3]\d)([123])\b/);
+      const mFull = s.match(/(?:^|[^0-9])(20[2-3]\d)([123])(?=$|[^0-9])/);
       if (mFull) {
         year = Number(mFull[1]) - 2000;
         term = Number(mFull[2]);
       } else {
         const folded = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        const mVn = folded.match(/(?:HOC\s*KY|HK)\s*([123]|HE|SUMMER)\s*(?:NAM\s*HOC\s*)?[-/(\s]*(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\)?/);
+        const mVn = folded.match(/(?:HOC\s*KY|HK|SEMESTER)\s*(?:\(\s*SEMESTER\s*\)\s*)?([123]|HE|SUMMER)\s*(?:NAM\s*HOC\s*)?[-/(\s]*(20[2-3]\d)\s*[-–/]\s*(20[2-3]\d)\)?/);
         if (mVn) {
           year = Number(mVn[2]) - 2000;
           term = (mVn[1] === 'HE' || mVn[1] === 'SUMMER') ? 3 : Number(mVn[1]);
@@ -346,14 +346,41 @@ function analyzeLearningStyle(academicState = {}) {
   const failed = entries.filter(
     (c) =>
       c.status === 'failed' &&
-      !(c.grade10 === 0 && !c.semesterTaken && !c.semester && !c.manualOverride)
+      !(!c.semesterTaken && !c.semester && !c.manualOverride)
   );
   const { completedSet, inProgressSet } = collectEffectiveStatuses(academicState);
+
+  const officialTerms = academicState.termSummaries && typeof academicState.termSummaries === 'object'
+    ? academicState.termSummaries
+    : {};
 
   const creditsByTerm = new Map();
   const termBuckets = new Map();
   const detectedSummerTerms = [];
   const unassignedGpaCourses = [];
+
+  // Seed termBuckets from official MyBK termSummaries so terms with official GPA always appear
+  for (const [semKey, summary] of Object.entries(officialTerms)) {
+    if (!summary || typeof summary !== 'object') continue;
+    const parsed = parseValidHcmutSemester(summary.semester || semKey);
+    if (!parsed) continue;
+    if (parsed.isSummer && !detectedSummerTerms.includes(parsed.id)) {
+      detectedSummerTerms.push(parsed.id);
+    }
+    if (!termBuckets.has(parsed.id)) {
+      termBuckets.set(parsed.id, {
+        semester: parsed.id,
+        label: parsed.label,
+        sortKey: parsed.sortKey,
+        isSummer: parsed.isSummer,
+        sum10: 0,
+        sum4: 0,
+        gpaCredits: 0,
+        totalCredits: 0,
+        courses: [],
+      });
+    }
+  }
 
   for (const c of [...completed, ...failed]) {
     const code = normalizeCode(c.code);
@@ -431,7 +458,7 @@ function analyzeLearningStyle(academicState = {}) {
 
   // Build full chronological GPA chart series (per-term + cumulative GPA 4.0 & 10.0)
   const orderedBuckets = Array.from(termBuckets.values())
-    .filter((b) => b.gpaCredits > 0)
+    .filter((b) => b.gpaCredits > 0 || (officialTerms[b.semester] && officialTerms[b.semester].termGpa4 != null))
     .sort((a, b) => a.sortKey - b.sortKey);
 
   let runningSum10 = 0;
@@ -442,17 +469,33 @@ function analyzeLearningStyle(academicState = {}) {
     runningSum10 += b.sum10;
     runningSum4 += b.sum4;
     runningCredits += b.gpaCredits;
+    const off = officialTerms[b.semester] || null;
+    const calcGpa10 = b.gpaCredits > 0 ? Math.round((b.sum10 / b.gpaCredits) * 100) / 100 : null;
+    const calcGpa4 = b.gpaCredits > 0 ? Math.round((b.sum4 / b.gpaCredits) * 100) / 100 : null;
+    const termGpa4 = (off && typeof off.termGpa4 === 'number' && Number.isFinite(off.termGpa4))
+      ? Math.round(off.termGpa4 * 100) / 100
+      : calcGpa4;
+    const cumGpa4 = (off && typeof off.cumulativeGpa4 === 'number' && Number.isFinite(off.cumulativeGpa4))
+      ? Math.round(off.cumulativeGpa4 * 100) / 100
+      : (runningCredits > 0 ? Math.round((runningSum4 / runningCredits) * 100) / 100 : termGpa4);
+    const termGpa10 = calcGpa10 != null
+      ? calcGpa10
+      : (termGpa4 != null ? Math.round(termGpa4 * 2.5 * 100) / 100 : 0);
+    const cumGpa10 = runningCredits > 0
+      ? Math.round((runningSum10 / runningCredits) * 100) / 100
+      : termGpa10;
+
     return {
       semester: b.semester,
       label: b.label,
       isSummer: b.isSummer,
-      termCredits: b.totalCredits || b.gpaCredits,
-      gpaCredits: b.gpaCredits,
-      gpa10: Math.round((b.sum10 / b.gpaCredits) * 100) / 100,
-      gpa4: Math.round((b.sum4 / b.gpaCredits) * 100) / 100,
-      cumulativeGpa10: Math.round((runningSum10 / runningCredits) * 100) / 100,
-      cumulativeGpa4: Math.round((runningSum4 / runningCredits) * 100) / 100,
-      cumulativeCredits: runningCredits,
+      termCredits: (off && off.termCredits > 0) ? off.termCredits : (b.totalCredits || b.gpaCredits),
+      gpaCredits: b.gpaCredits || (off && off.termCredits > 0 ? off.termCredits : 0),
+      gpa10: termGpa10,
+      gpa4: termGpa4 != null ? termGpa4 : 0,
+      cumulativeGpa10: cumGpa10,
+      cumulativeGpa4: cumGpa4 != null ? cumGpa4 : 0,
+      cumulativeCredits: (off && off.cumulativeCredits > 0) ? off.cumulativeCredits : runningCredits,
       courses: b.courses,
     };
   });
