@@ -143,3 +143,37 @@ test('v5.2.1: StInfo colspan="2" on Điểm tổng kết, 4-cell semester summar
   assert.equal(byCode.EE2098.grade10, 0);
 });
 
+test('v5.2.2: null/0 credits never overwrite catalog credits, official profile.gpa4 is preferred, and Moodle duplicated titles are cleaned', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mybk-v522-'));
+  try {
+    const store = createAcademicStore(path.join(tmpDir, 'academic-db.json'));
+    store.mergeSyncedData('stinfo', {
+      profile: { gpa4: 3.8, completedCredits: 42 },
+      courses: [
+        { code: 'CH1003', name: 'Hóa đại cương', credits: null, grade10: 9.7, letter: 'A+', status: 'completed', semesterTaken: 'HK252' },
+        { code: 'EE1001', name: 'Nhập môn Về kỹ thuật', credits: 0, grade10: 9.4, letter: 'A', status: 'completed', semesterTaken: 'HK251' },
+      ],
+    });
+    const st = store.getState();
+    assert.equal(st.courses.CH1003.credits, 3, 'null credits must fall back to catalog (3 TC), not 0');
+    assert.equal(st.courses.EE1001.credits, 3, 'spurious 0 credits must preserve catalog (3 TC)');
+
+    const prog = store.computeProgressSummary();
+    assert.equal(prog.gpa4, 3.8, 'official profile.gpa4 from MyBK Tích lũy chung must be preferred');
+
+    const lms = normalizeLmsPayload({
+      rawCourses: [
+        {
+          id: '201',
+          shortName: '79738_EE1010_004118_CLC',
+          name: 'Course name Digital Designs (Lab) (EE1010)_NGUYỄN TUẤN HÙNG (CLC_HK261) [CC01] Digital Designs (Lab) (EE1010)_NGUYỄN TUẤN HÙNG',
+        },
+      ],
+    });
+    assert.equal(lms.lmsCourses[0].name, 'Digital Designs (Lab) (EE1010)_NGUYỄN TUẤN HÙNG (CLC_HK261) [CC01]');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

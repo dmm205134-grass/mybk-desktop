@@ -852,7 +852,17 @@ function buildStInfoExtractScript() {
         }
 
         const headerCells = grid.getCells(grid.headerRow);
-        const headers = headerCells.map((c) => fold(getText(c)));
+        const headers = [];
+        for (const c of headerCells) {
+          const label = fold(getText(c));
+          const rawSpan = (c && typeof c.getAttribute === 'function' && c.getAttribute('colspan')) || (c && c.colSpan) || 1;
+          const spanAttr = parseInt(rawSpan, 10);
+          const span = Number.isFinite(spanAttr) && spanAttr > 1 && spanAttr <= 6 ? spanAttr : 1;
+          headers.push(label);
+          for (let s = 1; s < span; s += 1) {
+            headers.push(/tong\\s*ket|diem\\s*tk/.test(label) ? 'diem chu' : label + '_span' + s);
+          }
+        }
         const headerJoined = headers.join(' | ');
 
         const findCol = (patterns) => {
@@ -1928,11 +1938,30 @@ function normalizeLmsPayload(raw) {
   // Detect if rawCourses has explicit semesterGroup headers (e.g. "Học kỳ (Semester) 1/2026-2027")
   const firstSemGroup = rawCourses.find((x) => x && x.semesterGroup)?.semesterGroup || '';
 
+  const cleanLmsCourseName = (rawName) => {
+    let n = normalizeWhitespace(rawName || '').replace(/^Course\s*name\s*/i, '').trim();
+    // Deduplicate Moodle .multiline repeated title (e.g. "Title (EE1010)_GV ... Title (EE1010)_GV ...")
+    const codeMatch = n.match(/\(([A-Z]{2}\d{4})\)/i);
+    if (codeMatch) {
+      const firstIdx = n.indexOf(codeMatch[0]);
+      const secondIdx = n.indexOf(codeMatch[0], firstIdx + codeMatch[0].length);
+      if (secondIdx > firstIdx + 6) {
+        // Cut right before the duplicated second occurrence starts
+        const prefixBeforeCode = n.slice(0, firstIdx).trim();
+        const dupStart = prefixBeforeCode ? n.indexOf(prefixBeforeCode, firstIdx) : -1;
+        if (dupStart > firstIdx) {
+          n = n.slice(0, dupStart).trim();
+        }
+      }
+    }
+    return n;
+  };
+
   for (const item of rawCourses) {
     if (!item || typeof item !== 'object') continue;
     if (firstSemGroup && item.semesterGroup && item.semesterGroup !== firstSemGroup) continue;
 
-    const name = normalizeWhitespace(item.name || '');
+    const name = cleanLmsCourseName(item.name || '');
     const shortName = normalizeWhitespace(item.shortName || '');
     if (isNonCreditLmsCard(shortName, name)) continue;
 

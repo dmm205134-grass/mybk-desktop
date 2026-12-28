@@ -418,8 +418,15 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
   }
 
   let credits = base.credits;
-  if (patch.credits !== undefined && Number.isFinite(Number(patch.credits))) {
-    credits = Math.max(0, Number(patch.credits));
+  const hasExplicitCredits =
+    patch.credits !== undefined &&
+    patch.credits !== null &&
+    patch.credits !== '' &&
+    Number.isFinite(Number(patch.credits));
+  if (hasExplicitCredits) {
+    const parsedCredits = Math.max(0, Number(patch.credits));
+    // Never let a spurious 0 overwrite a known credit-bearing catalog course
+    credits = parsedCredits === 0 && catalog && catalog.credits > 0 ? catalog.credits : parsedCredits;
   } else if (catalog) {
     credits = catalog.credits;
   }
@@ -1173,8 +1180,18 @@ function createAcademicStore(filePath) {
 
     const gpa10 =
       gpa10Credits > 0 ? Math.round((gpa10WeightedSum / gpa10Credits) * 100) / 100 : null;
-    const gpa4 =
+    const computedGpa4 =
       gpa4Credits > 0 ? Math.round((gpa4WeightedSum / gpa4Credits) * 100) / 100 : null;
+    const officialGpa4 =
+      state.profile &&
+      state.profile.gpa4 !== null &&
+      state.profile.gpa4 !== undefined &&
+      Number.isFinite(Number(state.profile.gpa4)) &&
+      Number(state.profile.gpa4) > 0 &&
+      Number(state.profile.gpa4) <= 4
+        ? Math.round(Number(state.profile.gpa4) * 100) / 100
+        : null;
+    const gpa4 = officialGpa4 !== null ? officialGpa4 : computedGpa4;
 
     // Bottleneck courses among uncompleted curriculum courses
     const bottleneckCourses = [];
