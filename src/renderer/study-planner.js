@@ -1,7 +1,7 @@
 /**
  * MyBK Desktop v4.0.0 — 5-Tab Academic Study Planner & ĐKMH Assistant (`🎓 Lộ trình & ĐKMH`, Ctrl+7)
  * Tabs:
- * 1. overview  — Tổng quan & Đồng bộ (GPA, 132 TC, TKB hiện tại, Deadlines LMS, Sync 3 tầng)
+ * 1. overview  — Tổng quan & Đồng bộ (132 TC, TKB hiện tại, Lịch thi, Deadlines LMS, Sync 3 tầng)
  * 2. courses   — Tóm tắt môn (57+ môn TKVM K2024, trạng thái, Tóm tắt AI cache cục bộ)
  * 3. roadmap   — Lộ trình 8 kỳ (3 định hướng TKVM, cảnh báo nút cổ chai TQ/SHT/KN, AI Roadmap)
  * 4. dkmh      — Xếp lịch ĐKMH (lưới tuần T2–T7 Tiết 1–16, 2–3 phương án, Highlight ĐKMH, Copy, .ics)
@@ -109,15 +109,9 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
   const ui = {
     activeTab: 'overview',
     data: null,
-    overviewPanel: '', // '' | 'gpa' | 'timetable' | 'insights' | 'manual'
+    overviewPanel: '', // '' | 'timetable' | 'exams' | 'insights' | 'manual'
     roadmapDrawer: '', // '' | 'settings' | 'dock'
     deadlineFilter: 'upcoming', // 'upcoming' | 'past'
-    gpaScale: '4', // '4' | '10'
-    gpaShowCumulative: true,
-    gpaShowTermEditor: false,
-    gpaSelectedTerm: '',
-    gpaSimCredits: 16,
-    gpaSimGrade: 3.7,
     timetableView: 'calendar', // 'calendar' | 'list'
     selectedWeek: null, // null (auto) | number (ISO week) | 'all'
     selectedTtId: '',
@@ -388,408 +382,44 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       </button>`;
   }
 
-  // Smooth Catmull-Rom / cubic Bezier SVG path builder for fluid line charts
-  function buildSmoothPath(points) {
-    if (!points || points.length === 0) return '';
-    if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
-    let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
-    for (let i = 0; i < points.length - 1; i += 1) {
-      const p0 = points[Math.max(0, i - 1)];
-      const p1 = points[i];
-      const p2 = points[i + 1];
-      const p3 = points[Math.min(points.length - 1, i + 2)];
-      const cp1x = p1.x + (p2.x - p0.x) / 6;
-      const cp1y = p1.y + (p2.y - p0.y) / 6;
-      const cp2x = p2.x - (p3.x - p1.x) / 6;
-      const cp2y = p2.y - (p3.y - p1.y) / 6;
-      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-    }
-    return d;
-  }
-
-  function computeGpaChartGeometry(progress, la) {
-    const is4 = ui.gpaScale === '4';
-    const maxScale = is4 ? 4.0 : 10.0;
-    const rawHistory = Array.isArray(la.gpaHistory) ? la.gpaHistory : [];
-    const curGpa = is4
-      ? (progress.gpa4 != null ? Number(progress.gpa4) : null)
-      : (progress.gpa10 != null ? Number(progress.gpa10) : null);
-    const totalGpaCredits = Number(la.totalGpaCredits || progress.completedCredits || 0);
-
-    const simTc = Math.max(1, Math.min(30, Number(ui.gpaSimCredits) || 16));
-    const rawSimGrade = Number(ui.gpaSimGrade);
-    const simVal = Math.max(0, Math.min(maxScale, Number.isFinite(rawSimGrade) ? rawSimGrade : (is4 ? 3.7 : 8.5)));
-    const projectedGpa = curGpa != null && totalGpaCredits > 0
-      ? Math.round(((curGpa * totalGpaCredits + simVal * simTc) / (totalGpaCredits + simTc)) * 100) / 100
-      : Math.round(simVal * 100) / 100;
-    const delta = curGpa != null ? Math.round((projectedGpa - curGpa) * 100) / 100 : null;
-
-    const points = rawHistory.map((h) => ({
-      id: h.semester,
-      label: h.label,
-      termVal: is4 ? h.gpa4 : h.gpa10,
-      cumVal: is4 ? h.cumulativeGpa4 : h.cumulativeGpa10,
-      credits: h.gpaCredits || h.termCredits,
-      courses: h.courses || [],
-      isSim: false,
-    }));
-    if (points.length === 0 && curGpa != null) {
-      points.push({ id: 'CURRENT', label: 'Hiện tại', termVal: curGpa, cumVal: curGpa, credits: totalGpaCredits, courses: [], isSim: false });
-    }
-    points.push({ id: 'SIM_NEXT', label: 'Dự phóng', termVal: simVal, cumVal: projectedGpa, credits: simTc, courses: [], isSim: true });
-
-    const svgW = 580;
-    const svgH = 225;
-    const padL = 44;
-    const padR = 26;
-    const padT = 24;
-    const padB = 32;
-    const innerPadX = 16;
-    const plotW = svgW - padL - padR;
-    const plotH = svgH - padT - padB;
-    const baseY = padT + plotH;
-
-    const allVals = points.flatMap((p) => (ui.gpaShowCumulative ? [p.termVal, p.cumVal] : [p.termVal])).filter((v) => Number.isFinite(v));
-    const minValRaw = allVals.length ? Math.min(...allVals) : 0;
-    const minScale = is4
-      ? Math.max(0, Math.floor((minValRaw - 0.45) * 2) / 2)
-      : Math.max(0, Math.floor(minValRaw - 1.2));
-    const span = Math.max(is4 ? 1.0 : 2.0, maxScale - minScale);
-
-    const xFor = (idx) => (points.length === 1 ? padL + plotW / 2 : padL + innerPadX + ((plotW - innerPadX * 2) * idx) / (points.length - 1));
-    const yFor = (val) => padT + plotH - ((Math.max(minScale, Math.min(maxScale, val)) - minScale) / span) * plotH;
-
-    const mapped = points.map((p, idx) => ({
-      ...p,
-      x: xFor(idx),
-      yTerm: yFor(p.termVal),
-      yCum: yFor(p.cumVal),
-    }));
-
-    const realPts = mapped.filter((p) => !p.isSim);
-    const simPt = mapped.find((p) => p.isSim);
-    // Primary curve = Per-Semester GPA; Secondary curve = Cumulative GPA
-    const termLineD = buildSmoothPath(realPts.map((p) => ({ x: p.x, y: p.yTerm })));
-    const cumLineD = buildSmoothPath(realPts.map((p) => ({ x: p.x, y: p.yCum })));
-    const areaD = realPts.length >= 2
-      ? `${termLineD} L ${realPts[realPts.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${realPts[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
-      : '';
-    const lastReal = realPts[realPts.length - 1] || null;
-
-    const tickCount = 4;
-    const gridTicks = Array.from({ length: tickCount + 1 }, (_, i) => minScale + (span * i) / tickCount);
-
-    return {
-      is4,
-      maxScale,
-      totalGpaCredits,
-      simTc,
-      simVal,
-      projectedGpa,
-      delta,
-      svgW,
-      svgH,
-      padL,
-      padR,
-      padT,
-      baseY,
-      gridTicks,
-      yFor,
-      mapped,
-      realPts,
-      simPt,
-      lastReal,
-      termLineD,
-      cumLineD,
-      areaD,
-      rawHistory,
-    };
-  }
-
-  function renderDegreeTargetBar(progress, la) {
-    const cur4 = progress.gpa4 != null ? Number(progress.gpa4) : null;
-    const doneTc = Number(la.totalGpaCredits || progress.completedCredits || 0);
-    const totalReq = Number(progress.totalRequired || 132);
-    const remTc = Math.max(0, totalReq - doneTc);
-    if (cur4 == null || doneTc <= 0) return '';
-
-    const rankLabel = cur4 >= 3.6 ? 'Xuất sắc' : cur4 >= 3.2 ? 'Giỏi' : cur4 >= 2.5 ? 'Khá' : cur4 >= 2.0 ? 'Trung bình' : 'Cảnh báo';
-    const targets = [
-      { label: 'Khá', goal: 2.5 },
-      { label: 'Giỏi', goal: 3.2 },
-      { label: 'Xuất sắc', goal: 3.6 },
-    ];
-
-    const pills = targets.map((t) => {
-      if (remTc <= 0) {
-        const met = cur4 >= t.goal;
-        return `<span class="degree-pill ${met ? 'met' : 'hard'}">${t.label} (${t.goal.toFixed(1)}): ${met ? '✓ Đạt' : 'Chưa đạt'}</span>`;
-      }
-      const req = (t.goal * totalReq - cur4 * doneTc) / remTc;
-      if (req <= 0 || cur4 >= t.goal) {
-        const minHold = Math.max(0, Math.round(req * 100) / 100);
-        return `<span class="degree-pill met">${t.label} (${t.goal.toFixed(1)}): ✓ Đang đạt (giữ ≥ ${minHold.toFixed(2)})</span>`;
-      }
-      if (req > 4.0) {
-        return `<span class="degree-pill hard">${t.label} (${t.goal.toFixed(1)}): vượt 4.0</span>`;
-      }
-      return `<span class="degree-pill">${t.label} (${t.goal.toFixed(1)}): cần <strong>≥ ${req.toFixed(2)}</strong> / ${remTc} TC</span>`;
-    }).join('');
-
+  function renderExamsScheduleCard(exams) {
+    const list = Array.isArray(exams) ? [...exams] : [];
+    const nowMs = Date.now();
+    list.sort((a, b) => {
+      const ta = a && a.startAt ? new Date(a.startAt).getTime() : Number.MAX_SAFE_INTEGER;
+      const tb = b && b.startAt ? new Date(b.startAt).getTime() : Number.MAX_SAFE_INTEGER;
+      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+      return String((a && a.date) || '').localeCompare(String((b && b.date) || ''));
+    });
     return `
-      <div class="degree-target-bar">
-        <span class="degree-rank-tag">Xếp loại hiện tại: <strong>${rankLabel}</strong> (${cur4.toFixed(2)} · không tính PE/QP)</span>
-        <div class="degree-pills-row">${pills}</div>
-      </div>`;
-  }
-
-  function buildGpaGridMarkup(g) {
-    return g.gridTicks.map((tv) => {
-      const y = g.yFor(tv).toFixed(1);
-      return `
-        <line x1="${g.padL}" y1="${y}" x2="${g.svgW - g.padR}" y2="${y}" stroke="rgba(148,163,184,0.14)" />
-        <text x="${g.padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" fill="var(--text-secondary, #64748b)" font-size="10">${tv.toFixed(1)}</text>`;
-    }).join('');
-  }
-
-  function renderGpaInteractiveCard(progress, la) {
-    const g = computeGpaChartGeometry(progress, la);
-    const selectedTermObj = g.rawHistory.find((h) => h.semester === ui.gpaSelectedTerm) || null;
-    const unassigned = Array.isArray(la.unassignedGpaCourses) ? la.unassignedGpaCourses : [];
-    const termChoices = ['HK221', 'HK222', 'HK223', 'HK231', 'HK232', 'HK233', 'HK241', 'HK242', 'HK243', 'HK251', 'HK252', 'HK253', 'HK261', 'HK262', 'HK263'];
-
-    return `
-      <div class="planner-reveal-panel" id="panel-gpa-chart">
+      <div class="planner-reveal-panel" id="panel-exams-schedule">
         <div class="planner-card-head">
-          <h3>Biểu đồ GPA theo học kỳ</h3>
-          <div class="planner-btn-row">
-            <button type="button" class="ghost-btn small-btn ${ui.gpaShowCumulative ? 'active-chip' : ''}" id="btn-gpa-toggle-cum">${ui.gpaShowCumulative ? '✓ ' : ''}Đường tích lũy</button>
-            <div class="segmented-pill-group">
-              <button type="button" class="seg-btn ${g.is4 ? 'active' : ''} btn-gpa-scale" data-scale="4">Hệ 4.0</button>
-              <button type="button" class="seg-btn ${!g.is4 ? 'active' : ''} btn-gpa-scale" data-scale="10">Hệ 10</button>
-            </div>
-            <button type="button" class="ghost-btn small-btn btn-close-overview-panel">Thu gọn</button>
-          </div>
+          <h3>Lịch thi học kỳ (${list.length})</h3>
+          <button type="button" class="ghost-btn small-btn btn-close-overview-panel">Thu gọn</button>
         </div>
-
-        <div class="gpa-chart-layout">
-          <div class="gpa-svg-wrap">
-            <div class="gpa-tooltip hidden" id="gpa-chart-tooltip"></div>
-            <svg viewBox="0 0 ${g.svgW} ${g.svgH}" class="gpa-svg" id="gpa-line-svg" role="img" aria-label="Biểu đồ đường GPA từng học kỳ">
-              <defs>
-                <linearGradient id="gpaAreaFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.28" />
-                  <stop offset="100%" stop-color="#60a5fa" stop-opacity="0.0" />
-                </linearGradient>
-                <filter id="gpaGlow" x="-20%" y="-20%" width="140%" height="140%">
-                  <feGaussianBlur stdDeviation="2.5" result="blur" />
-                  <feMerge>
-                    <feMergeNode in="blur" />
-                    <feMergeNode in="SourceGraphic" />
-                  </feMerge>
-                </filter>
-              </defs>
-
-              <g id="gpa-grid-layer">${buildGpaGridMarkup(g)}</g>
-
-              <line id="gpa-hover-guide" x1="0" y1="${g.padT}" x2="0" y2="${g.baseY}" stroke="rgba(148,163,184,0.32)" stroke-dasharray="3,3" opacity="0" style="transition: opacity 0.16s ease;" />
-
-              ${g.areaD ? `<path id="gpa-area-path" class="gpa-smooth-path gpa-area-fade" d="${g.areaD}" fill="url(#gpaAreaFill)" />` : ''}
-              ${ui.gpaShowCumulative && g.realPts.length >= 2 ? `<path id="gpa-cum-path" class="gpa-smooth-path" d="${g.cumLineD}" fill="none" stroke="rgba(167,139,250,0.8)" stroke-width="1.9" stroke-dasharray="4,4" stroke-linecap="round" />` : ''}
-              ${g.realPts.length >= 2 ? `<path id="gpa-term-path" class="gpa-smooth-path gpa-draw-line" d="${g.termLineD}" fill="none" stroke="#3b82f6" stroke-width="2.6" stroke-linecap="round" filter="url(#gpaGlow)" />` : ''}
-
-              ${g.lastReal && g.simPt ? `
-                <line id="gpa-sim-link" class="gpa-smooth-node" x1="${g.lastReal.x.toFixed(1)}" y1="${g.lastReal.yTerm.toFixed(1)}" x2="${g.simPt.x.toFixed(1)}" y2="${g.simPt.yTerm.toFixed(1)}" stroke="#10b981" stroke-width="2.2" stroke-dasharray="5,4" />` : ''}
-
-              ${g.mapped.map((pt) => {
-                const isSelected = ui.gpaSelectedTerm && ui.gpaSelectedTerm === pt.id;
-                const yPos = pt.yTerm;
-                return `
-                  <g class="gpa-point-group ${isSelected ? 'selected' : ''}" data-point-id="${esc(pt.id)}" data-term-id="${esc(pt.id)}" data-label="${esc(pt.label)}" data-term="${pt.termVal.toFixed(2)}" data-cum="${pt.cumVal.toFixed(2)}" data-tc="${pt.credits}" data-sim="${pt.isSim ? '1' : '0'}" data-x="${pt.x.toFixed(1)}">
-                    <circle class="gpa-hit-area" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="16" fill="transparent" />
-                    ${ui.gpaShowCumulative ? `<circle class="gpa-cum-dot gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${pt.yCum.toFixed(1)}" r="3.2" fill="#8b5cf6" opacity="0.9" />` : ''}
-                    <circle class="gpa-node-halo gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="${isSelected ? 10 : 0}" fill="${pt.isSim ? 'rgba(16,185,129,0.22)' : 'rgba(59,130,246,0.22)'}" />
-                    <circle class="gpa-node gpa-node-dot gpa-smooth-node" cx="${pt.x.toFixed(1)}" cy="${yPos.toFixed(1)}" r="${isSelected ? 5.5 : 4.6}" fill="${pt.isSim ? '#10b981' : '#3b82f6'}" stroke="var(--bg-surface, #0b1120)" stroke-width="2" />
-                    <text class="gpa-val-lbl gpa-smooth-node" x="${pt.x.toFixed(1)}" y="${(yPos - 11).toFixed(1)}" text-anchor="middle" fill="${pt.isSim ? '#10b981' : 'var(--text-primary, #e2e8f0)'}" font-size="10.5" font-weight="600">${pt.termVal.toFixed(2)}</text>
-                    <text x="${pt.x.toFixed(1)}" y="${g.svgH - 8}" text-anchor="middle" fill="${isSelected ? 'var(--text-primary, #f8fafc)' : 'var(--text-secondary, #64748b)'}" font-size="10">${esc(pt.label.length > 10 ? pt.label.slice(0, 9) + '…' : pt.label)}</text>
-                  </g>`;
-              }).join('')}
-            </svg>
-            <div class="gpa-legend">
-              <span><i style="background:#3b82f6;"></i>GPA từng kỳ</span>
-              ${ui.gpaShowCumulative ? '<span><i style="background:#8b5cf6;"></i>Tích lũy</span>' : ''}
-              <span><i style="background:#10b981;"></i>Dự phóng kỳ tới</span>
-            </div>
-          </div>
-
-          <div class="gpa-sim-box gpa-sim-box-clean">
-            <div class="gpa-sim-title">Mô phỏng kỳ tới</div>
-            <div class="gpa-sim-row">
-              <div class="gpa-sim-label-row"><span>Tín chỉ kỳ tới</span><strong id="gpa-sim-tc-val">${g.simTc} TC</strong></div>
-              <input type="range" id="gpa-sim-tc" min="3" max="24" step="1" value="${g.simTc}" />
-            </div>
-            <div class="gpa-sim-row">
-              <div class="gpa-sim-label-row"><span>GPA kỳ tới</span><strong id="gpa-sim-grade-val">${g.simVal.toFixed(2)}</strong></div>
-              <input type="range" id="gpa-sim-grade" min="0" max="${g.maxScale}" step="${g.is4 ? '0.05' : '0.1'}" value="${g.simVal}" />
-            </div>
-            <div class="gpa-sim-result">
-              <span class="muted">GPA tích lũy sau kỳ tới</span>
-              <div class="gpa-sim-score">
-                <strong id="gpa-sim-proj-val">${g.projectedGpa.toFixed(2)}</strong>
-                <span id="gpa-sim-delta-val" class="gpa-delta ${g.delta == null || g.delta >= 0 ? 'up' : 'down'}">${g.delta != null ? (g.delta >= 0 ? `+${g.delta.toFixed(2)}` : g.delta.toFixed(2)) : ''}</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        ${renderDegreeTargetBar(progress, la)}
-
-        ${(() => {
-          const allCourses = Object.values((ui.data && ui.data.academic && ui.data.academic.courses) || {});
-          const retakeable = allCourses
-            .filter((c) => c && c.code && !/^PE\d/i.test(c.code) && !/^MI\d/i.test(c.code) && (Number(c.credits) || 0) > 0 && (c.status === 'completed' || c.status === 'failed') && (c.grade10 != null || c.grade4 != null))
-            .sort((a, b) => (Number(a.grade10 ?? 10) - Number(b.grade10 ?? 10)));
-          if (retakeable.length === 0) return '';
-          const overrides = ui.retakeOverrides || {};
-          const sim = window.simulateRetakeGpa(retakeable, overrides);
-          const selectedCodes = Object.keys(overrides);
-          return `
-            <div class="gpa-unassigned-bar gpa-retake-bar">
-              <div class="planner-card-head" style="margin-bottom:${ui.gpaShowRetakeSim ? '10px' : '0'};">
-                <span class="muted" style="font-size:12px;">🎯 <strong>Mô phỏng học cải thiện GPA</strong> (không tính môn Thể dục PE)</span>
-                <button type="button" class="clean-link-btn" id="btn-toggle-retake-sim">${ui.gpaShowRetakeSim ? 'Thu gọn' : 'Mở mô phỏng ›'}</button>
-              </div>
-              ${ui.gpaShowRetakeSim ? `
-                <div class="gpa-retake-controls">
-                  <select id="sel-retake-course" class="planner-input" style="flex:1; min-width:180px;">
-                    <option value="">+ Chọn môn muốn học cải thiện...</option>
-                    ${retakeable.map((c) => `<option value="${esc(c.code)}">${esc(c.code)} — ${esc(c.name || '')} (${Number(c.grade10 ?? (Number(c.grade4 || 0) * 2.5)).toFixed(1)} · ${c.credits} TC)</option>`).join('')}
-                  </select>
-                  <button type="button" class="secondary-btn" id="btn-retake-reset">Đặt lại</button>
-                </div>
-                ${selectedCodes.length > 0 ? `
-                  <div class="gpa-retake-list">
-                    ${selectedCodes.map((code) => {
-                      const c = retakeable.find((x) => x.code === code);
-                      if (!c) return '';
-                      const curG10 = Number(c.grade10 ?? (Number(c.grade4 || 0) * 2.5)).toFixed(1);
-                      return `
-                        <div class="gpa-retake-row">
-                          <span class="code-mono">${esc(code)}</span>
-                          <span class="muted" style="flex:1; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(c.name || '')} (${curG10} →)</span>
-                          <input type="number" class="inp-retake-grade planner-input" data-code="${esc(code)}" min="0" max="10" step="0.1" value="${overrides[code]}" style="width:72px;" />
-                          <button type="button" class="ghost-btn btn-retake-remove" data-code="${esc(code)}" title="Bỏ môn">✕</button>
-                        </div>
-                      `;
-                    }).join('')}
+        ${list.length === 0
+          ? '<div class="clean-empty">Chưa có lịch thi đồng bộ từ MyBK.</div>'
+          : `<div class="clean-list">${list.map((ex) => {
+              const code = ex.courseCode || ex.code || '';
+              const whenParts = [ex.date, ex.time || ex.startTime].filter(Boolean).join(' · ');
+              const whereParts = [ex.room ? `Phòng ${ex.room}` : '', ex.campus, ex.group ? `Nhóm ${ex.group}` : '', ex.seat ? `Ghế ${ex.seat}` : ''].filter(Boolean).join(' · ');
+              const sub = [whenParts, whereParts].filter(Boolean).join(' — ');
+              const startMs = ex.startAt ? new Date(ex.startAt).getTime() : NaN;
+              const isPast = Number.isFinite(startMs) && startMs < nowMs - 3 * 3600000;
+              const badgeText = ex.examType || (isPast ? 'Đã thi' : 'Lịch thi');
+              const badgeCls = isPast ? 'clean-badge' : 'clean-badge warn';
+              return `
+                <div class="clean-list-row">
+                  <div class="clean-list-main">
+                    ${code ? `<span class="code-mono">${esc(code)}</span>` : ''}
+                    <span><strong>${esc(ex.name || code || 'Môn thi')}</strong>${sub ? ` <span class="muted">· ${esc(sub)}</span>` : ''}</span>
                   </div>
-                ` : '<div class="muted" style="font-size:12px; margin-top:6px;">Chọn một hoặc nhiều môn đã học ở trên để xem mức tăng GPA tích lũy.</div>'}
-                <div class="gpa-retake-summary">
-                  <span>Hiện tại: <strong>${sim.currentGpa4.toFixed(2)}</strong>/4.0 (${sim.currentGpa10.toFixed(2)}/10)</span>
-                  <span>→ Dự kiến: <strong>${sim.projectedGpa4.toFixed(2)}</strong>/4.0 (${sim.projectedGpa10.toFixed(2)}/10)
-                    <strong class="gpa-delta ${sim.delta4 >= 0 ? 'up' : 'down'}">${sim.delta4 >= 0 ? '+' : ''}${sim.delta4.toFixed(2)}</strong>
-                  </span>
-                </div>
-              ` : ''}
-            </div>
-          `;
-        })()}
-
-        ${unassigned.length > 0 ? `
-          <div class="gpa-unassigned-bar">
-            <div class="planner-card-head" style="margin-bottom:${ui.gpaShowTermEditor ? '8px' : '0'};">
-              <span class="muted" style="font-size:12px;">Có <strong>${unassigned.length} môn</strong> chưa có mã học kỳ (hãy bấm Đồng bộ lại từ MyBK hoặc gán nhanh tại đây để tách biểu đồ theo từng kỳ).</span>
-              <button type="button" class="clean-link-btn" id="btn-toggle-term-editor">${ui.gpaShowTermEditor ? 'Ẩn gán kỳ' : 'Gán học kỳ nhanh ›'}</button>
-            </div>
-            ${ui.gpaShowTermEditor ? `
-              <div class="gpa-term-editor-list">
-                ${unassigned.map((c) => `
-                  <div class="gpa-term-editor-row">
-                    <span class="code-mono">${esc(c.code)}</span>
-                    <span class="gpa-tc-name">${esc(c.name)}</span>
-                    <span class="muted">${c.credits}TC · ${c.grade4 != null ? c.grade4.toFixed(1) : '—'}</span>
-                    <select class="split-select sel-assign-course-sem" data-code="${esc(c.code)}">
-                      <option value="">Chọn HK...</option>
-                      ${termChoices.map((hk) => `<option value="${hk}">${hk}</option>`).join('')}
-                    </select>
-                  </div>`).join('')}
-              </div>` : ''}
-          </div>` : ''}
-
-        ${selectedTermObj ? `
-          <div class="gpa-term-drawer">
-            <div class="planner-card-head" style="margin-bottom:8px;">
-              <strong>${esc(selectedTermObj.label)} · GPA kỳ ${g.is4 ? selectedTermObj.gpa4.toFixed(2) : selectedTermObj.gpa10.toFixed(2)} · Tích lũy ${g.is4 ? selectedTermObj.cumulativeGpa4.toFixed(2) : selectedTermObj.cumulativeGpa10.toFixed(2)} (${selectedTermObj.gpaCredits || selectedTermObj.termCredits} TC tính GPA)</strong>
-              <button type="button" class="ghost-btn small-btn" id="btn-close-gpa-drawer">✕</button>
-            </div>
-            <div class="gpa-term-courses">
-              ${selectedTermObj.courses.map((c) => `
-                <div class="gpa-term-course-pill">
-                  <span class="course-code-badge">${esc(c.code)}</span>
-                  <span class="gpa-tc-name">${esc(c.name)}</span>
-                  <strong>${g.is4 ? (c.grade4 != null ? c.grade4.toFixed(1) : '—') : (c.grade10 != null ? c.grade10.toFixed(1) : '—')}</strong>
-                </div>`).join('')}
-            </div>
-          </div>` : ''}
-      </div>
-    `;
-  }
-
-  // Smooth in-place SVG morphing when dragging GPA simulator sliders (zero DOM flash!)
-  function updateGpaChartInPlace() {
-    if (!ui.data) return;
-    const g = computeGpaChartGeometry(ui.data.progress || {}, ui.data.learningAnalysis || {});
-    const tcEl = document.getElementById('gpa-sim-tc-val');
-    const grEl = document.getElementById('gpa-sim-grade-val');
-    const projEl = document.getElementById('gpa-sim-proj-val');
-    const deltaEl = document.getElementById('gpa-sim-delta-val');
-    if (tcEl) tcEl.textContent = `${g.simTc} TC`;
-    if (grEl) grEl.textContent = g.simVal.toFixed(2);
-    if (projEl) projEl.textContent = g.projectedGpa.toFixed(2);
-    if (deltaEl && g.delta != null) {
-      deltaEl.textContent = g.delta >= 0 ? `+${g.delta.toFixed(2)}` : g.delta.toFixed(2);
-      deltaEl.className = `gpa-delta ${g.delta >= 0 ? 'up' : 'down'}`;
-    }
-
-    const gridLayer = document.getElementById('gpa-grid-layer');
-    if (gridLayer) {
-      gridLayer.innerHTML = buildGpaGridMarkup(g);
-    }
-
-    const areaPath = document.getElementById('gpa-area-path');
-    const cumPath = document.getElementById('gpa-cum-path');
-    const termPath = document.getElementById('gpa-term-path');
-    const simLink = document.getElementById('gpa-sim-link');
-    if (areaPath && g.areaD) areaPath.setAttribute('d', g.areaD);
-    if (termPath && g.termLineD) termPath.setAttribute('d', g.termLineD);
-    if (cumPath && g.cumLineD) cumPath.setAttribute('d', g.cumLineD);
-    if (simLink && g.lastReal && g.simPt) {
-      simLink.setAttribute('x1', g.lastReal.x.toFixed(1));
-      simLink.setAttribute('y1', g.lastReal.yTerm.toFixed(1));
-      simLink.setAttribute('x2', g.simPt.x.toFixed(1));
-      simLink.setAttribute('y2', g.simPt.yTerm.toFixed(1));
-    }
-
-    for (const pt of g.mapped) {
-      const grp = document.querySelector(`.gpa-point-group[data-point-id="${CSS.escape(pt.id)}"]`);
-      if (!grp) continue;
-      grp.dataset.term = pt.termVal.toFixed(2);
-      grp.dataset.cum = pt.cumVal.toFixed(2);
-      grp.dataset.tc = String(pt.credits);
-      const hit = grp.querySelector('.gpa-hit-area');
-      const node = grp.querySelector('.gpa-node');
-      const halo = grp.querySelector('.gpa-node-halo');
-      const cumDot = grp.querySelector('.gpa-cum-dot');
-      const lbl = grp.querySelector('.gpa-val-lbl');
-      if (hit) hit.setAttribute('cy', pt.yTerm.toFixed(1));
-      if (node) node.setAttribute('cy', pt.yTerm.toFixed(1));
-      if (halo) halo.setAttribute('cy', pt.yTerm.toFixed(1));
-      if (cumDot) cumDot.setAttribute('cy', pt.yCum.toFixed(1));
-      if (lbl) {
-        lbl.setAttribute('y', (pt.yTerm - 11).toFixed(1));
-        lbl.textContent = pt.termVal.toFixed(2);
-      }
-    }
+                  <div class="clean-list-meta">
+                    <span class="${badgeCls}">${esc(badgeText)}</span>
+                  </div>
+                </div>`;
+            }).join('')}</div>`}
+      </div>`;
   }
 
   function layoutDayOverlapLanes(dayEvents, minP, maxP) {
@@ -1035,7 +665,6 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
   // --- TAB 1: TỔNG QUAN (GỌN SẠCH — BẤM VÀO THẺ MỚI BUNG MƯỢT) ---
   function renderOverview() {
     const { state, progress, learningAnalysis } = ui.data;
-    const rules = state.customRoadmapRules || {};
     const la = learningAnalysis || {};
     const pct = Math.min(100, Math.round(((progress.completedCredits || 0) / (progress.totalRequired || 132)) * 100));
 
@@ -1055,14 +684,24 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const todayBkDay = jsDay === 0 ? 8 : jsDay + 1;
     const todayClasses = weekMeta.validSlots.filter((c) => Number(c.day) === todayBkDay && isSlotActiveInWeek(c, weekMeta.currentWeek));
     const thisWeekClasses = weekMeta.filteredSlots;
+    const exams = Array.isArray(state.exams) ? state.exams : [];
+    const upcomingExams = exams.filter((ex) => {
+      if (!ex || !ex.startAt) return true;
+      const t = new Date(ex.startAt).getTime();
+      return !Number.isFinite(t) || t >= nowMs - 3 * 3600000;
+    });
     const bottlenecks = progress.bottleneckCourses || [];
-    const retakeSet = new Set(rules.retakeCodes || []);
+    const cleanInsights = (la.insights || ['Đồng bộ dữ liệu để phân tích nhịp học thực tế của bạn.'])
+      .filter((line) => !/(\bGPA\b|TB\s*\d+(?:[.,]\d+)?\s*\/\s*10|cải thiện điểm)/i.test(String(line || '')));
+    const displayedInsights = cleanInsights.length > 0
+      ? cleanInsights
+      : ['Đồng bộ dữ liệu để phân tích nhịp học thực tế của bạn.'];
 
     const expandedHtml =
-      ui.overviewPanel === 'gpa'
-        ? renderGpaInteractiveCard(progress, la)
-        : ui.overviewPanel === 'timetable'
-          ? renderGcalTimetableCard(timetable)
+      ui.overviewPanel === 'timetable'
+        ? renderGcalTimetableCard(timetable)
+        : ui.overviewPanel === 'exams'
+          ? renderExamsScheduleCard(exams)
           : ui.overviewPanel === 'insights'
             ? `
               <div class="planner-reveal-panel">
@@ -1071,19 +710,9 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
                   <button type="button" class="ghost-btn small-btn btn-close-overview-panel">Thu gọn</button>
                 </div>
                 <ul class="planner-insights-list">
-                  ${(la.insights || ['Đồng bộ bảng điểm để phân tích nhịp học thực tế của bạn.']).map((line) => `<li>${esc(line)}</li>`).join('')}
+                  ${displayedInsights.map((line) => `<li>${esc(line)}</li>`).join('')}
                 </ul>
                 ${bottlenecks.length ? `<div class="muted" style="margin-top:10px;font-size:12px;">Môn nút cổ chai cần học sớm: <strong>${bottlenecks.slice(0, 6).map((b) => esc(typeof b === 'string' ? b : b.code)).join(', ')}</strong></div>` : ''}
-                ${(la.retakeCandidates || []).length > 0 ? `
-                  <div class="planner-retake-bar">
-                    <span class="muted">Gợi ý cải thiện điểm:</span>
-                    <div class="summary-tags">
-                      ${la.retakeCandidates.slice(0, 6).map((c) => `
-                        <button type="button" class="roadmap-course-chip btn-toggle-retake ${retakeSet.has(c.code) ? 'retake-active' : ''}" data-code="${esc(c.code)}">
-                          ${retakeSet.has(c.code) ? '✓ ' : ''}${esc(c.code)} (${c.letter || c.grade10 || 'F'})
-                        </button>`).join('')}
-                    </div>
-                  </div>` : ''}
               </div>`
             : ui.overviewPanel === 'manual'
               ? `
@@ -1094,12 +723,12 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
                   </div>
                   <div class="planner-manual-row">
                     <select id="planner-manual-kind" class="split-select">
-                      <option value="transcript">Bảng điểm</option>
+                      <option value="transcript">Danh sách môn đã học</option>
                       <option value="dkmh">Danh sách lớp ĐKMH</option>
                     </select>
                     <button type="button" id="btn-planner-manual-import" class="primary-btn small-btn">Nhập dữ liệu</button>
                   </div>
-                  <textarea id="planner-manual-text" class="planner-textarea" rows="3" placeholder="Dán bảng điểm hoặc bảng nhóm lớp ĐKMH vào đây..."></textarea>
+                  <textarea id="planner-manual-text" class="planner-textarea" rows="3" placeholder="Dán danh sách môn hoặc bảng nhóm lớp ĐKMH vào đây..."></textarea>
                 </div>`
               : '';
 
@@ -1114,15 +743,6 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
           <div class="kpi-bar"><span style="width:${pct}%"></span></div>
         </button>
 
-        <button type="button" class="kpi-tile ${ui.overviewPanel === 'gpa' ? 'active' : ''}" data-open-panel="gpa">
-          <div class="kpi-tile-head">
-            <span class="kpi-label">GPA tích lũy</span>
-            <span class="kpi-chevron">▾</span>
-          </div>
-          <strong class="kpi-val">${progress.gpa4 != null ? Number(progress.gpa4).toFixed(2) : '—'} <small>/ 4.0</small></strong>
-          <span class="kpi-sub">Hệ 10: ${progress.gpa10 != null ? Number(progress.gpa10).toFixed(2) : '—'}</span>
-        </button>
-
         <button type="button" class="kpi-tile ${ui.overviewPanel === 'timetable' ? 'active' : ''}" data-open-panel="timetable">
           <div class="kpi-tile-head">
             <span class="kpi-label">Lịch học</span>
@@ -1130,6 +750,15 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
           </div>
           <strong class="kpi-val">${todayClasses.length > 0 ? `${todayClasses.length} buổi` : `${thisWeekClasses.length} buổi`}</strong>
           <span class="kpi-sub">${todayClasses.length > 0 ? `Hôm nay (Tuần ${weekMeta.currentWeek})` : (weekMeta.resolvedWeek === 'all' ? 'Tất cả tuần' : `Tuần ${weekMeta.resolvedWeek}`)}</span>
+        </button>
+
+        <button type="button" class="kpi-tile ${ui.overviewPanel === 'exams' ? 'active' : ''}" data-open-panel="exams">
+          <div class="kpi-tile-head">
+            <span class="kpi-label">Lịch thi</span>
+            <span class="kpi-chevron">▾</span>
+          </div>
+          <strong class="kpi-val">${upcomingExams.length > 0 ? `${upcomingExams.length} môn` : `${exams.length} môn`}</strong>
+          <span class="kpi-sub">${upcomingExams.length > 0 ? 'Sắp thi' : (exams.length > 0 ? 'Đã đồng bộ' : 'Chưa có lịch thi')}</span>
         </button>
 
         <div class="kpi-tile static">
@@ -1204,138 +833,6 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
         renderOverview();
       });
     });
-
-    // GPA Chart listeners (per-term curve + cumulative toggle + live smooth slider!)
-    const btnToggleCum = document.getElementById('btn-gpa-toggle-cum');
-    if (btnToggleCum) {
-      btnToggleCum.addEventListener('click', () => {
-        ui.gpaShowCumulative = !ui.gpaShowCumulative;
-        renderOverview();
-      });
-    }
-
-    dom.content.querySelectorAll('.btn-gpa-scale').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextScale = btn.dataset.scale;
-        if (nextScale !== ui.gpaScale) {
-          ui.gpaScale = nextScale;
-          ui.gpaSimGrade = nextScale === '4' ? 3.7 : 8.5;
-          renderOverview();
-        }
-      });
-    });
-
-    const btnTermEditor = document.getElementById('btn-toggle-term-editor');
-    if (btnTermEditor) {
-      btnTermEditor.addEventListener('click', () => {
-        ui.gpaShowTermEditor = !ui.gpaShowTermEditor;
-        renderOverview();
-      });
-    }
-
-    const btnRetakeSim = document.getElementById('btn-toggle-retake-sim');
-    if (btnRetakeSim) {
-      btnRetakeSim.addEventListener('click', () => {
-        ui.gpaShowRetakeSim = !ui.gpaShowRetakeSim;
-        renderOverview();
-      });
-    }
-    const selRetakeCourse = document.getElementById('sel-retake-course');
-    if (selRetakeCourse) {
-      selRetakeCourse.addEventListener('change', () => {
-        const code = selRetakeCourse.value;
-        if (!code) return;
-        ui.retakeOverrides = ui.retakeOverrides || {};
-        if (ui.retakeOverrides[code] === undefined) ui.retakeOverrides[code] = 8.5;
-        renderOverview();
-      });
-    }
-    const btnRetakeReset = document.getElementById('btn-retake-reset');
-    if (btnRetakeReset) {
-      btnRetakeReset.addEventListener('click', () => {
-        ui.retakeOverrides = {};
-        renderOverview();
-      });
-    }
-    dom.content.querySelectorAll('.inp-retake-grade').forEach((inp) => {
-      inp.addEventListener('change', () => {
-        const code = inp.dataset.code;
-        const val = Math.max(0, Math.min(10, Number(inp.value) || 0));
-        ui.retakeOverrides = ui.retakeOverrides || {};
-        ui.retakeOverrides[code] = val;
-        renderOverview();
-      });
-    });
-    dom.content.querySelectorAll('.btn-retake-remove').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (ui.retakeOverrides) delete ui.retakeOverrides[btn.dataset.code];
-        renderOverview();
-      });
-    });
-
-    dom.content.querySelectorAll('.sel-assign-course-sem').forEach((sel) => {
-      sel.addEventListener('change', async () => {
-        if (!sel.value) return;
-        const res = await window.mybk.plannerUpdateCourse(sel.dataset.code, { semesterTaken: sel.value });
-        if (res && res.ok) {
-          ui.data = res.data;
-          showToast(`Đã gán ${sel.dataset.code} vào ${sel.value}`, 'success');
-          renderOverview();
-        }
-      });
-    });
-
-    const tooltip = document.getElementById('gpa-chart-tooltip');
-    const guideLine = document.getElementById('gpa-hover-guide');
-    dom.content.querySelectorAll('.gpa-point-group').forEach((el) => {
-      el.addEventListener('mouseenter', (e) => {
-        if (guideLine && el.dataset.x) {
-          guideLine.setAttribute('x1', el.dataset.x);
-          guideLine.setAttribute('x2', el.dataset.x);
-          guideLine.setAttribute('opacity', '1');
-        }
-        if (!tooltip) return;
-        const { label, term, cum, tc } = el.dataset;
-        tooltip.innerHTML = `<strong>${esc(label)}</strong> · GPA kỳ <strong>${esc(term)}</strong> · Tích lũy <strong>${esc(cum)}</strong> (${esc(tc)} TC)`;
-        tooltip.classList.remove('hidden');
-        const rect = el.closest('.gpa-svg-wrap').getBoundingClientRect();
-        const x = Math.max(8, Math.min(rect.width - 260, e.clientX - rect.left - 90));
-        const y = Math.max(6, e.clientY - rect.top - 42);
-        tooltip.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-      });
-      el.addEventListener('mouseleave', () => {
-        if (guideLine) guideLine.setAttribute('opacity', '0');
-        if (tooltip) tooltip.classList.add('hidden');
-      });
-      el.addEventListener('click', () => {
-        if (el.dataset.sim === '1' || el.dataset.termId === 'CURRENT') return;
-        ui.gpaSelectedTerm = ui.gpaSelectedTerm === el.dataset.termId ? '' : el.dataset.termId;
-        renderOverview();
-      });
-    });
-
-    const closeGpaDrawer = document.getElementById('btn-close-gpa-drawer');
-    if (closeGpaDrawer) {
-      closeGpaDrawer.addEventListener('click', () => {
-        ui.gpaSelectedTerm = '';
-        renderOverview();
-      });
-    }
-
-    const simTcInput = document.getElementById('gpa-sim-tc');
-    const simGradeInput = document.getElementById('gpa-sim-grade');
-    if (simTcInput) {
-      simTcInput.addEventListener('input', () => {
-        ui.gpaSimCredits = Number(simTcInput.value) || 16;
-        updateGpaChartInPlace();
-      });
-    }
-    if (simGradeInput) {
-      simGradeInput.addEventListener('input', () => {
-        ui.gpaSimGrade = Number(simGradeInput.value);
-        updateGpaChartInPlace();
-      });
-    }
 
     // Weekly Timetable navigation listeners
     const weekSelect = document.getElementById('tt-week-select');
@@ -1436,18 +933,6 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     if (btnOpenWatch) {
       btnOpenWatch.addEventListener('click', () => toggleSyncWindow(true));
     }
-
-    dom.content.querySelectorAll('.btn-toggle-retake').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const code = btn.dataset.code;
-        const res = await window.mybk.plannerUpdateRoadmapRules({ toggleRetakeCode: code });
-        if (res && res.ok) {
-          ui.data = res.data;
-          showToast(`Đã cập nhật học cải thiện ${code}`, 'success');
-          renderOverview();
-        }
-      });
-    });
 
     const btnImport = document.getElementById('btn-planner-manual-import');
     if (btnImport) {
@@ -1660,7 +1145,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
 
     const statusBadge = (c) => {
       if (c.status === 'in_progress') return '<span class="course-st-badge st-active">Đang học</span>';
-      if (c.status === 'completed') return `<span class="course-st-badge st-done">Đã qua${c.grade10 != null ? ` · ${c.grade10}` : ''}</span>`;
+      if (c.status === 'completed') return '<span class="course-st-badge st-done">Đã qua</span>';
       if (c.status === 'failed') return '<span class="course-st-badge st-fail">Học lại</span>';
       return '<span class="course-st-badge st-none">Chưa học</span>';
     };
@@ -1748,7 +1233,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
             <select class="split-select" id="detail-course-status" data-code="${esc(activeCourse.code)}">
               <option value="not_started" ${activeCourse.status === 'not_started' ? 'selected' : ''}>Chưa học</option>
               <option value="in_progress" ${activeCourse.status === 'in_progress' ? 'selected' : ''}>Đang học</option>
-              <option value="completed" ${activeCourse.status === 'completed' ? 'selected' : ''}>Đã qua${activeCourse.grade10 != null ? ` (${activeCourse.grade10})` : ''}</option>
+              <option value="completed" ${activeCourse.status === 'completed' ? 'selected' : ''}>Đã qua</option>
               <option value="failed" ${activeCourse.status === 'failed' ? 'selected' : ''}>Chưa đạt / Học lại</option>
             </select>
             <button type="button" class="primary-btn small-btn" id="btn-detail-sum-course" data-code="${esc(activeCourse.code)}">✨ ${activeSum ? 'Cập nhật tóm tắt AI' : 'Tóm tắt môn bằng AI'}</button>
@@ -1955,7 +1440,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
               <select id="lp-grad-goal" class="split-select">
                 <option value="standard" ${lp.graduationGoal === 'standard' ? 'selected' : ''}>Đúng hạn (4 năm)</option>
                 <option value="early" ${lp.graduationGoal === 'early' ? 'selected' : ''}>Sớm (3.5 năm)</option>
-                <option value="high_gpa" ${lp.graduationGoal === 'high_gpa' ? 'selected' : ''}>Giữ GPA cao</option>
+                <option value="high_gpa" ${lp.graduationGoal === 'high_gpa' ? 'selected' : ''}>Nhịp nhẹ (≤ 15 TC/kỳ)</option>
               </select>
             </label>
             <label class="lp-field">
@@ -3227,7 +2712,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       ui.activeTab = tabId;
     }
     if (panelKey) {
-      ui.overviewPanel = panelKey === 'schedule' ? 'timetable' : panelKey;
+      ui.overviewPanel = panelKey === 'schedule' ? 'timetable' : (panelKey === 'gpa' ? '' : panelKey);
     }
     if (ui.data) render();
     else refresh();
