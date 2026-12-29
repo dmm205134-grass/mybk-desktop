@@ -77,6 +77,59 @@ window.simulateRetakeGpa = function simulateRetakeGpa(courses = [], overrides = 
   };
 };
 
+function parseExamDateTime(ex) {
+  if (!ex || typeof ex !== 'object') return null;
+  let startDate = null;
+  if (ex.startAt) {
+    const d = new Date(ex.startAt);
+    if (!Number.isNaN(d.getTime())) startDate = d;
+  }
+  const timeStr = String(ex.time || ex.startTime || '').trim();
+  const timeMatches = [...timeStr.matchAll(/(\d{1,2})\s*[:hH]\s*(\d{2})/g)];
+  const parsedStartHr = timeMatches[0] ? Number(timeMatches[0][1]) : null;
+  const parsedStartMin = timeMatches[0] ? Number(timeMatches[0][2]) : 0;
+  const parsedEndHr = timeMatches[1] ? Number(timeMatches[1][1]) : null;
+  const parsedEndMin = timeMatches[1] ? Number(timeMatches[1][2]) : 0;
+
+  if (!startDate && ex.date) {
+    const ds = String(ex.date).trim();
+    const dmy = ds.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+    const ymd = ds.match(/^(\d{4})[\/.-](\d{1,2})[\/.-](\d{1,2})$/);
+    if (dmy) {
+      startDate = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), parsedStartHr ?? 7, parsedStartMin ?? 30, 0, 0);
+    } else if (ymd) {
+      startDate = new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]), parsedStartHr ?? 7, parsedStartMin ?? 30, 0, 0);
+    }
+  }
+  if (!startDate || Number.isNaN(startDate.getTime())) return null;
+
+  const startHourFloat = parsedStartHr != null
+    ? parsedStartHr + (parsedStartMin || 0) / 60
+    : startDate.getHours() + startDate.getMinutes() / 60;
+  const endHourFloat = parsedEndHr != null
+    ? Math.max(startHourFloat + 0.5, parsedEndHr + (parsedEndMin || 0) / 60)
+    : startHourFloat + 1.5;
+
+  return {
+    ...ex,
+    _startDate: startDate,
+    _startMs: startDate.getTime(),
+    _startHour: Math.max(6, Math.min(21, startHourFloat)),
+    _endHour: Math.max(6.5, Math.min(22, endHourFloat)),
+  };
+}
+
+window.filterNearExams = function filterNearExams(exams = [], nowMs = Date.now(), maxDaysAhead = 45) {
+  const list = Array.isArray(exams) ? exams : [];
+  const today = new Date(nowMs);
+  const startOfTodayMs = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0).getTime();
+  const cutoffMs = startOfTodayMs + Math.max(1, Number(maxDaysAhead) || 45) * 86400000;
+  return list
+    .map(parseExamDateTime)
+    .filter((item) => item && item._startMs >= startOfTodayMs && item._startMs <= cutoffMs)
+    .sort((a, b) => a._startMs - b._startMs);
+};
+
 window.createStudyPlanner = function createStudyPlanner({ showToast }) {
   const dom = {
     root: document.getElementById('planner-studio'),
@@ -115,9 +168,9 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     timetableView: 'calendar', // 'calendar' | 'list'
     selectedWeek: null, // null (auto) | number (ISO week) | 'all'
     selectedTtId: '',
-    courseFilter: 'mine', // 'in_progress' | 'completed' | 'mine' | 'catalog'
-    selectedCourseCode: '',
-    courseSearch: '',
+    examView: 'calendar', // 'calendar' | 'list'
+    selectedExamWeek: null, // null (auto) | 'YYYY-MM-DD' (Monday key)
+    selectedExamId: '',
     movingCourseCode: '',
     dockTab: 'compulsory', // 'compulsory' | 'electives'
     syncPaused: false,
@@ -382,43 +435,190 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       </button>`;
   }
 
+  function getMondayKey(d) {
+    const dt = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const diff = (dt.getDay() + 6) % 7; // Mon=0 .. Sun=6
+    dt.setDate(dt.getDate() - diff);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function formatExamHour(hrFloat) {
+    const h = Math.floor(hrFloat);
+    const m = Math.round((hrFloat - h) * 60);
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  }
+
+  function getExamWeekMeta(exams) {
+    const nearExams = window.filterNearExams(exams, Date.now(), 45);
+    const weekMap = new Map();
+    for (const ex of nearExams) {
+      const mk = getMondayKey(ex._startDate);
+      if (!weekMap.has(mk)) {
+        const [y, m, day] = mk.split('-').map(Number);
+        const mon = new Date(y, m - 1, day);
+        const sun = new Date(y, m - 1, day + 6);
+        const fmt = (dt) => `${String(dt.getDate()).padStart(2, '0')}/${String(dt.getMonth() + 1).padStart(2, '0')}`;
+        weekMap.set(mk, {
+          key: mk,
+          monday: mon,
+          label: `${fmt(mon)} – ${fmt(sun)}`,
+          items: [],
+        });
+      }
+      weekMap.get(mk).items.push(ex);
+    }
+    const weeks = Array.from(weekMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+    const resolvedKey = ui.selectedExamWeek && weekMap.has(ui.selectedExamWeek)
+      ? ui.selectedExamWeek
+      : (weeks[0] ? weeks[0].key : null);
+    const activeWeek = resolvedKey ? weekMap.get(resolvedKey) : null;
+    return { nearExams, weeks, resolvedKey, activeWeek };
+  }
+
   function renderExamsScheduleCard(exams) {
-    const list = Array.isArray(exams) ? [...exams] : [];
-    const nowMs = Date.now();
-    list.sort((a, b) => {
-      const ta = a && a.startAt ? new Date(a.startAt).getTime() : Number.MAX_SAFE_INTEGER;
-      const tb = b && b.startAt ? new Date(b.startAt).getTime() : Number.MAX_SAFE_INTEGER;
-      if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
-      return String((a && a.date) || '').localeCompare(String((b && b.date) || ''));
-    });
+    const meta = getExamWeekMeta(exams);
+    const nearExams = meta.nearExams;
+    const activeWeek = meta.activeWeek;
+    const shownExams = activeWeek ? activeWeek.items : [];
+    const weekIdx = meta.resolvedKey ? meta.weeks.findIndex((w) => w.key === meta.resolvedKey) : -1;
+    const hasPrev = weekIdx > 0;
+    const hasNext = weekIdx >= 0 && weekIdx < meta.weeks.length - 1;
+
+    const today = new Date();
+    const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const dayLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+    const hoursUsed = shownExams.flatMap((ex) => [Math.floor(ex._startHour), Math.ceil(ex._endHour)]);
+    const minH = hoursUsed.length ? Math.max(6, Math.min(7, ...hoursUsed)) : 7;
+    const maxH = hoursUsed.length ? Math.min(21, Math.max(18, ...hoursUsed)) : 18;
+    const totalRows = Math.max(1, maxH - minH + 1);
+    const rowHeight = 46;
+
+    const nowHourFloat = today.getHours() + today.getMinutes() / 60;
+    const showNowLine = nowHourFloat >= minH && nowHourFloat <= maxH + 1;
+    const nowTopPx = (nowHourFloat - minH) * rowHeight;
+
+    const selectedExam = nearExams.find((ex) => String(ex.id || `${ex.courseCode || ex.code}-${ex._startMs}`) === ui.selectedExamId) || null;
+    const gridColsStyle = 'grid-template-columns: 64px repeat(7, minmax(96px, 1fr));';
+
     return `
-      <div class="planner-reveal-panel" id="panel-exams-schedule">
+      <div class="planner-reveal-panel gcal-card" id="panel-exams-schedule">
         <div class="planner-card-head">
-          <h3>Lịch thi học kỳ (${list.length})</h3>
-          <button type="button" class="ghost-btn small-btn btn-close-overview-panel">Thu gọn</button>
+          <div>
+            <h3>Lịch thi sắp tới${activeWeek ? ` · ${esc(activeWeek.label)}` : ''} (${nearExams.length} môn gần đây)</h3>
+          </div>
+          <div class="planner-btn-row">
+            <div class="segmented-pill-group">
+              <button type="button" class="seg-btn ${ui.examView === 'calendar' ? 'active' : ''} btn-exam-view" data-view="calendar">Lịch tuần</button>
+              <button type="button" class="seg-btn ${ui.examView === 'list' ? 'active' : ''} btn-exam-view" data-view="list">Danh sách</button>
+            </div>
+            <button type="button" class="ghost-btn small-btn btn-close-overview-panel">Thu gọn</button>
+          </div>
         </div>
-        ${list.length === 0
-          ? '<div class="clean-empty">Chưa có lịch thi đồng bộ từ MyBK.</div>'
-          : `<div class="clean-list">${list.map((ex) => {
-              const code = ex.courseCode || ex.code || '';
-              const whenParts = [ex.date, ex.time || ex.startTime].filter(Boolean).join(' · ');
-              const whereParts = [ex.room ? `Phòng ${ex.room}` : '', ex.campus, ex.group ? `Nhóm ${ex.group}` : '', ex.seat ? `Ghế ${ex.seat}` : ''].filter(Boolean).join(' · ');
-              const sub = [whenParts, whereParts].filter(Boolean).join(' — ');
-              const startMs = ex.startAt ? new Date(ex.startAt).getTime() : NaN;
-              const isPast = Number.isFinite(startMs) && startMs < nowMs - 3 * 3600000;
-              const badgeText = ex.examType || (isPast ? 'Đã thi' : 'Lịch thi');
-              const badgeCls = isPast ? 'clean-badge' : 'clean-badge warn';
-              return `
-                <div class="clean-list-row">
-                  <div class="clean-list-main">
-                    ${code ? `<span class="code-mono">${esc(code)}</span>` : ''}
-                    <span><strong>${esc(ex.name || code || 'Môn thi')}</strong>${sub ? ` <span class="muted">· ${esc(sub)}</span>` : ''}</span>
+
+        ${meta.weeks.length > 1 && ui.examView === 'calendar' ? `
+          <div class="gcal-week-nav">
+            <div class="gcal-week-stepper">
+              <button type="button" class="ghost-btn small-btn" id="btn-exam-prev-week" ${hasPrev ? '' : 'disabled'} title="Tuần thi trước">‹</button>
+              <select id="exam-week-select" class="split-select">
+                ${meta.weeks.map((w) => `<option value="${esc(w.key)}" ${w.key === meta.resolvedKey ? 'selected' : ''}>Tuần ${esc(w.label)} · ${w.items.length} môn</option>`).join('')}
+              </select>
+              <button type="button" class="ghost-btn small-btn" id="btn-exam-next-week" ${hasNext ? '' : 'disabled'} title="Tuần thi sau">›</button>
+            </div>
+          </div>` : ''}
+
+        ${nearExams.length === 0
+          ? '<div class="clean-empty">Không có lịch thi nào trong 45 ngày tới.</div>'
+          : ui.examView === 'list'
+            ? `<div class="clean-list">${nearExams.map((ex) => {
+                const code = ex.courseCode || ex.code || '';
+                const whenParts = [ex.date || `${String(ex._startDate.getDate()).padStart(2, '0')}/${String(ex._startDate.getMonth() + 1).padStart(2, '0')}/${ex._startDate.getFullYear()}`, ex.time || ex.startTime || formatExamHour(ex._startHour)].filter(Boolean).join(' · ');
+                const whereParts = [ex.room ? `Phòng ${ex.room}` : '', ex.campus, ex.group ? `Nhóm ${ex.group}` : '', ex.seat ? `Ghế ${ex.seat}` : ''].filter(Boolean).join(' · ');
+                const sub = [whenParts, whereParts].filter(Boolean).join(' — ');
+                const badgeText = ex.examType || daysLeftLabel(ex._startDate.toISOString());
+                return `
+                  <div class="clean-list-row">
+                    <div class="clean-list-main">
+                      ${code ? `<span class="code-mono">${esc(code)}</span>` : ''}
+                      <span><strong>${esc(ex.name || code || 'Môn thi')}</strong>${sub ? ` <span class="muted">· ${esc(sub)}</span>` : ''}</span>
+                    </div>
+                    <div class="clean-list-meta">
+                      <span class="clean-badge warn">${esc(badgeText)}</span>
+                    </div>
+                  </div>`;
+              }).join('')}</div>`
+            : `
+              <div class="gcal-wrap">
+                <div class="gcal-header-row" style="${gridColsStyle}">
+                  <div class="gcal-time-col-head">Giờ</div>
+                  ${Array.from({ length: 7 }, (_, i) => {
+                    const colDate = new Date(activeWeek.monday.getFullYear(), activeWeek.monday.getMonth(), activeWeek.monday.getDate() + i);
+                    const colKey = `${colDate.getFullYear()}-${String(colDate.getMonth() + 1).padStart(2, '0')}-${String(colDate.getDate()).padStart(2, '0')}`;
+                    const isToday = colKey === todayKey;
+                    const dateLabel = `${String(colDate.getDate()).padStart(2, '0')}/${String(colDate.getMonth() + 1).padStart(2, '0')}`;
+                    return `<div class="gcal-day-head ${isToday ? 'today' : ''}">${dayLabels[i]} · ${dateLabel}${isToday ? ' ★' : ''}</div>`;
+                  }).join('')}
+                </div>
+                <div class="gcal-body" style="${gridColsStyle}height:${totalRows * rowHeight}px;">
+                  <div class="gcal-time-axis">
+                    ${Array.from({ length: totalRows }, (_, i) => minH + i).map((hr) => `
+                      <div class="gcal-time-slot" style="height:${rowHeight}px;">
+                        <strong>${String(hr).padStart(2, '0')}:00</strong>
+                      </div>`).join('')}
                   </div>
-                  <div class="clean-list-meta">
-                    <span class="${badgeCls}">${esc(badgeText)}</span>
+                  ${Array.from({ length: 7 }, (_, i) => {
+                    const colDate = new Date(activeWeek.monday.getFullYear(), activeWeek.monday.getMonth(), activeWeek.monday.getDate() + i);
+                    const colKey = `${colDate.getFullYear()}-${String(colDate.getMonth() + 1).padStart(2, '0')}-${String(colDate.getDate()).padStart(2, '0')}`;
+                    const isToday = colKey === todayKey;
+                    const dayExams = shownExams.filter((ex) => {
+                      const d = ex._startDate;
+                      return d.getFullYear() === colDate.getFullYear() && d.getMonth() === colDate.getMonth() && d.getDate() === colDate.getDate();
+                    });
+                    return `
+                      <div class="gcal-day-col ${isToday ? 'today' : ''}">
+                        ${Array.from({ length: totalRows }, () => `<div class="gcal-hour-cell" style="height:${rowHeight}px;"></div>`).join('')}
+                        ${isToday && showNowLine ? `<div class="gcal-now-line" style="top:${nowTopPx.toFixed(1)}px;"><span class="gcal-now-dot"></span></div>` : ''}
+                        ${dayExams.map((ex, idx) => {
+                          const topPx = (ex._startHour - minH) * rowHeight + 2;
+                          const heightPx = Math.max(rowHeight - 4, (ex._endHour - ex._startHour) * rowHeight - 4);
+                          const code = ex.courseCode || ex.code || 'THI';
+                          const clr = colorForCourse(code);
+                          const evId = String(ex.id || `${code}-${ex._startMs}`);
+                          const isSel = ui.selectedExamId === evId;
+                          const laneCount = dayExams.length > 1 ? dayExams.length : 1;
+                          const horizStyle = laneCount > 1
+                            ? `left:calc(${((idx * 100) / laneCount).toFixed(2)}% + 2px);right:auto;width:calc(${(100 / laneCount).toFixed(2)}% - 4px);`
+                            : '';
+                          return `
+                            <button type="button" class="gcal-event gcal-exam-event ${isSel ? 'selected' : ''}" data-exam-id="${esc(evId)}" style="top:${topPx.toFixed(1)}px;height:${heightPx.toFixed(1)}px;${horizStyle}background:${clr.bg};border-left:3px solid ${clr.border};color:${clr.text};">
+                              <div class="gcal-ev-top">
+                                <strong>${esc(code)}</strong>
+                                ${ex.room ? `<span class="gcal-ev-room">${esc(ex.room)}</span>` : ''}
+                              </div>
+                              <div class="gcal-ev-name">${esc(ex.name || code)}</div>
+                              <div class="gcal-ev-meta">${esc(ex.time || ex.startTime || formatExamHour(ex._startHour))}${ex.examType ? ` · ${esc(ex.examType)}` : ''}</div>
+                            </button>`;
+                        }).join('')}
+                      </div>`;
+                  }).join('')}
+                </div>
+              </div>
+              ${selectedExam ? `
+                <div class="gcal-event-detail">
+                  <div>
+                    <strong>${esc(selectedExam.courseCode || selectedExam.code || '')} — ${esc(selectedExam.name || 'Môn thi')}</strong>
+                    <div class="muted" style="margin-top:3px;">
+                      ${esc(selectedExam.date || `${String(selectedExam._startDate.getDate()).padStart(2, '0')}/${String(selectedExam._startDate.getMonth() + 1).padStart(2, '0')}/${selectedExam._startDate.getFullYear()}`)}
+                      · ${esc(selectedExam.time || selectedExam.startTime || formatExamHour(selectedExam._startHour))}
+                      ${selectedExam.room ? ` · Phòng ${esc(selectedExam.room)}` : ''}
+                      ${selectedExam.campus ? ` · ${esc(selectedExam.campus)}` : ''}
+                      ${selectedExam.group ? ` · Nhóm ${esc(selectedExam.group)}` : ''}
+                      ${selectedExam.seat ? ` · Ghế ${esc(selectedExam.seat)}` : ''}
+                      ${selectedExam.examType ? ` · ${esc(selectedExam.examType)}` : ''}
+                    </div>
                   </div>
-                </div>`;
-            }).join('')}</div>`}
+                  <button type="button" class="ghost-btn small-btn" id="btn-close-exam-detail">✕</button>
+                </div>` : ''}`}
       </div>`;
   }
 
@@ -655,11 +855,13 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     dom.content.classList.remove('tab-enter');
     void dom.content.offsetWidth;
     dom.content.classList.add('tab-enter');
-    if (ui.activeTab === 'overview') renderOverview();
-    else if (ui.activeTab === 'courses') renderCourses();
-    else if (ui.activeTab === 'roadmap') renderRoadmap();
+    if (ui.activeTab === 'roadmap') renderRoadmap();
     else if (ui.activeTab === 'dkmh') renderDkmh();
     else if (ui.activeTab === 'reminders') renderReminders();
+    else {
+      ui.activeTab = 'overview';
+      renderOverview();
+    }
   }
 
   // --- TAB 1: TỔNG QUAN (GỌN SẠCH — BẤM VÀO THẺ MỚI BUNG MƯỢT) ---
@@ -685,11 +887,8 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     const todayClasses = weekMeta.validSlots.filter((c) => Number(c.day) === todayBkDay && isSlotActiveInWeek(c, weekMeta.currentWeek));
     const thisWeekClasses = weekMeta.filteredSlots;
     const exams = Array.isArray(state.exams) ? state.exams : [];
-    const upcomingExams = exams.filter((ex) => {
-      if (!ex || !ex.startAt) return true;
-      const t = new Date(ex.startAt).getTime();
-      return !Number.isFinite(t) || t >= nowMs - 3 * 3600000;
-    });
+    const examMeta = getExamWeekMeta(exams);
+    const nearExams = examMeta.nearExams;
     const bottlenecks = progress.bottleneckCourses || [];
     const cleanInsights = (la.insights || ['Đồng bộ dữ liệu để phân tích nhịp học thực tế của bạn.'])
       .filter((line) => !/(\bGPA\b|TB\s*\d+(?:[.,]\d+)?\s*\/\s*10|cải thiện điểm)/i.test(String(line || '')));
@@ -757,8 +956,8 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
             <span class="kpi-label">Lịch thi</span>
             <span class="kpi-chevron">▾</span>
           </div>
-          <strong class="kpi-val">${upcomingExams.length > 0 ? `${upcomingExams.length} môn` : `${exams.length} môn`}</strong>
-          <span class="kpi-sub">${upcomingExams.length > 0 ? 'Sắp thi' : (exams.length > 0 ? 'Đã đồng bộ' : 'Chưa có lịch thi')}</span>
+          <strong class="kpi-val">${nearExams.length} môn</strong>
+          <span class="kpi-sub">${nearExams.length > 0 ? 'Trong 45 ngày tới' : 'Không có lịch gần'}</span>
         </button>
 
         <div class="kpi-tile static">
@@ -895,7 +1094,7 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
       });
     });
 
-    dom.content.querySelectorAll('.gcal-event').forEach((btn) => {
+    dom.content.querySelectorAll('.gcal-event[data-tt-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ui.selectedTtId = ui.selectedTtId === btn.dataset.ttId ? '' : btn.dataset.ttId;
         renderOverview();
@@ -906,6 +1105,57 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
     if (closeTtDetail) {
       closeTtDetail.addEventListener('click', () => {
         ui.selectedTtId = '';
+        renderOverview();
+      });
+    }
+
+    // Exam Calendar navigation & detail listeners
+    const examWeekSelect = document.getElementById('exam-week-select');
+    if (examWeekSelect) {
+      examWeekSelect.addEventListener('change', () => {
+        ui.selectedExamWeek = examWeekSelect.value || null;
+        ui.selectedExamId = '';
+        renderOverview();
+      });
+    }
+    const prevExamWeekBtn = document.getElementById('btn-exam-prev-week');
+    if (prevExamWeekBtn) {
+      prevExamWeekBtn.addEventListener('click', () => {
+        const idx = examMeta.weeks.findIndex((w) => w.key === examMeta.resolvedKey);
+        if (idx > 0) {
+          ui.selectedExamWeek = examMeta.weeks[idx - 1].key;
+          ui.selectedExamId = '';
+          renderOverview();
+        }
+      });
+    }
+    const nextExamWeekBtn = document.getElementById('btn-exam-next-week');
+    if (nextExamWeekBtn) {
+      nextExamWeekBtn.addEventListener('click', () => {
+        const idx = examMeta.weeks.findIndex((w) => w.key === examMeta.resolvedKey);
+        if (idx >= 0 && idx < examMeta.weeks.length - 1) {
+          ui.selectedExamWeek = examMeta.weeks[idx + 1].key;
+          ui.selectedExamId = '';
+          renderOverview();
+        }
+      });
+    }
+    dom.content.querySelectorAll('.btn-exam-view').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.examView = btn.dataset.view;
+        renderOverview();
+      });
+    });
+    dom.content.querySelectorAll('.gcal-exam-event').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        ui.selectedExamId = ui.selectedExamId === btn.dataset.examId ? '' : btn.dataset.examId;
+        renderOverview();
+      });
+    });
+    const closeExamDetail = document.getElementById('btn-close-exam-detail');
+    if (closeExamDetail) {
+      closeExamDetail.addEventListener('click', () => {
+        ui.selectedExamId = '';
         renderOverview();
       });
     }
@@ -2708,8 +2958,10 @@ window.createStudyPlanner = function createStudyPlanner({ showToast }) {
   }
 
   function openTab(tabId, panelKey = null) {
-    if (tabId && ['overview', 'courses', 'roadmap', 'dkmh', 'reminders'].includes(tabId)) {
+    if (tabId && ['overview', 'roadmap', 'dkmh', 'reminders'].includes(tabId)) {
       ui.activeTab = tabId;
+    } else if (tabId === 'courses') {
+      ui.activeTab = 'overview';
     }
     if (panelKey) {
       ui.overviewPanel = panelKey === 'schedule' ? 'timetable' : (panelKey === 'gpa' ? '' : panelKey);

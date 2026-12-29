@@ -28,7 +28,7 @@ test('v5.3.0: GPA calculation and GPA chart UI are removed while Exam Schedule &
   const requiredPlannerStrings = [
     'data-open-panel="exams"',
     'panel-exams-schedule',
-    'Lịch thi học kỳ',
+    'Lịch thi sắp tới',
     'data-open-panel="timetable"',
   ];
   for (const s of requiredPlannerStrings) {
@@ -38,5 +38,5 @@ test('v5.3.0: GPA calculation and GPA chart UI are removed while Exam Schedule &
   assert.equal(rendererSrc.includes("'planner:gpa'"), false, "renderer.js must not contain 'planner:gpa'");
   assert.equal(rendererSrc.includes('Biểu đồ GPA'), false, "renderer.js must not contain 'Biểu đồ GPA'");
   assert.ok(rendererSrc.includes("'planner:exams'"), "renderer.js must contain 'planner:exams'");
-  assert.ok(rendererSrc.includes('Lịch thi học kỳ'), "renderer.js must contain 'Lịch thi học kỳ'");
+  assert.ok(rendererSrc.includes('Lịch thi sắp tới'), "renderer.js must contain 'Lịch thi sắp tới'");
 });
