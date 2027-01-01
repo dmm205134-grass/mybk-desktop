@@ -5,6 +5,31 @@ const DEFAULT_SELECTORS_PATH = path.join(__dirname, 'default-selectors.json');
 const DEFAULT_REMOTE_URL =
   'https://raw.githubusercontent.com/dmm205134-grass/mybk-desktop/main/src/main/default-selectors.json';
 
+const DEFAULT_LMS_COURSE_PAGE_SELECTORS = Object.freeze({
+  courseHeader: '.page-header-headings h1, #page-header h1, h1',
+  breadcrumbCourse: '.breadcrumb a[href*="/course/view.php"], nav[aria-label*="breadcrumb" i] a[href*="/course/view.php"]',
+  sectionContainer: 'li.section.main, .course-content ul.topics li.section, .course-content ul.weeks li.section, [data-for="section"], .section.main, li.section',
+  sectionTitle: '.sectionname, h3.sectionname, .course-section-header h3, [data-for="section_title"], h3, h2',
+  sectionSummary: '.summary, .summarytext, .course-description-item',
+  activityItem: 'li.activity, .activity-item, [data-for="cmitem"], .activity',
+  activityTitle: '.instancename, .activityname a, .aalink, a[href]',
+  activityLink: 'a.aalink[href], .activityname a[href], a[href*="/mod/"], a[href]',
+  activityDates: '[data-region="activity-dates"], .activity-dates, .description .course-description-item, .contentafterlink',
+});
+
+const DEFAULT_OPTIONAL_SELECTORS = Object.freeze({
+  stinfoTableRow: 'table tr, [role="row"]',
+  lmsCourseCards: '.course-info-container, .dashboard-card, .coursebox, [data-region="course-content"]',
+  lmsCourseLink: 'a[href*="/course/view.php"]',
+  lmsCourseTitle: '.multiline, .coursename, h3, h4, .card-title',
+  lmsCourseShortname: '.text-muted, .categoryname, .shortname',
+  lmsEventItem: '.block_timeline [data-region="event-list-item"], [data-region="event-list-item"], .block_calendar_upcoming .event, .event, [data-type="event"], .calendar_event_course',
+  lmsAnnouncementItem: '.forumpost, .announcement, [data-region="announcements"] li, .block_news_items .post, .news-item',
+  dkmhWindowNotice: '.alert, .panel, .card, .notice, .banner, p, li, tr',
+  dkmhTable: 'table',
+  dkmhRow: 'table tr, [role="row"]',
+});
+
 function loadBundledSelectors() {
   const raw = fs.readFileSync(DEFAULT_SELECTORS_PATH, 'utf8');
   return JSON.parse(raw);
@@ -16,6 +41,21 @@ function isAllowedHcmutUrl(rawUrl) {
     if (u.protocol !== 'https:') return false;
     const host = u.hostname.toLowerCase();
     return host === 'hcmut.edu.vn' || host.endsWith('.hcmut.edu.vn');
+  } catch {
+    return false;
+  }
+}
+
+function isValidRemoteSelectorUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 512) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'https:') return false;
+    if (!u.hostname) return false;
+    if (u.username || u.password) return false;
+    return true;
   } catch {
     return false;
   }
@@ -65,6 +105,46 @@ function validateSelectorConfig(cfg) {
       throw new Error(`CSS selector không hợp lệ cho trường "${key}".`);
     }
   }
+
+  const normalizedSelectors = {
+    sidebarToggle: s.sidebarToggle.trim(),
+    navVisible: s.navVisible.trim(),
+    spaNavCandidates: s.spaNavCandidates.trim(),
+    domReady: s.domReady.trim(),
+  };
+
+  for (const [key, fallback] of Object.entries(DEFAULT_OPTIONAL_SELECTORS)) {
+    if (s[key] !== undefined && s[key] !== null) {
+      if (!isSafeCssSelector(s[key])) {
+        throw new Error(`CSS selector không hợp lệ cho trường "${key}".`);
+      }
+      normalizedSelectors[key] = s[key].trim();
+    } else {
+      normalizedSelectors[key] = fallback;
+    }
+  }
+
+  const normalizedCoursePage = {};
+  if (s.lmsCoursePage !== undefined && s.lmsCoursePage !== null) {
+    if (typeof s.lmsCoursePage !== 'object' || Array.isArray(s.lmsCoursePage)) {
+      throw new Error('CSS selector không hợp lệ cho trường "lmsCoursePage".');
+    }
+    for (const [key, fallback] of Object.entries(DEFAULT_LMS_COURSE_PAGE_SELECTORS)) {
+      const val = s.lmsCoursePage[key];
+      if (val !== undefined && val !== null) {
+        if (!isSafeCssSelector(val)) {
+          throw new Error(`CSS selector không hợp lệ cho trường "lmsCoursePage.${key}".`);
+        }
+        normalizedCoursePage[key] = val.trim();
+      } else {
+        normalizedCoursePage[key] = fallback;
+      }
+    }
+  } else {
+    Object.assign(normalizedCoursePage, DEFAULT_LMS_COURSE_PAGE_SELECTORS);
+  }
+  normalizedSelectors.lmsCoursePage = normalizedCoursePage;
+
   return {
     schemaVersion: 1,
     configVersion: cfg.configVersion.trim(),
@@ -75,14 +155,7 @@ function validateSelectorConfig(cfg) {
       lmsUrl: p.lmsUrl,
       dkmhUrl: p.dkmhUrl,
     },
-    selectors: {
-      sidebarToggle: s.sidebarToggle.trim(),
-      navVisible: s.navVisible.trim(),
-      spaNavCandidates: s.spaNavCandidates.trim(),
-      domReady: s.domReady.trim(),
-      lmsEventItem: isSafeCssSelector(s.lmsEventItem) ? s.lmsEventItem.trim() : '[data-region="event-list-item"]',
-      dkmhRow: isSafeCssSelector(s.dkmhRow) ? s.dkmhRow.trim() : 'table tr, [role="row"]',
-    },
+    selectors: normalizedSelectors,
   };
 }
 
@@ -95,6 +168,8 @@ function createSelectorConfigManager({
   const bundled = validateSelectorConfig(loadBundledSelectors());
   const cachePath = userDataDir ? path.join(userDataDir, 'selector-config-cache.json') : '';
 
+  let currentRemoteUrl =
+    remoteUrl && isValidRemoteSelectorUrl(remoteUrl) ? String(remoteUrl).trim() : DEFAULT_REMOTE_URL;
   let activeConfig = bundled;
   let source = 'bundled';
   let lastFetchedAt = null;
@@ -123,8 +198,26 @@ function createSelectorConfigManager({
       updatedAt: activeConfig.updatedAt,
       source,
       lastFetchedAt,
-      remoteUrl,
+      remoteUrl: currentRemoteUrl,
+      isDefaultUrl: currentRemoteUrl === DEFAULT_REMOTE_URL,
       lastError,
+    };
+  }
+
+  function setRemoteUrl(nextUrl) {
+    const raw = typeof nextUrl === 'string' ? nextUrl.trim() : '';
+    if (!raw) {
+      currentRemoteUrl = DEFAULT_REMOTE_URL;
+      return { ok: true, remoteUrl: currentRemoteUrl, isDefaultUrl: true };
+    }
+    if (!isValidRemoteSelectorUrl(raw)) {
+      return { ok: false, error: 'URL cấu hình Selector phải là đường dẫn https:// hợp lệ.' };
+    }
+    currentRemoteUrl = raw;
+    return {
+      ok: true,
+      remoteUrl: currentRemoteUrl,
+      isDefaultUrl: currentRemoteUrl === DEFAULT_REMOTE_URL,
     };
   }
 
@@ -136,7 +229,7 @@ function createSelectorConfigManager({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetchImpl(remoteUrl, {
+      const res = await fetchImpl(currentRemoteUrl, {
         method: 'GET',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
@@ -173,12 +266,15 @@ function createSelectorConfigManager({
   return {
     getConfig,
     getStatus,
+    setRemoteUrl,
     refresh,
   };
 }
 
 module.exports = {
   DEFAULT_REMOTE_URL,
+  DEFAULT_LMS_COURSE_PAGE_SELECTORS,
+  isValidRemoteSelectorUrl,
   loadBundledSelectors,
   validateSelectorConfig,
   createSelectorConfigManager,

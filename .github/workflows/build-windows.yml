@@ -49,15 +49,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.pkg.outputs.version }}
-          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — Trợ lý Lộ trình TKVM, Tự đọc MyBK 3 tầng, Xếp lịch ĐKMH & Nhắc nhở Điện thoại (Windows)
+          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — AI Copilot, Course Hub, Bản đồ 132 TC & Flashcards SM-2 (Windows)
           body: |
             ## MyBK Desktop v${{ steps.pkg.outputs.version }} cho Windows 10/11
 
             ### Điểm mới nổi bật ở bản v${{ steps.pkg.outputs.version }}
-            - **Tự đọc dữ liệu MyBK 3 tầng**: tự động trích xuất khi duyệt `Thông tin SV` (bảng điểm, GPA, TKB, lịch thi), `BK-LMS` (môn học, deadline), `ĐKMH` (đợt ĐK, nhóm lớp mở) + nút **🔄 Đồng bộ MyBK** + nút **✨ AI đọc trang hiện tại** + nhập thủ công dự phòng.
-            - **Tóm tắt môn học & Lộ trình 8 kỳ TKVM K2024 (132 TC)**: đồ thị tiên quyết đầy đủ (`TQ`/`SHT`/`KN`), cảnh báo môn nút cổ chai Đồ án 1/2/Tốt nghiệp, chọn định hướng (**Digital/RTL/SoC**, **Analog/RF**, **Verification**) và AI lập lộ trình cân bằng tải tín chỉ.
-            - **Xếp lịch ĐKMH thông minh & Highlight trực tiếp**: sinh 2–3 phương án TKB không trùng lịch (Thứ 2–Thứ 7, Tiết 1–16) theo sở thích (né tiết 1, né Thứ 7, gom buổi, CS1/CS2), tô sáng gợi ý trực tiếp lên bảng ĐKMH (an toàn, bạn tự bấm ĐK) và copy nhanh mã nhóm.
-            - **Nhắc nhở đa kênh (Windows + Điện thoại `ntfy.sh` & Telegram Bot + `.ics`)**: nhắc deadline BK-LMS trước **3 ngày / 24h / 3h**, đợt ĐKMH, lịch thi & lịch học hôm nay; hỗ trợ giờ yên tĩnh ban đêm `23:00–06:30` (vẫn báo deadline gấp `<3h`) và xuất lịch `.ics` sang Google/Apple Calendar.
+            - **Cài đặt 2 cột & Phím tắt tùy chỉnh (`Keybindings`)**: Chia 6 danh mục có thanh tìm kiếm trực tiếp, bộ ghi phím (Key Recorder) kiểm tra xung đột & chặn phím hệ thống, đồng bộ tức thì không cần khởi động lại app.
+            - **Sao lưu mã hóa AES-256-GCM & Remote CSS Selector Config**: Xuất/nhập toàn bộ dữ liệu người dùng có checksum SHA-256 + tự tạo `.bak` dự phòng; cập nhật bộ lọc CSS cho BK-LMS, StInfo, ĐKMH từ xa không cần build lại `.exe`.
+            - **Always-On AI Copilot (`Alt+A`) & Highlight-to-Ask (`Alt+Q`)**: Khung chat AI Liquid Glass song song trang web (co `WebContentsView` bằng `setBounds`, kéo resize mượt), streaming Gemini, Markdown + KaTeX, lưu lịch sử theo môn và bôi đen hỏi nhanh.
+            - **LMS Chapter Organizer & Course Hub**: Quét tài liệu môn BK-LMS theo chương (on-demand) + AI sắp xếp theo chương, hiển thị Accordion lọc nhanh và hỏi AI trực tiếp theo từng chương.
+            - **Bản đồ Lộ trình 132 TC (Duolingo / Coddy Style)**: Chế độ Bản đồ S-Curve SVG song song Bảng kéo-thả, 5 trạng thái môn học, rê chuột soi chuỗi `TQ`/`SHT` bằng SVG và Course Detail Drawer liên thông Split Notes / Exam Studio / AI Copilot.
+            - **Công cụ Học tập & Ôn tập nâng cao**: Máy tính Khoa học + Lập trình/Bitwise & IEEE-754 (`Alt+C`), Split Notes (`Ctrl+\`) hỗ trợ tô màu code `highlight.js` (C, Verilog/SystemVerilog, Python, R, JS) + sơ đồ **Mermaid.js** strict, **Flashcards SM-2** (`Alt+S`, lưu câu sai từ Exam Studio & Split Notes, nhắc ôn tuân thủ Quiet Hours) và **Thống kê Pomodoro 7 ngày theo môn**.
 
             Chọn 1 trong 2 file bên dưới để tải về:
             - **MyBK.Desktop.Setup.${{ steps.pkg.outputs.version }}.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.

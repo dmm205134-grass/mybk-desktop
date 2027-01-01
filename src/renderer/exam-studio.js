@@ -73,6 +73,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     resultView: document.getElementById('exam-result-view'),
     resultBanner: document.getElementById('result-banner'),
     btnRetakeExam: document.getElementById('btn-retake-exam'),
+    btnSaveMistakesFlashcards: document.getElementById('btn-save-mistakes-flashcards'),
     btnExportPdf: document.getElementById('btn-export-pdf'),
     btnBackLibrary: document.getElementById('btn-back-library'),
     solutionsList: document.getElementById('solutions-list'),
@@ -862,12 +863,51 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     }
   }
 
+  function buildExamFlashcardItem(exam, q, r, fallbackIdx = 0) {
+    const subj = studio.subjects.find((s) => s.id === exam.subjectId) || null;
+    const rawCode = (subj && (subj.code || subj.id)) || 'GENERAL';
+    const courseCode = /^[A-Z]{2}\d{4}$/i.test(rawCode) ? rawCode.toUpperCase() : String(rawCode).toUpperCase().slice(0, 24);
+    const courseName = (subj && subj.name) || exam.title || courseCode;
+
+    let front = String((q && q.prompt) || '').trim();
+    if (q && Array.isArray(q.options) && q.options.length > 0) {
+      const optLines = q.options
+        .map((opt) => {
+          if (typeof opt === 'string') return `- ${opt}`;
+          return `- ${opt.label ? `${opt.label}. ` : ''}${opt.text || ''}`;
+        })
+        .join('\n');
+      front = `${front}\n\n${optLines}`.trim();
+    }
+    if (!front) front = `Câu ${(q && q.number) || fallbackIdx + 1} (${exam.title || courseCode})`;
+
+    const ansPart = r && r.correctAnswer ? `**Đáp án chuẩn:** ${String(r.correctAnswer).trim()}` : '';
+    const expPart = r && r.explanation ? String(r.explanation).trim() : '';
+    const back = [ansPart, expPart].filter(Boolean).join('\n\n') || 'Xem lại đề cương & lời giải môn học.';
+
+    return {
+      courseCode,
+      courseName,
+      front,
+      back,
+      source: 'exam',
+      sourceRef: `${exam.id}:${(q && q.id) || (r && r.id) || fallbackIdx}`,
+    };
+  }
+
   function openResultView(exam, attempt) {
     studio.activeExam = exam;
     studio.currentResultAttempt = attempt;
 
     const results = Array.isArray(attempt.results) ? attempt.results : [];
     const correctCount = results.filter((r) => r.status === 'correct').length;
+    const mistakeCount = results.filter((r) => r.status !== 'correct').length;
+
+    if (dom.btnSaveMistakesFlashcards) {
+      dom.btnSaveMistakesFlashcards.classList.toggle('hidden', mistakeCount === 0);
+      dom.btnSaveMistakesFlashcards.disabled = false;
+      dom.btnSaveMistakesFlashcards.textContent = `🃏 Lưu ${mistakeCount} câu sai/thiếu ý vào Flashcard`;
+    }
 
     dom.resultBanner.innerHTML = `
       <div class="score-circle">
@@ -889,7 +929,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     const qMap = new Map(exam.questions.map((q) => [q.id, q]));
     dom.solutionsList.innerHTML = results
       .map((r, idx) => {
-        const q = qMap.get(r.id) || { number: idx + 1, prompt: '', options: [] };
+        const q = qMap.get(r.id) || { id: r.id, number: idx + 1, prompt: '', options: [] };
         const statusMeta = {
           correct: { cls: 'correct', label: 'Đúng ✓' },
           partial: { cls: 'partial', label: 'Đúng một phần' },
@@ -900,8 +940,11 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         return `
           <div class="solution-card ${statusMeta.cls}">
             <div class="solution-header">
-              <span class="q-num-badge">Câu ${q.number || idx + 1}</span>
-              <span class="status-pill ${statusMeta.cls}">${statusMeta.label} (${r.earnedPoints}/${r.maxPoints}đ)</span>
+              <div class="solution-header-left">
+                <span class="q-num-badge">Câu ${q.number || idx + 1}</span>
+                <span class="status-pill ${statusMeta.cls}">${statusMeta.label} (${r.earnedPoints}/${r.maxPoints}đ)</span>
+              </div>
+              <button type="button" class="ghost-btn small-btn btn-sol-flashcard" data-fc-ridx="${idx}" title="Chuyển câu hỏi &amp; lời giải này thành thẻ Flashcard SM-2">🃏 +Flashcard</button>
             </div>
             <div class="question-prompt">${formatRichText(q.prompt)}</div>
             <div class="answer-compare">
@@ -1070,8 +1113,33 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       }
     });
 
-    // Copy button delegation for VS Code code blocks
+    // Copy button & Flashcard save delegation inside Exam Studio
     dom.root.addEventListener('click', async (e) => {
+      const fcBtn = e.target && e.target.closest ? e.target.closest('.btn-sol-flashcard') : null;
+      if (fcBtn && studio.activeExam && studio.currentResultAttempt) {
+        const idx = Number(fcBtn.dataset.fcRidx);
+        const results = Array.isArray(studio.currentResultAttempt.results) ? studio.currentResultAttempt.results : [];
+        const r = results[idx];
+        if (!r || !window.mybk || typeof window.mybk.upsertFlashcard !== 'function') return;
+        const q = (studio.activeExam.questions || []).find((item) => item.id === r.id) || { id: r.id, number: idx + 1, prompt: '' };
+        const payload = buildExamFlashcardItem(studio.activeExam, q, r, idx);
+        fcBtn.disabled = true;
+        const res = await window.mybk.upsertFlashcard(payload);
+        fcBtn.disabled = false;
+        if (res && res.ok) {
+          fcBtn.textContent = '✓ Đã lưu thẻ';
+          showToast(
+            res.isNew
+              ? `Đã lưu Câu ${q.number || idx + 1} vào hộp Flashcards SM-2 (${payload.courseCode})!`
+              : `Đã cập nhật thẻ Câu ${q.number || idx + 1} trong hộp SM-2!`,
+            'success'
+          );
+        } else {
+          showToast((res && res.error) || 'Không thể lưu Flashcard.', 'error');
+        }
+        return;
+      }
+
       const copyBtn = e.target && e.target.closest ? e.target.closest('.vscode-copy-btn') : null;
       if (!copyBtn) return;
       const block = copyBtn.closest('.vscode-block');
@@ -1085,6 +1153,36 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
         showToast('Không thể sao chép code.', 'warning');
       }
     });
+
+    if (dom.btnSaveMistakesFlashcards) {
+      dom.btnSaveMistakesFlashcards.addEventListener('click', async () => {
+        if (!studio.activeExam || !studio.currentResultAttempt || !window.mybk || typeof window.mybk.upsertFlashcardsBatch !== 'function') return;
+        const results = Array.isArray(studio.currentResultAttempt.results) ? studio.currentResultAttempt.results : [];
+        const qMap = new Map((studio.activeExam.questions || []).map((q) => [q.id, q]));
+        const items = [];
+        results.forEach((r, idx) => {
+          if (r.status === 'correct') return;
+          const q = qMap.get(r.id) || { id: r.id, number: idx + 1, prompt: '' };
+          items.push(buildExamFlashcardItem(studio.activeExam, q, r, idx));
+        });
+        if (items.length === 0) {
+          showToast('Bài làm này không có câu sai nào!', 'info');
+          return;
+        }
+        dom.btnSaveMistakesFlashcards.disabled = true;
+        const res = await window.mybk.upsertFlashcardsBatch(items);
+        if (res && res.ok) {
+          dom.btnSaveMistakesFlashcards.textContent = `✓ Đã lưu ${items.length} thẻ SM-2`;
+          showToast(
+            `Đã chuyển ${res.addedCount} câu mới${res.updatedCount ? ` (+${res.updatedCount} cập nhật)` : ''} vào hộp Flashcards SM-2!`,
+            'success'
+          );
+        } else {
+          dom.btnSaveMistakesFlashcards.disabled = false;
+          showToast((res && res.error) || 'Không thể lưu danh sách Flashcard.', 'error');
+        }
+      });
+    }
 
     dom.btnExitRunner.addEventListener('click', () => {
       const answeredCount = Object.values(studio.userAnswers || {}).filter((v) => v && String(v).trim()).length;
@@ -1146,33 +1244,7 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
       }
     });
 
-    // Exam Runner keyboard shortcuts: Alt+N (Next), Alt+P (Prev), Alt+F (Flag)
-    document.addEventListener('keydown', (e) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey) return;
-      if (!studio.activeExam || dom.root.classList.contains('hidden') || dom.runnerView.classList.contains('hidden')) {
-        return;
-      }
-      const key = e.key.toLowerCase();
-      if (key !== 'n' && key !== 'p' && key !== 'f') return;
-      const visibleCards = Array.from(dom.questionsColumn.querySelectorAll('.question-card:not(.hidden)'));
-      if (visibleCards.length === 0) return;
-
-      const curIdx = Math.max(0, visibleCards.findIndex((c) => c.dataset.qid === focusedQuestionId));
-      if (key === 'n') {
-        e.preventDefault();
-        const nextCard = visibleCards[(curIdx + 1) % visibleCards.length];
-        if (nextCard) scrollToQuestionCard(nextCard.dataset.qid);
-      } else if (key === 'p') {
-        e.preventDefault();
-        const prevCard = visibleCards[(curIdx - 1 + visibleCards.length) % visibleCards.length];
-        if (prevCard) scrollToQuestionCard(prevCard.dataset.qid);
-      } else if (key === 'f') {
-        e.preventDefault();
-        const card = visibleCards[curIdx];
-        const btn = card && card.querySelector('.flag-btn');
-        if (btn) btn.click();
-      }
-    });
+    // Exam Runner keyboard shortcuts are dispatched centrally by main.js via handleShortcutAction
 
     // Drag & Drop exam files directly into upload card (Electron 35 webUtils-compatible)
     if (dom.uploadCard) {
@@ -1317,11 +1389,79 @@ window.createExamStudio = function createExamStudio({ showToast, onToggleCalc })
     return false;
   }
 
+  function setKeybindings(kb) {
+    const flagKey = (kb && kb.examFlagQuestion) || 'Alt+F';
+    if (dom.questionsColumn) {
+      dom.questionsColumn.querySelectorAll('.flag-btn').forEach((btn) => {
+        btn.title = `Đánh dấu câu chưa chắc (${flagKey})`;
+      });
+    }
+  }
+
+  function handleShortcutAction(actionId) {
+    if (!studio.activeExam || dom.root.classList.contains('hidden') || dom.runnerView.classList.contains('hidden')) {
+      return false;
+    }
+    const visibleCards = Array.from(dom.questionsColumn.querySelectorAll('.question-card:not(.hidden)'));
+    if (visibleCards.length === 0) return false;
+    const curIdx = Math.max(0, visibleCards.findIndex((c) => c.dataset.qid === focusedQuestionId));
+    if (actionId === 'examNextQuestion') {
+      const nextCard = visibleCards[(curIdx + 1) % visibleCards.length];
+      if (nextCard) scrollToQuestionCard(nextCard.dataset.qid);
+      return true;
+    }
+    if (actionId === 'examPrevQuestion') {
+      const prevCard = visibleCards[(curIdx - 1 + visibleCards.length) % visibleCards.length];
+      if (prevCard) scrollToQuestionCard(prevCard.dataset.qid);
+      return true;
+    }
+    if (actionId === 'examFlagQuestion') {
+      const card = visibleCards[curIdx];
+      const btn = card && card.querySelector('.flag-btn');
+      if (btn) btn.click();
+      return true;
+    }
+    return false;
+  }
+
+  async function openSubject(courseCode, courseName = '', semester = 'ELECTIVE') {
+    const code = String(courseCode || '').trim().toUpperCase();
+    if (studio.subjects.length === 0) {
+      await refresh();
+    }
+    let found = studio.subjects.find(
+      (s) =>
+        (s.code && s.code.toUpperCase() === code) ||
+        (s.id && String(s.id).toUpperCase() === code)
+    );
+    if (!found && code && typeof window.mybk.addSubject === 'function') {
+      const label = courseName ? `${code} - ${courseName}` : code;
+      const added = await window.mybk.addSubject(label, semester || 'ELECTIVE');
+      if (added && added.ok && added.state) {
+        studio.subjects = added.state.subjects || studio.subjects;
+        studio.exams = added.state.exams || studio.exams;
+        found = added.subject || studio.subjects.find((s) => s.name === label);
+      }
+    }
+    if (found) {
+      studio.activeSemester = found.semester || 'ALL';
+      studio.searchQuery = '';
+      if (dom.inputSubjectSearch) dom.inputSubjectSearch.value = '';
+      studio.activeSubjectId = found.id;
+      renderSemesters();
+      renderSubjects();
+      renderExamLibrary();
+    }
+  }
+
   bindEvents();
 
   return {
     refresh,
     setVisible,
     closePanels,
+    setKeybindings,
+    handleShortcutAction,
+    openSubject,
   };
 };

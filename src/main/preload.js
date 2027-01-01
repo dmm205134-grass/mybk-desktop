@@ -205,4 +205,78 @@ contextBridge.exposeInMainWorld('mybk', {
   backupImport: (opts) => ipcRenderer.invoke('backup:import', opts),
   getSelectorConfigStatus: () => ipcRenderer.invoke('sync:get-selector-status'),
   refreshSelectorConfig: () => ipcRenderer.invoke('sync:refresh-selectors'),
+  setSelectorRemoteUrl: (url) => ipcRenderer.invoke('sync:set-selector-url', url),
+  onSelectorStatusChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('sync:selector-status-changed', handler);
+    return () => ipcRenderer.removeListener('sync:selector-status-changed', handler);
+  },
+  setKeybinding: (actionId, accelerator) => ipcRenderer.invoke('settings:set-keybinding', { actionId, accelerator }),
+  resetKeybindings: () => ipcRenderer.invoke('settings:reset-keybindings'),
+  setKeyRecording: (active) => ipcRenderer.invoke('settings:set-key-recording', active),
+  onKeybindingsChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('settings:keybindings-changed', handler);
+    return () => ipcRenderer.removeListener('settings:keybindings-changed', handler);
+  },
+  onShortcutTriggered: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('shortcut:triggered', handler);
+    return () => ipcRenderer.removeListener('shortcut:triggered', handler);
+  },
+
+  // Stage 3: Always-On AI Copilot & Highlight-to-Ask
+  setCopilotState: (next) => ipcRenderer.invoke('copilot:set-state', next),
+  getCopilotHistory: (courseId) => ipcRenderer.invoke('copilot:get-history', courseId),
+  sendCopilotMessage: (payload) => ipcRenderer.invoke('copilot:send-message', payload),
+  stopCopilotStream: () => ipcRenderer.invoke('copilot:stop-stream'),
+  clearCopilotHistory: (courseId) => ipcRenderer.invoke('copilot:clear-history', courseId),
+  appendToNote: (payload) => ipcRenderer.invoke('copilot:append-to-note', payload),
+  askSelectionInCopilot: (action) => ipcRenderer.invoke('copilot:ask-selection', action),
+  onCopilotStateChanged: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('copilot:state-changed', handler);
+    return () => ipcRenderer.removeListener('copilot:state-changed', handler);
+  },
+  onCopilotStreamChunk: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('copilot:stream-chunk', handler);
+    return () => ipcRenderer.removeListener('copilot:stream-chunk', handler);
+  },
+  onCopilotSelectionAction: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('copilot:selection-action', handler);
+    return () => ipcRenderer.removeListener('copilot:selection-action', handler);
+  },
+
+  // Stage 4: LMS Chapter Organizer & Course Hub
+  getCourseMaterials: () => ipcRenderer.invoke('coursehub:get-all'),
+  scanCurrentLmsCourse: () => ipcRenderer.invoke('coursehub:scan-current'),
+  aiOrganizeCourseMaterials: (courseCode) => ipcRenderer.invoke('coursehub:ai-organize', courseCode),
+  deleteCourseMaterials: (courseCode) => ipcRenderer.invoke('coursehub:delete-course', courseCode),
+  openLmsUrlInApp: (url) => ipcRenderer.invoke('coursehub:open-url', url),
+  onCourseMaterialsUpdated: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('coursehub:updated', handler);
+    return () => ipcRenderer.removeListener('coursehub:updated', handler);
+  },
+
+  // Stage 6: Spaced Repetition Flashcards (SM-2) & Pomodoro Weekly Stats
+  getFlashcards: () => ipcRenderer.invoke('flashcards:get-all'),
+  upsertFlashcard: (payload) => ipcRenderer.invoke('flashcards:upsert', payload),
+  upsertFlashcardsBatch: (items) => ipcRenderer.invoke('flashcards:upsert-batch', items),
+  reviewFlashcard: (id, quality) => ipcRenderer.invoke('flashcards:review', { id, quality }),
+  deleteFlashcard: (id) => ipcRenderer.invoke('flashcards:delete', id),
+  onFlashcardsUpdated: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('flashcards:updated', handler);
+    return () => ipcRenderer.removeListener('flashcards:updated', handler);
+  },
+  getPomodoroStats: () => ipcRenderer.invoke('pomodoro:get-stats'),
+  recordPomodoroSession: (payload) => ipcRenderer.invoke('pomodoro:record-session', payload),
+  onPomodoroUpdated: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('pomodoro:updated', handler);
+    return () => ipcRenderer.removeListener('pomodoro:updated', handler);
+  },
 });

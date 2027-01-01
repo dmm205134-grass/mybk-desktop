@@ -10,7 +10,14 @@ const ALLOWED_BACKUP_FILES = Object.freeze([
   'settings.json',
   'academic-db.json',
   'exams-db.json',
+  'exams.json',
   'notes-db.json',
+  'notes.json',
+  'copilot-history.json',
+  'course-materials.json',
+  'flashcards-db.json',
+  'flashcards.json',
+  'pomodoro-stats.json',
 ]);
 
 const SCRYPT_PARAMS = Object.freeze({ N: 16384, r: 8, p: 1, keyLen: 32 });
@@ -37,8 +44,9 @@ function collectUserDataFiles(userDataDir) {
   return files;
 }
 
-function createBackupArchive(userDataDir, { password = '', appVersion = '5.1.0' } = {}) {
+function createBackupArchive(userDataDir, { password = '', appVersion = '6.0.0' } = {}) {
   const files = collectUserDataFiles(userDataDir);
+  const fileNames = Object.keys(files);
   const payloadObj = { files };
   const payloadJson = JSON.stringify(payloadObj);
   const checksum = sha256Hex(payloadJson);
@@ -47,9 +55,10 @@ function createBackupArchive(userDataDir, { password = '', appVersion = '5.1.0' 
   const envelope = {
     format: BACKUP_FORMAT,
     schemaVersion: BACKUP_SCHEMA_VERSION,
-    appVersion: String(appVersion || '5.1.0'),
+    appVersion: String(appVersion || '6.0.0'),
     createdAt: new Date().toISOString(),
     encrypted: pass.length > 0,
+    fileCount: fileNames.length,
     checksum,
   };
 
@@ -85,7 +94,7 @@ function createBackupArchive(userDataDir, { password = '', appVersion = '5.1.0' 
 
   return {
     envelope,
-    fileNames: Object.keys(files),
+    fileNames,
   };
 }
 
@@ -105,12 +114,19 @@ function inspectBackupEnvelope(rawText) {
   if (typeof env.checksum !== 'string' || !/^[a-f0-9]{64}$/i.test(env.checksum)) {
     throw new Error('File backup thiếu hoặc sai định dạng checksum.');
   }
+  let fileCount = null;
+  if (typeof env.fileCount === 'number' && Number.isFinite(env.fileCount) && env.fileCount >= 0) {
+    fileCount = Math.floor(env.fileCount);
+  } else if (!env.encrypted && env.payload && env.payload.files && typeof env.payload.files === 'object') {
+    fileCount = Object.keys(env.payload.files).length;
+  }
   return {
     format: env.format,
     schemaVersion: env.schemaVersion,
     appVersion: String(env.appVersion || ''),
     createdAt: String(env.createdAt || ''),
     encrypted: Boolean(env.encrypted),
+    fileCount,
   };
 }
 
@@ -194,18 +210,51 @@ function restoreBackupToDir(userDataDir, rawText, { password = '' } = {}) {
   fs.mkdirSync(userDataDir, { recursive: true });
   const restoredFiles = [];
   const backedUpFiles = [];
+  const stamp = `${process.pid}-${Date.now()}`;
+  const staged = [];
+  const applied = [];
 
-  for (const name of fileNames) {
-    const targetPath = path.join(userDataDir, name);
-    if (fs.existsSync(targetPath)) {
-      const bakPath = `${targetPath}.bak`;
-      fs.copyFileSync(targetPath, bakPath);
-      backedUpFiles.push(`${name}.bak`);
+  try {
+    // Phase 1: stage all new files to temp paths before touching live files
+    for (const name of fileNames) {
+      const targetPath = path.join(userDataDir, name);
+      const tmpPath = `${targetPath}.tmp-${stamp}`;
+      fs.writeFileSync(tmpPath, JSON.stringify(files[name], null, 2), 'utf8');
+      staged.push({ name, targetPath, tmpPath, bakPath: `${targetPath}.bak`, existed: fs.existsSync(targetPath) });
     }
-    const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmpPath, JSON.stringify(files[name], null, 2), 'utf8');
-    fs.renameSync(tmpPath, targetPath);
-    restoredFiles.push(name);
+
+    // Phase 2: create .bak copies for existing files and atomically swap in staged files
+    for (const item of staged) {
+      if (item.existed) {
+        fs.copyFileSync(item.targetPath, item.bakPath);
+        backedUpFiles.push(`${item.name}.bak`);
+      }
+      fs.renameSync(item.tmpPath, item.targetPath);
+      applied.push(item);
+      restoredFiles.push(item.name);
+    }
+  } catch (err) {
+    // Clean up remaining temp files
+    for (const item of staged) {
+      try {
+        if (fs.existsSync(item.tmpPath)) fs.unlinkSync(item.tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    // Roll back already-swapped files from .bak (or delete newly created files)
+    for (const item of applied.reverse()) {
+      try {
+        if (item.existed && fs.existsSync(item.bakPath)) {
+          fs.copyFileSync(item.bakPath, item.targetPath);
+        } else if (!item.existed && fs.existsSync(item.targetPath)) {
+          fs.unlinkSync(item.targetPath);
+        }
+      } catch {
+        // ignore rollback error
+      }
+    }
+    throw err;
   }
 
   return {

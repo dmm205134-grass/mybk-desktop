@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { DEFAULT_KEYBINDINGS, sanitizeKeybindings } = require('./keybindings');
 
 const DEFAULT_SETTINGS = Object.freeze({
   theme: 'dark', // 'dark' | 'light' | 'original'
@@ -24,9 +25,12 @@ const DEFAULT_SETTINGS = Object.freeze({
     focusMin: 25,
     breakMin: 5,
   },
+  keybindings: DEFAULT_KEYBINDINGS,
   minimizeToTray: true,
   splitRatio: 0.52,
+  copilotRatio: 0.68,
   autoLogin: true,
+  remoteSelectorUrl: '',
   sidebarCollapsed: false,
   sidebarHidden: false,
   mybkExpanded: false,
@@ -50,6 +54,7 @@ function createSettingsStore(baseDir) {
       wallpaper: { ...DEFAULT_SETTINGS.wallpaper },
       music: { ...DEFAULT_SETTINGS.music },
       pomodoro: { ...DEFAULT_SETTINGS.pomodoro },
+      keybindings: { ...DEFAULT_KEYBINDINGS },
       windowBounds: { ...DEFAULT_SETTINGS.windowBounds },
     };
   }
@@ -122,10 +127,26 @@ function createSettingsStore(baseDir) {
       breakMin: Math.round(clamp(pomo.breakMin, 1, 60, 5)),
     };
 
+    merged.keybindings = sanitizeKeybindings(input && input.keybindings);
+
     merged.minimizeToTray = merged.minimizeToTray !== false;
     merged.splitRatio = Math.round(clamp(merged.splitRatio, 0.3, 0.7, 0.52) * 100) / 100;
+    merged.copilotRatio = Math.round(clamp(merged.copilotRatio, 0.5, 0.8, 0.68) * 100) / 100;
 
     merged.autoLogin = Boolean(merged.autoLogin);
+    const rawSelectorUrl = typeof merged.remoteSelectorUrl === 'string' ? merged.remoteSelectorUrl.trim() : '';
+    let safeSelectorUrl = '';
+    if (rawSelectorUrl && rawSelectorUrl.length <= 512) {
+      try {
+        const parsed = new URL(rawSelectorUrl);
+        if (parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password) {
+          safeSelectorUrl = rawSelectorUrl;
+        }
+      } catch {
+        safeSelectorUrl = '';
+      }
+    }
+    merged.remoteSelectorUrl = safeSelectorUrl;
     merged.sidebarCollapsed = Boolean(merged.sidebarCollapsed);
     merged.sidebarHidden = Boolean(merged.sidebarHidden);
     merged.mybkExpanded = Boolean(merged.mybkExpanded);
@@ -160,6 +181,9 @@ function createSettingsStore(baseDir) {
       pomodoro: partial && partial.pomodoro
         ? { ...current.pomodoro, ...partial.pomodoro }
         : current.pomodoro,
+      keybindings: partial && partial.keybindings
+        ? { ...current.keybindings, ...partial.keybindings }
+        : current.keybindings,
       windowBounds: partial && partial.windowBounds
         ? { ...current.windowBounds, ...partial.windowBounds }
         : current.windowBounds,

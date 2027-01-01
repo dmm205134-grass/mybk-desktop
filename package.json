@@ -1,7 +1,7 @@
 {
   "name": "mybk-desktop",
-  "version": "5.3.1",
-  "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Liquid Glass, tự động giữ đăng nhập, phòng Thi thử AI và Trợ lý Lộ trình & ĐKMH.",
+  "version": "6.0.0",
+  "description": "Ứng dụng desktop hiện đại cho MyBK & BK-LMS (Đại học Bách Khoa TP.HCM) với giao diện Liquid Glass, AI Copilot, Course Hub, Bản đồ Lộ trình 132 TC, Flashcards SM-2, Phòng Thi Thử AI và Trợ lý ĐKMH.",
   "main": "src/main/main.js",
   "author": "HCMUT Student",
   "license": "MIT",

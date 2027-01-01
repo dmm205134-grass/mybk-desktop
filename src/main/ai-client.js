@@ -159,9 +159,198 @@ async function callGeminiJson({
   throw lastError || new Error('Tất cả model Gemini đều không phản hồi.');
 }
 
+function extractCandidateText(payload) {
+  const parts =
+    payload &&
+    payload.candidates &&
+    payload.candidates[0] &&
+    payload.candidates[0].content &&
+    Array.isArray(payload.candidates[0].content.parts)
+      ? payload.candidates[0].content.parts
+      : [];
+  return parts.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+}
+
+async function callGeminiStream({
+  apiKey,
+  contents = [],
+  systemInstruction = '',
+  temperature = 0.4,
+  maxOutputTokens = 4096,
+  timeoutMs = 60000,
+  models = MODEL_FALLBACKS,
+  fetchImpl = global.fetch,
+  signal = null,
+  onChunk = () => {},
+} = {}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) {
+    throw new Error('Chưa cài đặt Gemini API Key.');
+  }
+  if (typeof fetchImpl !== 'function') {
+    throw new Error('Fetch API không khả dụng.');
+  }
+
+  const normalizedContents = Array.isArray(contents) && contents.length > 0 ? contents : [];
+  if (normalizedContents.length === 0) {
+    throw new Error('Nội dung trò chuyện không được để trống.');
+  }
+
+  const modelList = Array.isArray(models) && models.length > 0 ? models : MODEL_FALLBACKS;
+  let lastError = null;
+
+  for (const model of modelList) {
+    if (signal && signal.aborted) {
+      return { ok: false, aborted: true, model, text: '' };
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(cleanKey)}`;
+    const body = {
+      contents: normalizedContents,
+      generationConfig: {
+        temperature,
+        maxOutputTokens,
+      },
+    };
+    if (systemInstruction) {
+      body.systemInstruction = { parts: [{ text: String(systemInstruction) }] };
+    }
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const onExternalAbort = () => {
+      if (controller) controller.abort();
+    };
+    if (signal && typeof signal.addEventListener === 'function') {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timer = controller && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+    let fullText = '';
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          'x-goog-api-key': cleanKey,
+        },
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : undefined,
+      });
+
+      if (!res.ok) {
+        const status = Number(res.status) || 0;
+        let errDetail = `HTTP ${status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson && errJson.error && errJson.error.message) {
+            errDetail = errJson.error.message;
+          }
+        } catch {
+          // Ignore parse errors
+        }
+        lastError = new Error(`Gemini (${model}): ${errDetail}`);
+        if (status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504 || status === 404) {
+          continue;
+        }
+        throw lastError;
+      }
+
+      const processSseBuffer = (chunkText, state) => {
+        state.buffer += chunkText;
+        const lines = state.buffer.split(/\r?\n/);
+        state.buffer = lines.pop() || '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr || jsonStr === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(jsonStr);
+            const delta = extractCandidateText(parsed);
+            if (delta) {
+              fullText += delta;
+              try {
+                onChunk(delta, fullText);
+              } catch {
+                // Ignore listener errors
+              }
+            }
+          } catch {
+            // Ignore partial/malformed SSE frames
+          }
+        }
+      };
+
+      const sseState = { buffer: '' };
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            processSseBuffer(decoder.decode(value, { stream: true }), sseState);
+          }
+        }
+        const tail = decoder.decode();
+        if (tail) processSseBuffer(tail, sseState);
+        if (sseState.buffer.trim()) processSseBuffer('\n', sseState);
+      } else if (typeof res.text === 'function') {
+        const raw = await res.text();
+        if (raw.includes('data:')) {
+          processSseBuffer(`${raw}\n`, sseState);
+        } else {
+          try {
+            const parsed = JSON.parse(raw);
+            const arr = Array.isArray(parsed) ? parsed : [parsed];
+            for (const item of arr) {
+              const delta = extractCandidateText(item);
+              if (delta) {
+                fullText += delta;
+                onChunk(delta, fullText);
+              }
+            }
+          } catch {
+            // Ignore
+          }
+        }
+      }
+
+      if (!fullText.trim()) {
+        throw new Error(`Gemini (${model}) trả về nội dung rỗng.`);
+      }
+      return { ok: true, model, text: fullText };
+    } catch (err) {
+      if (signal && signal.aborted) {
+        return { ok: false, aborted: true, model, text: fullText };
+      }
+      lastError = err;
+      if (err && err.name === 'AbortError') {
+        lastError = new Error(`Gemini (${model}) quá thời gian chờ (${timeoutMs}ms).`);
+        continue;
+      }
+      if (err && /fetch|network|ECONN|ETIMEDOUT/i.test(String(err.message || ''))) {
+        continue;
+      }
+      throw lastError;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  }
+
+  throw lastError || new Error('Tất cả model Gemini đều không phản hồi.');
+}
+
 module.exports = {
   DEFAULT_MODEL,
   MODEL_FALLBACKS,
   parseJsonResponse,
   callGeminiJson,
+  callGeminiStream,
 };

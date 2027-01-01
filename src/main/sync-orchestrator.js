@@ -90,6 +90,10 @@ function buildStInfoSpaNavScript(keywords = [], selectors = BUNDLED_SELECTORS.se
 function buildDomReadyCheckScript(selectors = BUNDLED_SELECTORS.selectors, expectKind = '') {
   const s = selectors || BUNDLED_SELECTORS.selectors;
   const safeDomReady = JSON.stringify(s.domReady || BUNDLED_SELECTORS.selectors.domReady);
+  const safeLmsCards = JSON.stringify(
+    `${s.lmsCourseCards || BUNDLED_SELECTORS.selectors.lmsCourseCards || '.course-info-container, .dashboard-card, .coursebox'}, a[href*="/course/view.php?id="]`
+  );
+  const safeStInfoRows = JSON.stringify(s.stinfoTableRow || 'table tr, [role="row"]');
   const safeExpect = JSON.stringify(expectKind || '');
   return `(() => {
     try {
@@ -103,14 +107,14 @@ function buildDomReadyCheckScript(selectors = BUNDLED_SELECTORS.selectors, expec
         }
       } catch {}
       if (expectKind === 'lms') {
-        const courseCount = docs.reduce((sum, d) => sum + d.querySelectorAll('.course-info-container, .dashboard-card, .coursebox, a[href*="/course/view.php?id="]').length, 0);
+        const courseCount = docs.reduce((sum, d) => sum + d.querySelectorAll(${safeLmsCards}).length, 0);
         return { ready: courseCount >= 1, courseCount };
       }
       if (expectKind === 'transcript') {
         let rows = 0;
         let hasText = false;
         for (const d of docs) {
-          rows += d.querySelectorAll('table tr, [role="row"]').length;
+          rows += d.querySelectorAll(${safeStInfoRows}).length;
           const bt = d.body ? (d.body.innerText || '') : '';
           if (/tích\\s*lũy|tich\\s*luy|điểm\\s*tổng\\s*kết|diem\\s*tk|[A-Z]{2}\\d{4}/i.test(bt)) hasText = true;
         }
@@ -120,7 +124,7 @@ function buildDomReadyCheckScript(selectors = BUNDLED_SELECTORS.selectors, expec
         let rows = 0;
         let hasCode = false;
         for (const d of docs) {
-          rows += d.querySelectorAll('table tr, [role="row"]').length;
+          rows += d.querySelectorAll(${safeStInfoRows}).length;
           const bt = d.body ? (d.body.innerText || '') : '';
           if (/[A-Z]{2}\\d{4}/i.test(bt)) hasCode = true;
         }
@@ -284,14 +288,14 @@ function createSyncOrchestrator({
           academicStore.mergeSyncedData('stinfo', norm);
         }
       } else if (source === 'lms') {
-        const raw = await win.webContents.executeJavaScript(portalSync.buildLmsExtractScript(), true);
+        const raw = await win.webContents.executeJavaScript(portalSync.buildLmsExtractScript(getCfg().selectors), true);
         const norm = portalSync.normalizeLmsPayload(raw);
         extractedCount = (norm.lmsCourses || []).length + (norm.deadlines || []).length;
         if (extractedCount > 0) {
           academicStore.mergeSyncedData('lms', norm);
         }
       } else if (source === 'dkmh') {
-        const raw = await win.webContents.executeJavaScript(portalSync.buildDkmhExtractScript(), true);
+        const raw = await win.webContents.executeJavaScript(portalSync.buildDkmhExtractScript(getCfg().selectors), true);
         const norm = portalSync.normalizeDkmhPayload(raw);
         extractedCount = (norm.dkmhSections || []).length + (norm.dkmhWindows || []).length;
         if (extractedCount > 0) {
@@ -696,7 +700,7 @@ function createSyncOrchestrator({
       // STEP 2: BK-LMS Dashboard
       emit(1, 'Bước 2: Đang đọc BK-LMS (Môn đang học & Deadline)...');
       runState.portalStatus.lms = 'running';
-      const lmsRes = await navigateAndExtract(win, runState, getCfg().portals.lmsUrl, portalSync.buildLmsExtractScript(), {
+      const lmsRes = await navigateAndExtract(win, runState, getCfg().portals.lmsUrl, portalSync.buildLmsExtractScript(getCfg().selectors), {
         expectKind: 'lms',
       });
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
@@ -739,7 +743,7 @@ function createSyncOrchestrator({
           for (let i = 0; i < courseUrls.length; i++) {
             await waitWhilePaused(runState);
             if (runState.cancelled || win.isDestroyed()) break;
-            const cRes = await navigateAndExtract(win, runState, courseUrls[i], portalSync.buildLmsExtractScript());
+            const cRes = await navigateAndExtract(win, runState, courseUrls[i], portalSync.buildLmsExtractScript(getCfg().selectors));
             if (!cRes.error && cRes.payloads.length > 0) {
               for (const raw of cRes.payloads) {
                 const norm = portalSync.normalizeLmsPayload(raw);
@@ -756,7 +760,7 @@ function createSyncOrchestrator({
       const dkmhStepIdx = normalizedMode === 'deep' ? 3 : 2;
       emit(dkmhStepIdx, `Bước ${dkmhStepIdx + 1}: Đang kiểm tra ĐKMH (Đợt mở & Nhóm lớp)...`);
       runState.portalStatus.dkmh = 'running';
-      const dkmhRes = await navigateAndExtract(win, runState, getCfg().portals.dkmhUrl, portalSync.buildDkmhExtractScript());
+      const dkmhRes = await navigateAndExtract(win, runState, getCfg().portals.dkmhUrl, portalSync.buildDkmhExtractScript(getCfg().selectors));
       if (runState.cancelled) throw new Error('Đã hủy đồng bộ theo yêu cầu.');
 
       if (dkmhRes.error) {
@@ -894,4 +898,5 @@ function createSyncOrchestrator({
 module.exports = {
   createSyncOrchestrator,
   buildStInfoSpaNavScript,
+  buildDomReadyCheckScript,
 };

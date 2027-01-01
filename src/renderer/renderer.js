@@ -48,6 +48,11 @@ let state = {
     username: '',
     encryptionAvailable: true,
   },
+  aiKey: {
+    hasApiKey: false,
+  },
+  keybindingDefinitions: [],
+  activeSettingsCat: 'appearance',
   modalOpen: false,
   cmdPaletteOpen: false,
   popoverOpen: false,
@@ -58,8 +63,11 @@ let state = {
 let examStudio = null;
 let studyPlanner = null;
 let studyToolsRef = null;
+let copilotRef = null;
 let ambientEngine = null;
 let pendingAutoLandscape = false;
+let recordingActionId = null;
+let pendingBackupImport = null;
 
 const el = {
   wallpaperLayer: document.getElementById('wallpaper-layer'),
@@ -506,6 +514,36 @@ async function toggleMusicPlayback() {
   applyMusicUI(music);
 }
 
+const PORTAL_KEYBINDING_MAP = {
+  lms: 'portalLms',
+  stinfo: 'portalStinfo',
+  dkmh: 'portalDkmh',
+  mybk: 'portalMybk',
+  bkpay: 'portalBkpay',
+};
+
+function getKeybinding(actionId, fallback = '') {
+  const kb = state.settings && state.settings.keybindings;
+  if (kb && typeof kb[actionId] === 'string' && kb[actionId].trim()) {
+    return kb[actionId].trim();
+  }
+  return fallback;
+}
+
+function applyAiKeyUI(aiKey) {
+  state.aiKey = aiKey || { hasApiKey: false };
+  const badge = document.getElementById('settings-ai-key-status');
+  const inp = document.getElementById('input-settings-ai-key');
+  if (badge) {
+    badge.textContent = state.aiKey.hasApiKey ? 'Đã lưu (DPAPI)' : 'Chưa lưu';
+  }
+  if (inp) {
+    inp.placeholder = state.aiKey.hasApiKey
+      ? '•••••••• (đã lưu mã hóa — nhập mới để thay thế)'
+      : 'AIza...';
+  }
+}
+
 function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
   state.settings.sidebarCollapsed = Boolean(collapsed);
   state.settings.sidebarHidden = Boolean(hidden);
@@ -514,11 +552,267 @@ function applySidebarUI(collapsed, hidden = state.settings.sidebarHidden) {
   if (el.sidebarEdgeTrigger) {
     el.sidebarEdgeTrigger.classList.toggle('active', state.settings.sidebarHidden);
   }
+  const sbKey = getKeybinding('toggleSidebar', 'Ctrl+B');
   el.btnToggleSidebar.classList.toggle('active', !state.settings.sidebarHidden);
   el.btnToggleSidebar.title = state.settings.sidebarHidden
-    ? 'Hiện thanh bên (Ctrl+B)'
-    : 'Ẩn thanh bên (Ctrl+B)';
+    ? `Hiện thanh bên (${sbKey})`
+    : `Ẩn thanh bên (${sbKey})`;
   setTimeout(syncPortalIndicator, 180);
+}
+
+function syncDynamicShortcutHints() {
+  const kb = (state.settings && state.settings.keybindings) || {};
+  if (el.portalNav) {
+    for (const [portalId, actionId] of Object.entries(PORTAL_KEYBINDING_MAP)) {
+      const btn = el.portalNav.querySelector(`.portal-item[data-portal-id="${portalId}"]`);
+      const sc = btn && btn.querySelector('.portal-shortcut');
+      if (sc && kb[actionId]) sc.textContent = kb[actionId];
+    }
+  }
+  if (el.btnExamMode) el.btnExamMode.title = `Thi thử AI (${getKeybinding('modeExam', 'Ctrl+6')})`;
+  if (el.btnPlannerMode) el.btnPlannerMode.title = `Lộ trình & ĐKMH (${getKeybinding('modePlanner', 'Ctrl+7')})`;
+  if (el.btnToggleSidebar) {
+    const sbKey = getKeybinding('toggleSidebar', 'Ctrl+B');
+    el.btnToggleSidebar.title = state.settings.sidebarHidden ? `Hiện thanh bên (${sbKey})` : `Ẩn thanh bên (${sbKey})`;
+  }
+  const btnSplit = document.getElementById('btn-split-toggle');
+  if (btnSplit) btnSplit.title = `Chia đôi màn hình (${getKeybinding('toggleSplit', 'Ctrl+\\')})`;
+  const btnFc = document.getElementById('btn-flashcards-open');
+  if (btnFc) btnFc.title = `Flashcards SM-2 & Thống kê Pomodoro (${getKeybinding('openFlashcards', 'Alt+S')})`;
+  if (el.btnTheme) el.btnTheme.title = `Đổi giao diện (${getKeybinding('cycleTheme', 'Ctrl+Shift+T')})`;
+  if (el.btnReload) el.btnReload.title = `Tải lại (${getKeybinding('reloadPortal', 'Ctrl+R')})`;
+  if (el.btnCmdPalette) {
+    const k = getKeybinding('commandPalette', 'Ctrl+K');
+    el.btnCmdPalette.textContent = k.replace('Ctrl+', '⌘');
+    el.btnCmdPalette.title = `Mở Bảng lệnh nhanh (${k})`;
+  }
+  if (examStudio && typeof examStudio.setKeybindings === 'function') {
+    examStudio.setKeybindings(kb);
+  }
+}
+
+function setKeybindingError(message) {
+  const banner = document.getElementById('keybinding-error-banner');
+  if (!banner) return;
+  if (!message) {
+    banner.textContent = '';
+    banner.classList.add('hidden');
+  } else {
+    banner.textContent = message;
+    banner.classList.remove('hidden');
+  }
+}
+
+async function stopKeyRecording(clearError = true) {
+  const wasRecording = Boolean(recordingActionId);
+  recordingActionId = null;
+  if (clearError) setKeybindingError('');
+  if (wasRecording && typeof window.mybk.setKeyRecording === 'function') {
+    try {
+      await window.mybk.setKeyRecording(false);
+    } catch {
+      // ignore
+    }
+  }
+  renderKeybindingsEditor();
+}
+
+async function startKeyRecording(actionId) {
+  if (recordingActionId === actionId) {
+    await stopKeyRecording(true);
+    return;
+  }
+  setKeybindingError('');
+  recordingActionId = actionId;
+  if (typeof window.mybk.setKeyRecording === 'function') {
+    try {
+      await window.mybk.setKeyRecording(true);
+    } catch {
+      // ignore
+    }
+  }
+  renderKeybindingsEditor();
+}
+
+function renderKeybindingsEditor() {
+  const container = document.getElementById('keybindings-list');
+  if (!container) return;
+  const defs = Array.isArray(state.keybindingDefinitions) ? state.keybindingDefinitions : [];
+  const kb = (state.settings && state.settings.keybindings) || {};
+  const searchEl = document.getElementById('settings-search-input');
+  const q = normalizeSearchText(searchEl ? searchEl.value : '').trim();
+
+  const grouped = new Map();
+  for (const def of defs) {
+    const cur = kb[def.id] || def.defaultKey;
+    if (q) {
+      const hay = normalizeSearchText(`${def.group} ${def.label} ${cur} ${def.defaultKey} phim tat shortcut keybinding`);
+      if (!hay.includes(q)) continue;
+    }
+    if (!grouped.has(def.group)) grouped.set(def.group, []);
+    grouped.get(def.group).push({ ...def, current: cur });
+  }
+
+  container.innerHTML = '';
+  for (const [groupName, rows] of grouped.entries()) {
+    const gTitle = document.createElement('div');
+    gTitle.className = 'kb-group-title';
+    gTitle.textContent = groupName;
+    container.appendChild(gTitle);
+
+    for (const row of rows) {
+      const isRec = recordingActionId === row.id;
+      const isMod = row.current !== row.defaultKey;
+      const rowEl = document.createElement('div');
+      rowEl.className = 'kb-row';
+
+      const info = document.createElement('div');
+      info.className = 'kb-row-info';
+      const lbl = document.createElement('span');
+      lbl.className = 'kb-row-label';
+      lbl.textContent = row.label;
+      info.appendChild(lbl);
+      if (isMod) {
+        const defNote = document.createElement('span');
+        defNote.className = 'kb-row-default';
+        defNote.textContent = `Mặc định: ${row.defaultKey}`;
+        info.appendChild(defNote);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'kb-row-actions';
+      const recBtn = document.createElement('button');
+      recBtn.type = 'button';
+      recBtn.className = `kb-record-btn${isRec ? ' recording' : ''}${isMod ? ' modified' : ''}`;
+      recBtn.dataset.actionId = row.id;
+      recBtn.textContent = isRec ? 'Nhấn phím… (Esc hủy)' : (row.current || 'Chưa gán');
+      recBtn.addEventListener('click', () => startKeyRecording(row.id));
+      actions.appendChild(recBtn);
+
+      if (isMod && !isRec) {
+        const resetOne = document.createElement('button');
+        resetOne.type = 'button';
+        resetOne.className = 'ghost-btn small-btn';
+        resetOne.title = `Khôi phục mặc định (${row.defaultKey})`;
+        resetOne.textContent = '↺';
+        resetOne.addEventListener('click', async () => {
+          const res = await window.mybk.setKeybinding(row.id, row.defaultKey);
+          if (res && res.ok) {
+            state.settings.keybindings = res.keybindings;
+            setKeybindingError('');
+            syncDynamicShortcutHints();
+            renderKeybindingsEditor();
+            showToast(`Đã khôi phục phím tắt: ${res.accelerator}`, 'info');
+          } else {
+            setKeybindingError((res && res.error) || 'Không thể khôi phục phím tắt.');
+          }
+        });
+        actions.appendChild(resetOne);
+      }
+
+      rowEl.appendChild(info);
+      rowEl.appendChild(actions);
+      container.appendChild(rowEl);
+    }
+  }
+}
+
+function applySettingsFilter() {
+  const searchEl = document.getElementById('settings-search-input');
+  const q = normalizeSearchText(searchEl ? searchEl.value : '').trim();
+  const sections = document.querySelectorAll('#settings-content-col [data-settings-section]');
+  const emptyEl = document.getElementById('settings-search-empty');
+  let visibleCount = 0;
+
+  if (q) {
+    renderKeybindingsEditor();
+  }
+
+  for (const sec of sections) {
+    const cat = sec.dataset.settingsSection;
+    if (!q) {
+      const show = cat === state.activeSettingsCat;
+      sec.classList.toggle('hidden', !show);
+      if (show) visibleCount += 1;
+    } else {
+      const hay = normalizeSearchText(`${sec.dataset.keywords || ''} ${sec.textContent || ''}`);
+      if (cat === 'keybindings') {
+        const kbCount = document.querySelectorAll('#keybindings-list .kb-row').length;
+        const showKb = kbCount > 0 || normalizeSearchText('phim tat shortcut keybinding').includes(q);
+        sec.classList.toggle('hidden', !showKb);
+        if (showKb) visibleCount += 1;
+      } else {
+        const match = hay.includes(q);
+        sec.classList.toggle('hidden', !match);
+        if (match) visibleCount += 1;
+      }
+    }
+  }
+
+  if (emptyEl) {
+    emptyEl.classList.toggle('hidden', visibleCount > 0);
+  }
+}
+
+function switchSettingsCategory(catId, { clearSearch = true } = {}) {
+  const valid = ['appearance', 'account', 'keybindings', 'sync', 'study', 'data'];
+  state.activeSettingsCat = valid.includes(catId) ? catId : 'appearance';
+  if (clearSearch) {
+    const searchEl = document.getElementById('settings-search-input');
+    if (searchEl) searchEl.value = '';
+  }
+  document.querySelectorAll('#settings-cat-nav .settings-cat-btn').forEach((btn) => {
+    const isAct = btn.dataset.settingsCat === state.activeSettingsCat;
+    btn.classList.toggle('active', isAct);
+    btn.setAttribute('aria-selected', String(isAct));
+  });
+  if (state.activeSettingsCat === 'keybindings') {
+    renderKeybindingsEditor();
+  } else if (recordingActionId) {
+    stopKeyRecording(true);
+  }
+  applySettingsFilter();
+  const contentCol = document.getElementById('settings-content-col');
+  if (contentCol) contentCol.scrollTop = 0;
+}
+
+async function handleKeyRecorderKeyDown(e) {
+  if (!recordingActionId) return;
+  e.preventDefault();
+  e.stopPropagation();
+
+  if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    await stopKeyRecording(true);
+    return;
+  }
+
+  const pureMods = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'Dead', 'Unidentified']);
+  if (pureMods.has(e.key)) return;
+
+  const parts = [];
+  if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  const keyTok = e.key === ' ' ? 'Space' : (e.key.length === 1 ? e.key.toUpperCase() : e.key);
+  parts.push(keyTok);
+  const candidate = parts.join('+');
+  const targetAction = recordingActionId;
+
+  const res = await window.mybk.setKeybinding(targetAction, candidate);
+  if (!res || !res.ok) {
+    const errMsg = (res && res.error) || 'Tổ hợp phím không hợp lệ.';
+    setKeybindingError(errMsg);
+    showToast(errMsg, 'warning');
+    await stopKeyRecording(false);
+    return;
+  }
+
+  state.settings.keybindings = res.keybindings;
+  setKeybindingError('');
+  await stopKeyRecording(true);
+  syncDynamicShortcutHints();
+  if (state.cmdPaletteOpen) renderCommandPaletteList();
+  showToast(`Đã gán phím tắt ${res.accelerator}`, 'success');
 }
 
 function applyZoomUI(zoomFactor) {
@@ -542,18 +836,33 @@ function applyCredentialUI(creds) {
   }
 }
 
-async function openSettingsModal() {
+async function openSettingsModal(initialCat = null) {
   if (state.cmdPaletteOpen) await closeCommandPalette();
   if (studyToolsRef) studyToolsRef.closePopovers();
   state.modalOpen = true;
+  if (initialCat) {
+    switchSettingsCategory(initialCat, { clearSearch: true });
+  } else {
+    switchSettingsCategory(state.activeSettingsCat || 'appearance', { clearSearch: false });
+  }
+  const pomoFocusEl = document.getElementById('settings-pomo-focus');
+  const pomoBreakEl = document.getElementById('settings-pomo-break');
+  if (pomoFocusEl && state.settings.pomodoro) pomoFocusEl.value = state.settings.pomodoro.focusMin || 25;
+  if (pomoBreakEl && state.settings.pomodoro) pomoBreakEl.value = state.settings.pomodoro.breakMin || 5;
   el.modal.classList.remove('hidden');
   await syncModalOverlayState();
 }
 
 async function closeSettingsModal() {
+  if (recordingActionId) await stopKeyRecording(true);
   state.modalOpen = false;
+  pendingBackupImport = null;
   el.modal.classList.add('hidden');
   el.inputPassword.value = '';
+  const aiInp = document.getElementById('input-settings-ai-key');
+  if (aiInp) aiInp.value = '';
+  const bakPwd = document.getElementById('input-backup-password');
+  if (bakPwd) bakPwd.value = '';
   await syncModalOverlayState();
 }
 
@@ -604,7 +913,7 @@ function bindEvents() {
     else openSettingsModal();
   });
 
-  el.btnAuthStatus.addEventListener('click', openSettingsModal);
+  el.btnAuthStatus.addEventListener('click', () => openSettingsModal('account'));
   el.btnCloseModal.addEventListener('click', closeSettingsModal);
   el.modal.addEventListener('click', (e) => {
     if (e.target === el.modal) closeSettingsModal();
@@ -1132,17 +1441,10 @@ function bindEvents() {
     });
   }
 
+  window.addEventListener('keydown', handleKeyRecorderKeyDown, true);
+
   window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
-      e.preventDefault();
-      toggleCommandPalette();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key === '\\') {
-      e.preventDefault();
-      if (studyToolsRef) studyToolsRef.toggleSplit();
-      return;
-    }
+    if (recordingActionId) return;
     if (e.key === 'Escape') {
       if (state.cmdPaletteOpen) {
         e.preventDefault();
@@ -1191,13 +1493,14 @@ function buildCommandCatalog() {
 
   const items = [];
   for (const p of state.portals || []) {
+    const kbId = PORTAL_KEYBINDING_MAP[p.id];
     items.push({
       id: `portal:${p.id}`,
       group: 'Cổng MyBK',
       icon: PORTAL_ICONS[p.id] || '🔗',
       title: p.name,
       subtitle: p.description || p.url,
-      shortcut: p.shortcut || '',
+      shortcut: kbId ? getKeybinding(kbId, p.shortcut || '') : (p.shortcut || ''),
       keywords: `${p.id} ${p.name} ${p.description || ''} mybk portal`,
       run: () => openPortal(p.id),
     });
@@ -1210,7 +1513,7 @@ function buildCommandCatalog() {
       icon: '✨',
       title: 'Phòng Thi Thử AI',
       subtitle: 'Tải đề thi, làm bài bấm giờ & AI giải chi tiết',
-      shortcut: 'Ctrl+6',
+      shortcut: getKeybinding('modeExam', 'Ctrl+6'),
       keywords: 'thi thu ai exam studio de thi',
       run: async () => {
         applyModeUI('exam');
@@ -1223,7 +1526,7 @@ function buildCommandCatalog() {
       icon: '🎓',
       title: 'Lộ trình & ĐKMH — Tổng quan',
       subtitle: 'Tiến độ tín chỉ, TKB tuần, Lịch thi & Deadline',
-      shortcut: 'Ctrl+7',
+      shortcut: getKeybinding('modePlanner', 'Ctrl+7'),
       keywords: 'lo trinh tong quan overview lich thi deadline',
       run: () => openPlannerTab('overview'),
     },
@@ -1248,14 +1551,49 @@ function buildCommandCatalog() {
       run: () => openPlannerTab('overview', 'schedule'),
     },
     {
+      id: 'planner:coursehub',
+      group: 'Lộ trình & ĐKMH',
+      icon: '📚',
+      title: 'Course Hub — Tài liệu BK-LMS theo chương',
+      subtitle: 'Xem Accordion theo chương, tìm nhanh tài liệu, mở trên BK-LMS & hỏi AI',
+      shortcut: '',
+      keywords: 'course hub tai lieu lms chuong chapter accordion pdf',
+      run: () => openPlannerTab('coursehub'),
+    },
+    {
+      id: 'coursehub:scan',
+      group: 'Lộ trình & ĐKMH',
+      icon: '🔍',
+      title: 'Quét & Xếp theo chương từ trang BK-LMS đang mở',
+      subtitle: 'Đọc cấu trúc chương & tài liệu của môn đang mở trên BK-LMS',
+      shortcut: '',
+      keywords: 'quet chuong scan lms course organizer tai lieu',
+      run: async () => {
+        await openPlannerTab('coursehub');
+        if (studyPlanner && typeof studyPlanner.scanCurrentLmsCourse === 'function') {
+          await studyPlanner.scanCurrentLmsCourse();
+        }
+      },
+    },
+    {
       id: 'planner:roadmap',
       group: 'Lộ trình & ĐKMH',
-      icon: '🧭',
-      title: 'Lộ trình học kéo thả (Custom + AI)',
-      subtitle: 'Kéo thả môn vào học kỳ chính / hè, kiểm tra tiên quyết',
+      icon: '🗺️',
+      title: 'Bản đồ Lộ trình 132 TC (Duolingo / Coddy Style)',
+      subtitle: 'Unit theo học kỳ, nhánh tự chọn, đường nối S-Curve & soi chuỗi tiên quyết TQ/SHT',
       shortcut: '',
-      keywords: 'lo trinh roadmap keo tha hoc ky he tien quyet',
-      run: () => openPlannerTab('roadmap'),
+      keywords: 'ban do lo trinh roadmap map 132 tc duolingo coddy tien quyet',
+      run: () => openPlannerTab('roadmap', 'map'),
+    },
+    {
+      id: 'planner:roadmap-board',
+      group: 'Lộ trình & ĐKMH',
+      icon: '📋',
+      title: 'Bảng Lộ trình kéo-thả (Board View + AI)',
+      subtitle: 'Kéo thả môn vào học kỳ chính / hè, kho môn & AI tối ưu',
+      shortcut: '',
+      keywords: 'bang lo trinh roadmap board keo tha hoc ky he',
+      run: () => openPlannerTab('roadmap', 'board'),
     },
     {
       id: 'planner:dkmh',
@@ -1308,24 +1646,74 @@ function buildCommandCatalog() {
       },
     },
     {
+      id: 'tool:copilot',
+      group: 'Công cụ học tập',
+      icon: '✨',
+      title: 'Bật / Tắt AI Copilot Side Drawer',
+      subtitle: 'Khung chat AI song song trang web, hỗ trợ Markdown + KaTeX & lưu theo môn',
+      shortcut: getKeybinding('toggleCopilot', 'Alt+A'),
+      keywords: 'ai copilot chat tro ly gemini side drawer',
+      run: () => copilotRef && copilotRef.toggle(),
+    },
+    {
+      id: 'tool:ask-selection',
+      group: 'Công cụ học tập',
+      icon: '🔎',
+      title: 'Hỏi AI về đoạn đang bôi đen (Highlight-to-Ask)',
+      subtitle: 'Gửi đoạn văn bản đang chọn kèm ngữ cảnh trang sang AI Copilot',
+      shortcut: getKeybinding('askSelection', 'Alt+Q'),
+      keywords: 'highlight ask selection boi den hoi ai giai thich',
+      run: () => copilotRef && copilotRef.askSelection('ask'),
+    },
+    {
       id: 'tool:split',
       group: 'Công cụ học tập',
       icon: '🧩',
       title: 'Bật / Tắt Chia đôi màn hình (Ghi chú / Cổng 2)',
-      subtitle: 'Ghi chú Markdown/KaTeX song song bài giảng',
-      shortcut: 'Ctrl+\\',
-      keywords: 'chia doi split view ghi chu notes',
+      subtitle: 'Ghi chú Markdown + KaTeX + highlight.js + Mermaid song song bài giảng',
+      shortcut: getKeybinding('toggleSplit', 'Ctrl+\\'),
+      keywords: 'chia doi split view ghi chu notes mermaid verilog highlight',
       run: () => studyToolsRef && studyToolsRef.toggleSplit(),
+    },
+    {
+      id: 'tool:flashcards',
+      group: 'Công cụ học tập',
+      icon: '🃏',
+      title: 'Mở Hộp Flashcards Lặp lại Ngắt quãng (SM-2)',
+      subtitle: 'Ôn tập thẻ từ câu sai Thi thử AI & Split Notes theo thuật toán SM-2',
+      shortcut: getKeybinding('openFlashcards', 'Alt+S'),
+      keywords: 'flashcards sm2 spaced repetition the ghi nho on tap',
+      run: () => studyToolsRef && studyToolsRef.openFlashcardsModal('cards'),
     },
     {
       id: 'tool:pomo',
       group: 'Công cụ học tập',
       icon: '🍅',
       title: 'Bắt đầu / Tạm dừng Pomodoro',
-      subtitle: 'Đồng hồ tập trung chuẩn thời gian thực',
-      shortcut: '',
+      subtitle: 'Đồng hồ tập trung chuẩn thời gian thực theo từng môn học',
+      shortcut: getKeybinding('togglePomodoro', 'Alt+T'),
       keywords: 'pomodoro hen gio tap trung focus',
       run: () => studyToolsRef && studyToolsRef.togglePomo(),
+    },
+    {
+      id: 'tool:pomo-stats',
+      group: 'Công cụ học tập',
+      icon: '📊',
+      title: 'Xem Thống kê Pomodoro theo môn (7 ngày)',
+      subtitle: 'Biểu đồ thời gian học 7 ngày gần nhất, chuỗi ngày & tỷ trọng từng môn',
+      shortcut: '',
+      keywords: 'thong ke pomodoro stats tuan 7 ngay mon hoc streak',
+      run: () => studyToolsRef && studyToolsRef.openFlashcardsModal('pomo'),
+    },
+    {
+      id: 'tool:calc',
+      group: 'Công cụ học tập',
+      icon: '🧮',
+      title: 'Mở / Đóng Máy tính khoa học & Lập trình',
+      subtitle: 'Tính biểu thức, chuyển đổi BIN/OCT/DEC/HEX, Bitwise & IEEE-754',
+      shortcut: getKeybinding('toggleCalculator', 'Alt+C'),
+      keywords: 'may tinh calculator bitwise ieee754 nhap programmer',
+      run: () => studyToolsRef && studyToolsRef.toggleCalcPanel(),
     },
     {
       id: 'tool:music',
@@ -1343,7 +1731,7 @@ function buildCommandCatalog() {
       icon: '🎨',
       title: 'Đổi giao diện (Tối / Sáng dịu / Bản gốc)',
       subtitle: 'Chuyển nhanh chế độ màu cho toàn bộ app & cổng MyBK',
-      shortcut: 'Ctrl+Shift+T',
+      shortcut: getKeybinding('cycleTheme', 'Ctrl+Shift+T'),
       keywords: 'giao dien theme toi sang dark light',
       run: async () => {
         const idx = THEME_ORDER.indexOf(state.settings.theme);
@@ -1352,6 +1740,16 @@ function buildCommandCatalog() {
         applyThemeUI(updated.theme);
         showToast(`Đã chuyển giao diện: ${THEME_META[updated.theme].label}`, 'info');
       },
+    },
+    {
+      id: 'settings:keybindings',
+      group: 'Giao diện & Cài đặt',
+      icon: '⌨️',
+      title: 'Tùy chỉnh Phím tắt (Keybindings)',
+      subtitle: 'Ghi phím mới, kiểm tra xung đột & khôi phục mặc định',
+      shortcut: '',
+      keywords: 'phim tat keybinding shortcut tuy chinh recorder',
+      run: () => openSettingsModal('keybindings'),
     },
     {
       id: 'app:settings',
@@ -1543,13 +1941,87 @@ async function init() {
     },
   });
   if (typeof window.createStudyPlanner === 'function') {
-    studyPlanner = window.createStudyPlanner({ showToast });
+    studyPlanner = window.createStudyPlanner({
+      showToast,
+      onAskCopilot: (payload) => {
+        if (copilotRef && typeof copilotRef.askCoursePrompt === 'function') {
+          copilotRef.askCoursePrompt(payload);
+        }
+      },
+      onOpenPortal: async (portalId) => {
+        const portal = state.portals.find((p) => p.id === portalId);
+        applyModeUI('portal');
+        updateActivePortalUI(portalId, true);
+        if (portal) playPortalTransition(portal);
+        await window.mybk.switchPortal(portalId);
+      },
+      onOpenSplitNotes: async (code, name) => {
+        if (copilotRef && typeof copilotRef.isOpen === 'function' && copilotRef.isOpen()) {
+          await copilotRef.toggle(false);
+        }
+        if (studyTools && typeof studyTools.openNotesForSubject === 'function') {
+          await studyTools.openNotesForSubject(code, name);
+        }
+      },
+      onOpenExamSubject: async (code, name, semester) => {
+        applyModeUI('exam');
+        await window.mybk.setAppMode('exam');
+        if (examStudio && typeof examStudio.openSubject === 'function') {
+          await examStudio.openSubject(code, name, semester);
+        }
+      },
+      onOpenApiKeySettings: () => openSettingsModal('account'),
+    });
+  }
+  if (typeof window.createCopilotController === 'function') {
+    copilotRef = window.createCopilotController({
+      showToast,
+      onCloseSplit: async () => {
+        if (studyTools && typeof studyTools.closeSplit === 'function') {
+          await studyTools.closeSplit();
+        }
+      },
+      onNotesUpdated: async () => {
+        if (studyTools && typeof studyTools.reloadNotes === 'function') {
+          await studyTools.reloadNotes();
+        }
+      },
+      onOpenApiKeySettings: () => openSettingsModal('account'),
+    });
   }
   if (typeof window.createAmbientMusicEngine === 'function') {
     ambientEngine = window.createAmbientMusicEngine();
   }
   bindEvents();
   bindCommandPaletteEvents();
+
+  const btnScanLmsCourse = document.getElementById('btn-scan-lms-course');
+  let lastPortalUrl = '';
+  const syncLmsScanPill = () => {
+    if (!btnScanLmsCourse) return;
+    const isLmsCourse = state.activeMode === 'portal' && /lms\.hcmut\.edu\.vn\/course\/view\.php/i.test(lastPortalUrl);
+    btnScanLmsCourse.classList.toggle('hidden', !isLmsCourse);
+  };
+  if (btnScanLmsCourse) {
+    btnScanLmsCourse.addEventListener('click', async () => {
+      btnScanLmsCourse.disabled = true;
+      try {
+        const res = await window.mybk.scanCurrentLmsCourse();
+        if (res && res.ok && res.course) {
+          showToast(`Đã quét ${res.course.courseCode} (${res.course.chapters.length} chương) — mở Course Hub!`, 'success');
+          applyModeUI('planner');
+          await window.mybk.setAppMode('planner');
+          if (studyPlanner && typeof studyPlanner.openTab === 'function') {
+            studyPlanner.openTab('coursehub', res.course.courseCode);
+          }
+        } else {
+          showToast((res && res.error) || 'Không thể quét trang môn học BK-LMS.', 'warning');
+        }
+      } finally {
+        btnScanLmsCourse.disabled = false;
+      }
+    });
+  }
 
   if (el.btnPlannerMode) {
     el.btnPlannerMode.addEventListener('click', async (event) => {
@@ -1597,6 +2069,7 @@ async function init() {
   state.activePortalId = initial.activePortalId;
   state.activeMode = initial.activeMode || 'portal';
   state.settings = initial.settings;
+  state.keybindingDefinitions = Array.isArray(initial.keybindingDefinitions) ? initial.keybindingDefinitions : [];
 
   renderPortalsOnce();
   applyThemeUI(state.settings.theme);
@@ -1615,11 +2088,16 @@ async function init() {
   if (studyTools) {
     studyTools.init(state.settings);
   }
+  if (copilotRef) {
+    copilotRef.init(state.settings);
+  }
   applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
   applyMyBkExpandedUI(state.settings.mybkExpanded);
   applyZoomUI(state.settings.zoomFactor);
   el.toggleAutoLogin.checked = state.settings.autoLogin;
   applyCredentialUI(initial.credentials);
+  applyAiKeyUI(initial.aiKey);
+  syncDynamicShortcutHints();
   updateActivePortalUI(state.activePortalId, false);
   applyModeUI(state.activeMode);
 
@@ -1637,6 +2115,8 @@ async function init() {
       el.pageTitle.textContent = payload.title;
     }
     if (typeof payload.url === 'string') {
+      lastPortalUrl = payload.url;
+      syncLmsScanPill();
       try {
         const parsed = new URL(payload.url);
         el.pageUrl.textContent = parsed.hostname + (parsed.pathname === '/' ? '' : parsed.pathname);
@@ -1660,11 +2140,13 @@ async function init() {
       applyModeUI('portal');
       updateActivePortalUI(portal.id, true);
       playPortalTransition(portal);
+      syncLmsScanPill();
     }
   });
 
   window.mybk.onModeChanged(({ mode }) => {
     applyModeUI(mode);
+    syncLmsScanPill();
   });
 
   window.mybk.onToast(({ message, type }) => {
@@ -1713,27 +2195,257 @@ async function init() {
     });
   }
 
+  if (typeof window.mybk.onKeybindingsChanged === 'function') {
+    window.mybk.onKeybindingsChanged(({ keybindings }) => {
+      if (keybindings && typeof keybindings === 'object') {
+        state.settings.keybindings = keybindings;
+        syncDynamicShortcutHints();
+        if (state.modalOpen && state.activeSettingsCat === 'keybindings') renderKeybindingsEditor();
+        if (state.cmdPaletteOpen) renderCommandPaletteList();
+      }
+    });
+  }
+
+  if (typeof window.mybk.onShortcutTriggered === 'function') {
+    window.mybk.onShortcutTriggered(async ({ actionId }) => {
+      if (actionId === 'togglePomodoro' && studyTools) {
+        studyTools.togglePomo();
+      } else if (actionId === 'toggleCalculator' && studyTools) {
+        if (state.modalOpen) await closeSettingsModal();
+        if (state.cmdPaletteOpen) await closeCommandPalette();
+        studyTools.toggleCalcPanel();
+      } else if (actionId === 'openFlashcards' && studyTools) {
+        if (state.modalOpen) await closeSettingsModal();
+        if (state.cmdPaletteOpen) await closeCommandPalette();
+        studyTools.toggleFlashcardsModal('cards');
+      } else if (actionId === 'examNextQuestion' || actionId === 'examPrevQuestion' || actionId === 'examFlagQuestion') {
+        if (examStudio && typeof examStudio.handleShortcutAction === 'function') {
+          examStudio.handleShortcutAction(actionId);
+        }
+      } else if (actionId === 'toggleCopilot' && copilotRef) {
+        copilotRef.toggle();
+      } else if (actionId === 'askSelection' && copilotRef) {
+        copilotRef.askSelection('ask');
+      }
+    });
+  }
+
+  // 2-Column Settings navigation, live search, Key Recorder reset, AI Key, Sync & Pomodoro
+  document.querySelectorAll('#settings-cat-nav .settings-cat-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchSettingsCategory(btn.dataset.settingsCat, { clearSearch: true }));
+  });
+  const settingsSearch = document.getElementById('settings-search-input');
+  if (settingsSearch) {
+    settingsSearch.addEventListener('input', () => applySettingsFilter());
+  }
+  const btnResetKb = document.getElementById('btn-reset-keybindings');
+  if (btnResetKb) {
+    btnResetKb.addEventListener('click', async () => {
+      if (typeof window.mybk.resetKeybindings !== 'function') return;
+      const res = await window.mybk.resetKeybindings();
+      if (res && res.ok) {
+        state.settings.keybindings = res.keybindings;
+        setKeybindingError('');
+        await stopKeyRecording(true);
+        syncDynamicShortcutHints();
+        if (state.cmdPaletteOpen) renderCommandPaletteList();
+        showToast('Đã khôi phục toàn bộ phím tắt mặc định.', 'success');
+      }
+    });
+  }
+
+  const btnSettingsSaveAiKey = document.getElementById('btn-settings-save-ai-key');
+  const btnSettingsClearAiKey = document.getElementById('btn-settings-clear-ai-key');
+  const btnSettingsOpenAiStudio = document.getElementById('btn-settings-open-aistudio');
+  if (btnSettingsSaveAiKey) {
+    btnSettingsSaveAiKey.addEventListener('click', async () => {
+      const inp = document.getElementById('input-settings-ai-key');
+      const keyVal = inp ? inp.value.trim() : '';
+      if (!keyVal) {
+        showToast('Hãy nhập Gemini API Key trước khi lưu.', 'warning');
+        return;
+      }
+      const res = await window.mybk.saveAiKey(keyVal);
+      if (res && res.ok) {
+        if (inp) inp.value = '';
+        applyAiKeyUI(res.status || { hasApiKey: true });
+        showToast('Đã mã hóa và lưu Gemini API Key bằng DPAPI!', 'success');
+      } else {
+        showToast((res && res.error) || 'Không thể lưu API Key.', 'error');
+      }
+    });
+  }
+  if (btnSettingsClearAiKey) {
+    btnSettingsClearAiKey.addEventListener('click', async () => {
+      const res = await window.mybk.clearAiKey();
+      if (res && res.ok) {
+        applyAiKeyUI(res.status || { hasApiKey: false });
+        showToast('Đã xóa Gemini API Key khỏi máy.', 'info');
+      }
+    });
+  }
+  if (btnSettingsOpenAiStudio) {
+    btnSettingsOpenAiStudio.addEventListener('click', () => window.mybk.openAiStudio());
+  }
+
+  const btnSettingsPomoSave = document.getElementById('btn-settings-pomo-save');
+  if (btnSettingsPomoSave) {
+    btnSettingsPomoSave.addEventListener('click', async () => {
+      const fEl = document.getElementById('settings-pomo-focus');
+      const bEl = document.getElementById('settings-pomo-break');
+      const focusMin = fEl ? Number(fEl.value) : 25;
+      const breakMin = bEl ? Number(bEl.value) : 5;
+      if (studyTools && typeof studyTools.savePomoSettings === 'function') {
+        await studyTools.savePomoSettings(focusMin, breakMin);
+        state.settings.pomodoro = { focusMin, breakMin };
+      }
+    });
+  }
+
+  const btnSettingsOpenReminders = document.getElementById('btn-settings-open-reminders');
+  if (btnSettingsOpenReminders) {
+    btnSettingsOpenReminders.addEventListener('click', async () => {
+      await closeSettingsModal();
+      applyModeUI('planner');
+      await window.mybk.setAppMode('planner');
+      if (studyPlanner && typeof studyPlanner.openTab === 'function') {
+        studyPlanner.openTab('reminders');
+      }
+    });
+  }
+
+  const btnSettingsQuickSync = document.getElementById('btn-settings-quick-sync');
+  if (btnSettingsQuickSync) {
+    btnSettingsQuickSync.addEventListener('click', async () => {
+      await closeSettingsModal();
+      applyModeUI('planner');
+      await window.mybk.setAppMode('planner');
+      if (studyPlanner && typeof studyPlanner.openTab === 'function') {
+        studyPlanner.openTab('overview');
+      }
+      if (studyPlanner && typeof studyPlanner.triggerSync === 'function') {
+        studyPlanner.triggerSync('quick');
+      }
+    });
+  }
+
   const btnBackupExport = document.getElementById('btn-backup-export');
   const btnBackupImport = document.getElementById('btn-backup-import');
+  const btnToggleBackupPass = document.getElementById('btn-toggle-backup-pass');
+  const inputBackupPass = document.getElementById('input-backup-password');
   const btnRefreshSelectors = document.getElementById('btn-refresh-selectors');
+  const btnSaveSelectorUrl = document.getElementById('btn-save-selector-url');
+  const btnResetSelectorUrl = document.getElementById('btn-reset-selector-url');
   if (btnBackupExport) btnBackupExport.addEventListener('click', () => handleBackupExport());
   if (btnBackupImport) btnBackupImport.addEventListener('click', () => handleBackupImport());
+  if (btnToggleBackupPass && inputBackupPass) {
+    btnToggleBackupPass.addEventListener('click', () => {
+      const isHidden = inputBackupPass.type === 'password';
+      inputBackupPass.type = isHidden ? 'text' : 'password';
+      btnToggleBackupPass.textContent = isHidden ? 'Ẩn' : 'Hiện';
+    });
+  }
+  if (inputBackupPass) {
+    inputBackupPass.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && pendingBackupImport) {
+        e.preventDefault();
+        handleBackupImport();
+      }
+    });
+  }
   if (btnRefreshSelectors) btnRefreshSelectors.addEventListener('click', () => handleRefreshSelectors());
+  if (btnSaveSelectorUrl) btnSaveSelectorUrl.addEventListener('click', () => handleSaveSelectorUrl());
+  if (btnResetSelectorUrl) btnResetSelectorUrl.addEventListener('click', () => handleResetSelectorUrl());
+  if (typeof window.mybk.onSelectorStatusChanged === 'function') {
+    window.mybk.onSelectorStatusChanged((st) => refreshSelectorBadge(st));
+  }
   refreshSelectorBadge();
+  renderKeybindingsEditor();
 }
 
-async function refreshSelectorBadge() {
+function setBackupStatusBanner(message, type = 'info') {
+  const banner = document.getElementById('backup-status-banner');
+  if (!banner) return;
+  if (!message) {
+    banner.textContent = '';
+    banner.className = 'backup-status-banner hidden';
+    return;
+  }
+  banner.textContent = message;
+  banner.className = `backup-status-banner ${type}`;
+}
+
+function formatShortTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('vi-VN', { hour12: false });
+}
+
+async function refreshSelectorBadge(statusOverride = null) {
   const badge = document.getElementById('selector-config-badge');
-  if (!badge || typeof window.mybk.getSelectorConfigStatus !== 'function') return;
+  const metaEl = document.getElementById('selector-config-meta');
+  const urlInput = document.getElementById('input-selector-remote-url');
+  if (!badge) return;
   try {
-    const res = await window.mybk.getSelectorConfigStatus();
-    if (res && res.ok && res.status) {
-      const srcMap = { remote: 'online', cache: 'cache', bundled: 'mặc định' };
-      badge.textContent = `${res.status.configVersion} (${srcMap[res.status.source] || res.status.source})`;
+    let st = statusOverride;
+    if (!st) {
+      if (typeof window.mybk.getSelectorConfigStatus !== 'function') return;
+      const res = await window.mybk.getSelectorConfigStatus();
+      if (!res || !res.ok || !res.status) return;
+      st = res.status;
+    }
+    const srcMap = { remote: 'online', cache: 'cache', bundled: 'mặc định' };
+    badge.textContent = `${st.configVersion} (${srcMap[st.source] || st.source})`;
+    if (metaEl) {
+      const parts = [`Nguồn: ${srcMap[st.source] || st.source}`];
+      if (st.lastFetchedAt) parts.push(`Tải lúc: ${formatShortTime(st.lastFetchedAt)}`);
+      else if (st.updatedAt) parts.push(`Bản: ${st.updatedAt}`);
+      parts.push(st.isDefaultUrl ? 'URL: GitHub mặc định' : 'URL: Tùy chỉnh');
+      if (st.lastError) parts.push(`Lỗi gần nhất: ${st.lastError}`);
+      metaEl.textContent = parts.join(' · ');
+      metaEl.classList.toggle('error', Boolean(st.lastError));
+    }
+    if (urlInput && document.activeElement !== urlInput) {
+      urlInput.value = st.isDefaultUrl ? '' : (st.remoteUrl || '');
     }
   } catch {
     // ignore
   }
+}
+
+async function handleSaveSelectorUrl() {
+  const urlInput = document.getElementById('input-selector-remote-url');
+  if (!urlInput || typeof window.mybk.setSelectorRemoteUrl !== 'function') return;
+  const raw = urlInput.value.trim();
+  const res = await window.mybk.setSelectorRemoteUrl(raw);
+  if (!res || !res.ok) {
+    showToast((res && res.error) || 'URL cấu hình Selector không hợp lệ (cần https://).', 'error');
+    return;
+  }
+  state.settings.remoteSelectorUrl = res.settings ? res.settings.remoteSelectorUrl : raw;
+  await refreshSelectorBadge(res.status);
+  showToast(
+    res.status && res.status.isDefaultUrl
+      ? 'Đã dùng lại URL Selector GitHub mặc định.'
+      : 'Đã lưu URL Selector tùy chỉnh — đang kiểm tra tải về...',
+    'info'
+  );
+  await handleRefreshSelectors();
+}
+
+async function handleResetSelectorUrl() {
+  if (typeof window.mybk.setSelectorRemoteUrl !== 'function') return;
+  const res = await window.mybk.setSelectorRemoteUrl('');
+  if (!res || !res.ok) {
+    showToast((res && res.error) || 'Không thể đặt lại URL mặc định.', 'error');
+    return;
+  }
+  const urlInput = document.getElementById('input-selector-remote-url');
+  if (urlInput) urlInput.value = '';
+  state.settings.remoteSelectorUrl = '';
+  await refreshSelectorBadge(res.status);
+  showToast('Đã khôi phục URL Selector mặc định.', 'success');
 }
 
 async function handleRefreshSelectors() {
@@ -1741,7 +2453,7 @@ async function handleRefreshSelectors() {
   if (btn) btn.disabled = true;
   try {
     const res = await window.mybk.refreshSelectorConfig();
-    await refreshSelectorBadge();
+    await refreshSelectorBadge(res && res.status ? res.status : null);
     if (res && res.ok) {
       showToast(`Đã cập nhật cấu hình Selector: ${res.status.configVersion}`, 'success');
     } else {
@@ -1758,41 +2470,96 @@ async function handleBackupExport() {
   const res = await window.mybk.backupExport({ password });
   if (!res || res.canceled) return;
   if (!res.ok) {
+    setBackupStatusBanner(res.error || 'Không thể xuất bản sao lưu.', 'error');
     showToast(res.error || 'Không thể xuất bản sao lưu.', 'error');
     return;
   }
   if (pwdInput) pwdInput.value = '';
-  const encLabel = res.encrypted ? 'đã mã hóa AES-256-GCM' : 'JSON thường';
-  showToast(`Đã xuất ${res.fileCount} tệp dữ liệu (${encLabel}).`, 'success');
+  const encLabel = res.encrypted ? 'đã mã hóa AES-256-GCM' : 'JSON thường (chưa đặt mật khẩu)';
+  const msg = `Đã xuất ${res.fileCount} tệp dữ liệu (${encLabel}).`;
+  setBackupStatusBanner(msg, 'success');
+  showToast(msg, 'success');
 }
 
 async function handleBackupImport() {
-  const inspectRes = await window.mybk.backupInspect();
-  if (!inspectRes || inspectRes.canceled) return;
-  if (!inspectRes.ok) {
-    showToast(inspectRes.error || 'File sao lưu không hợp lệ.', 'error');
-    return;
+  const pwdInput = document.getElementById('input-backup-password');
+  let inspectRes = pendingBackupImport;
+
+  if (!inspectRes) {
+    inspectRes = await window.mybk.backupInspect();
+    if (!inspectRes || inspectRes.canceled) return;
+    if (!inspectRes.ok) {
+      setBackupStatusBanner(inspectRes.error || 'File sao lưu không hợp lệ.', 'error');
+      showToast(inspectRes.error || 'File sao lưu không hợp lệ.', 'error');
+      return;
+    }
   }
 
-  const pwdInput = document.getElementById('input-backup-password');
-  let password = pwdInput ? pwdInput.value : '';
+  const password = pwdInput ? pwdInput.value : '';
   if (inspectRes.encrypted && !password) {
-    openSettingsModal();
+    pendingBackupImport = inspectRes;
+    await openSettingsModal('data');
+    const fileLabel = String(inspectRes.filePath || '').split(/[\\/]/).pop() || 'backup';
+    const metaParts = [`File "${fileLabel}" đã mã hóa AES-256-GCM`];
+    if (inspectRes.appVersion) metaParts.push(`v${inspectRes.appVersion}`);
+    if (typeof inspectRes.fileCount === 'number') metaParts.push(`${inspectRes.fileCount} tệp`);
+    if (inspectRes.createdAt) metaParts.push(formatShortTime(inspectRes.createdAt));
+    setBackupStatusBanner(`${metaParts.join(' · ')}. Nhập mật khẩu rồi bấm "Khôi phục từ file" (hoặc Enter).`, 'warning');
     if (pwdInput) pwdInput.focus();
-    showToast('File sao lưu có mã hóa. Vui lòng nhập mật khẩu vào ô Sao lưu rồi bấm Khôi phục lại.', 'warning');
+    showToast('File sao lưu có mã hóa. Vui lòng nhập mật khẩu để giải mã.', 'warning');
     return;
   }
 
   const res = await window.mybk.backupImport({ filePath: inspectRes.filePath, password });
   if (!res || !res.ok) {
-    showToast((res && res.error) || 'Không thể khôi phục dữ liệu.', 'error');
+    const errMsg = (res && res.error) || 'Không thể khôi phục dữ liệu.';
+    if (inspectRes.encrypted) {
+      pendingBackupImport = inspectRes;
+    }
+    setBackupStatusBanner(errMsg, 'error');
+    showToast(errMsg, 'error');
     return;
   }
+
+  pendingBackupImport = null;
   if (pwdInput) pwdInput.value = '';
-  if (res.settings && res.settings.theme) {
+  const restoredCount = Array.isArray(res.restoredFiles) ? res.restoredFiles.length : 0;
+  const bakCount = Array.isArray(res.backedUpFiles) ? res.backedUpFiles.length : 0;
+  setBackupStatusBanner(
+    `Đã khôi phục ${restoredCount} tệp dữ liệu${bakCount > 0 ? ` (đã lưu ${bakCount} bản .bak dự phòng)` : ''}.`,
+    'success'
+  );
+
+  if (res.settings && typeof res.settings === 'object') {
     state.settings = { ...state.settings, ...res.settings };
-    applyThemeUI(res.settings.theme);
+    applyThemeUI(state.settings.theme);
+    applyDarkPresetUI(state.settings.darkPreset);
+    applyWallpaperUI(state.settings.wallpaper);
+    applyMusicUI(state.settings.music);
+    const selectSpotifyMode = document.getElementById('select-spotify-mode');
+    if (selectSpotifyMode && state.settings.music) {
+      selectSpotifyMode.value = state.settings.music.spotifyMode === 'web' ? 'web' : 'embed';
+    }
+    const toggleTray = document.getElementById('toggle-tray');
+    if (toggleTray) toggleTray.checked = state.settings.minimizeToTray !== false;
+    if (el.toggleAutoLogin) el.toggleAutoLogin.checked = Boolean(state.settings.autoLogin);
+    const pomoFocusEl = document.getElementById('settings-pomo-focus');
+    const pomoBreakEl = document.getElementById('settings-pomo-break');
+    if (pomoFocusEl && state.settings.pomodoro) pomoFocusEl.value = state.settings.pomodoro.focusMin || 25;
+    if (pomoBreakEl && state.settings.pomodoro) pomoBreakEl.value = state.settings.pomodoro.breakMin || 5;
+    applySidebarUI(state.settings.sidebarCollapsed, state.settings.sidebarHidden);
+    applyMyBkExpandedUI(state.settings.mybkExpanded);
+    applyZoomUI(state.settings.zoomFactor);
+    syncDynamicShortcutHints();
+    renderKeybindingsEditor();
+    if (state.cmdPaletteOpen) renderCommandPaletteList();
   }
+  await refreshSelectorBadge();
+  if (studyPlanner && typeof studyPlanner.refresh === 'function') studyPlanner.refresh();
+  if (examStudio && typeof examStudio.refresh === 'function') examStudio.refresh();
+  if (studyToolsRef && typeof studyToolsRef.reloadNotes === 'function') studyToolsRef.reloadNotes();
+  if (studyToolsRef && typeof studyToolsRef.refreshStudyHubData === 'function') studyToolsRef.refreshStudyHubData();
+  if (copilotRef && typeof copilotRef.refreshHistory === 'function') copilotRef.refreshHistory();
 }
 
 init();

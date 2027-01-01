@@ -12,6 +12,9 @@
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/highlight.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/languages/verilog.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/@highlightjs/cdn-assets@11.10.0/languages/r.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -78,6 +81,10 @@
           <button id="btn-pomo-reset" class="mini-music-btn" title="Đặt lại Pomodoro" aria-label="Đặt lại Pomodoro">
             <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><polyline points="3 3 3 8 8 8" /></svg>
           </button>
+          <button id="btn-flashcards-open" class="pill-btn flashcards-pill" title="Flashcards SM-2 &amp; Thống kê Pomodoro (Alt+S)" aria-label="Mở Flashcards SM-2 và Thống kê Pomodoro">
+            <span>🃏</span>
+            <span class="fc-due-badge hidden" id="flashcards-due-badge">0</span>
+          </button>
         </div>
 
         <div class="music-bar-controls" id="music-bar-controls">
@@ -99,6 +106,16 @@
             <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" /></svg>
           </button>
         </div>
+
+        <button id="btn-scan-lms-course" class="pill-btn lms-scan-pill hidden" title="Quét & Xếp tài liệu môn BK-LMS đang mở theo chương" aria-label="Quét chương môn BK-LMS">
+          <span>📚</span>
+          <span>Quét chương</span>
+        </button>
+
+        <button id="btn-copilot-toggle" class="pill-btn copilot-pill" title="AI Copilot (Alt+A)" aria-label="Bật hoặc tắt AI Copilot">
+          <span>✨</span>
+          <span>Copilot</span>
+        </button>
 
         <button id="btn-split-toggle" class="icon-btn" title="Chia đôi màn hình (Ctrl+\)" aria-label="Chia đôi màn hình">
           <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="12" y1="4" x2="12" y2="20" /></svg>
@@ -324,6 +341,7 @@
             <div class="result-banner" id="result-banner"></div>
             <div class="result-actions-bar">
               <button type="button" id="btn-retake-exam" class="primary-btn">🔄 Làm lại đề này</button>
+              <button type="button" id="btn-save-mistakes-flashcards" class="secondary-btn hidden">🃏 Lưu câu sai vào Flashcard</button>
               <button type="button" id="btn-export-pdf" class="secondary-btn">📄 Xuất PDF</button>
               <button type="button" id="btn-back-library" class="secondary-btn">← Quay lại danh sách môn</button>
             </div>
@@ -380,6 +398,14 @@
                     <span>Tự đồng bộ khi mở app (&gt;6h)</span>
                     <input type="checkbox" id="chk-menu-auto-sync" />
                   </label>
+                  <div class="planner-dd-sep"></div>
+                  <div class="planner-dd-selector-bar" id="planner-selector-bar">
+                    <div class="planner-dd-selector-info">
+                      <span>Selector Config</span>
+                      <strong id="planner-selector-version-badge">v6.0.0-default</strong>
+                    </div>
+                    <button type="button" class="ghost-btn small-btn" id="btn-planner-refresh-selectors" title="Tải cấu hình CSS Selector mới nhất từ xa">🔄 Cập nhật</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -401,6 +427,7 @@
 
           <div class="planner-tab-bar" id="planner-tab-bar">
             <button type="button" class="planner-tab-btn active" data-tab="overview">Tổng quan</button>
+            <button type="button" class="planner-tab-btn" data-tab="coursehub">📚 Course Hub</button>
             <button type="button" class="planner-tab-btn" data-tab="roadmap">Lộ trình</button>
             <button type="button" class="planner-tab-btn" data-tab="dkmh">ĐKMH</button>
             <button type="button" class="planner-tab-btn" data-tab="reminders">Nhắc nhở</button>
@@ -423,6 +450,7 @@
             </div>
             <div class="split-header-right">
               <span class="notes-saved-status" id="notes-saved-status"></span>
+              <button type="button" id="btn-note-to-flashcard" class="ghost-btn small-btn" title="Chuyển đoạn đang chọn (hoặc ghi chú) thành Flashcard SM-2">🃏 +Thẻ</button>
               <button type="button" id="btn-note-mode-toggle" class="ghost-btn small-btn">👁️ Xem</button>
               <button type="button" id="btn-close-split" class="icon-btn" title="Đóng chia đôi">
                 <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
@@ -431,8 +459,55 @@
           </div>
 
           <div class="notes-editor-wrap" id="notes-editor-wrap">
-            <textarea id="notes-textarea" class="notes-textarea" placeholder="Ghi chú bài giảng, công thức Toán ($E=mc^2$), hoặc code (```c ... ```)..."></textarea>
+            <div class="notes-snippet-bar" id="notes-snippet-bar">
+              <button type="button" class="notes-chip-btn" data-note-snippet="verilog" title="Chèn khối code SystemVerilog">⚡ Verilog</button>
+              <button type="button" class="notes-chip-btn" data-note-snippet="c" title="Chèn khối code C / Python / R / JS">💻 Code</button>
+              <button type="button" class="notes-chip-btn" data-note-snippet="mermaid" title="Chèn sơ đồ khối / trạng thái Mermaid">🔀 Mermaid</button>
+              <button type="button" class="notes-chip-btn" data-note-snippet="math" title="Chèn công thức toán KaTeX">∑ KaTeX</button>
+              <button type="button" class="notes-chip-btn" data-note-snippet="qa" title="Chèn khung Hỏi :: Đáp để tạo nhanh Flashcard">🃏 Q&amp;A</button>
+            </div>
+            <textarea id="notes-textarea" class="notes-textarea" placeholder="Ghi chú bài giảng, công thức ($E=mc^2$), code (```verilog / c / python / r / js ```), hoặc sơ đồ (```mermaid ... ```)..."></textarea>
             <div id="notes-preview" class="notes-preview hidden"></div>
+          </div>
+        </aside>
+
+        <!-- Always-On AI Copilot Draggable Divider & Side Drawer (Alt+A) -->
+        <div class="copilot-resizer hidden" id="copilot-resizer" title="Kéo để đổi chiều rộng AI Copilot"></div>
+        <aside class="copilot-drawer hidden" id="copilot-drawer" aria-label="MyBK AI Copilot">
+          <div class="copilot-header">
+            <div class="copilot-header-left">
+              <span class="copilot-title-badge">✨ AI Copilot</span>
+              <select id="copilot-course-select" class="split-select copilot-course-select" title="Chọn môn học / lịch sử trò chuyện"></select>
+            </div>
+            <div class="copilot-header-right">
+              <button type="button" id="btn-copilot-ask-sel" class="ghost-btn small-btn" title="Hỏi về đoạn đang bôi đen (Alt+Q)">🔎 Bôi đen</button>
+              <button type="button" id="btn-copilot-clear" class="ghost-btn small-btn" title="Xóa lịch sử trò chuyện môn này">🗑️</button>
+              <button type="button" id="btn-close-copilot" class="icon-btn" title="Đóng AI Copilot (Alt+A)" aria-label="Đóng AI Copilot">
+                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="copilot-context-bar hidden" id="copilot-context-bar">
+            <div class="copilot-context-text" id="copilot-context-text"></div>
+            <button type="button" id="btn-copilot-clear-context" class="ghost-btn small-btn" title="Bỏ ngữ cảnh đính kèm">×</button>
+          </div>
+
+          <div class="copilot-messages" id="copilot-messages" role="log" aria-live="polite"></div>
+
+          <div class="copilot-composer">
+            <div class="copilot-quick-actions" id="copilot-quick-actions">
+              <button type="button" class="copilot-chip" data-copilot-prompt="Giải thích ngắn gọn khái niệm chính của bài học này kèm ví dụ dễ hiểu.">💡 Giải thích</button>
+              <button type="button" class="copilot-chip" data-copilot-prompt="Tóm tắt các công thức và ý trọng tâm cần nhớ để ôn thi.">📝 Tóm tắt ôn thi</button>
+              <button type="button" class="copilot-chip" data-copilot-prompt="Tạo 3 câu hỏi trắc nghiệm nhanh kèm đáp án để mình tự kiểm tra.">🎯 Tự kiểm tra</button>
+            </div>
+            <div class="copilot-input-row">
+              <textarea id="copilot-input" class="copilot-input" rows="2" placeholder="Hỏi AI Copilot (Enter gửi, Shift+Enter xuống dòng)..."></textarea>
+              <div class="copilot-send-col">
+                <button type="button" id="btn-copilot-send" class="primary-btn small-btn" title="Gửi câu hỏi">Gửi</button>
+                <button type="button" id="btn-copilot-stop" class="danger-ghost-btn small-btn hidden" title="Dừng tạo phản hồi">⏹ Dừng</button>
+              </div>
+            </div>
           </div>
         </aside>
 
@@ -559,6 +634,12 @@
       </button>
     </div>
     <div class="pomo-popover-body">
+      <label class="pomo-course-field">
+        <span>Môn đang tập trung</span>
+        <select id="pomo-course-select" class="split-select pomo-course-select">
+          <option value="GENERAL">📌 Tự học chung</option>
+        </select>
+      </label>
       <button type="button" id="btn-pomo-switch-mode" class="secondary-btn small-btn pomo-switch-btn">☕ Chuyển sang Nghỉ</button>
       <div class="pomo-presets">
         <button type="button" class="ghost-btn small-btn" data-pomo-preset="25-5">25 / 5</button>
@@ -575,7 +656,89 @@
           <input type="number" id="pomo-break-min" min="1" max="60" value="5" />
         </label>
       </div>
-      <button type="button" id="btn-pomo-save" class="primary-btn small-btn">Lưu thời lượng</button>
+      <div class="pomo-actions-row">
+        <button type="button" id="btn-pomo-save" class="primary-btn small-btn">Lưu thời lượng</button>
+        <button type="button" id="btn-pomo-open-stats" class="secondary-btn small-btn">📊 Thống kê tuần</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stage 6: Spaced Repetition Flashcards (SM-2) & Pomodoro Weekly Stats Modal -->
+  <div class="modal-backdrop hidden" id="flashcards-modal" role="dialog" aria-modal="true" aria-labelledby="fc-modal-title">
+    <div class="modal-card flashcards-modal-card">
+      <div class="modal-header fc-modal-header">
+        <div class="fc-header-left">
+          <h2 id="fc-modal-title">Ôn tập &amp; Thống kê Học tập</h2>
+          <div class="fc-tab-switcher" role="tablist">
+            <button type="button" id="btn-fc-tab-cards" class="fc-tab-btn active" role="tab" aria-selected="true">🃏 Flashcards SM-2</button>
+            <button type="button" id="btn-fc-tab-pomo" class="fc-tab-btn" role="tab" aria-selected="false">🍅 Thống kê Pomodoro</button>
+          </div>
+        </div>
+        <button type="button" id="btn-close-flashcards" class="icon-btn" title="Đóng (Esc)" aria-label="Đóng hộp Flashcards">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+
+      <div class="modal-body fc-modal-body">
+        <!-- Tab 1: SM-2 Flashcards -->
+        <div id="fc-pane-cards" class="fc-pane">
+          <div class="fc-toolbar">
+            <div class="fc-toolbar-left">
+              <select id="fc-course-filter" class="split-select" title="Lọc theo môn học">
+                <option value="ALL">📚 Tất cả môn (0)</option>
+              </select>
+              <div class="fc-mode-pills">
+                <button type="button" class="fc-filter-pill active" data-fc-mode="due" id="btn-fc-mode-due">🔥 Đến hạn (0)</button>
+                <button type="button" class="fc-filter-pill" data-fc-mode="all" id="btn-fc-mode-all">🗂️ Kho thẻ (0)</button>
+              </div>
+            </div>
+            <button type="button" id="btn-fc-toggle-create" class="primary-btn small-btn">+ Tạo thẻ mới</button>
+          </div>
+
+          <form id="fc-create-form" class="fc-create-form hidden">
+            <div class="fc-form-row">
+              <label>
+                <span>Mã môn</span>
+                <input type="text" id="fc-input-course" placeholder="VD: EE1009, MT1003, GENERAL..." maxlength="24" />
+              </label>
+              <label class="fc-form-grow">
+                <span>Tên môn (tùy chọn)</span>
+                <input type="text" id="fc-input-course-name" placeholder="VD: Kỹ thuật số" maxlength="120" />
+              </label>
+            </div>
+            <label>
+              <span>Mặt trước (Câu hỏi / Khái niệm — hỗ trợ KaTeX $...$ &amp; ```code```)</span>
+              <textarea id="fc-input-front" rows="3" placeholder="Nhập câu hỏi, định lý hoặc khái niệm cần nhớ..."></textarea>
+            </label>
+            <label>
+              <span>Mặt sau (Đáp án / Giải thích chi tiết)</span>
+              <textarea id="fc-input-back" rows="4" placeholder="Nhập đáp án chuẩn, công thức hoặc lời giải..."></textarea>
+            </label>
+            <div class="fc-form-actions">
+              <button type="button" id="btn-fc-cancel-card" class="ghost-btn small-btn">Hủy</button>
+              <button type="submit" id="btn-fc-save-card" class="primary-btn small-btn">💾 Lưu vào hộp SM-2</button>
+            </div>
+          </form>
+
+          <div id="fc-review-stage" class="fc-review-stage"></div>
+          <div id="fc-manage-list" class="fc-manage-list hidden"></div>
+        </div>
+
+        <!-- Tab 2: Pomodoro Weekly Stats -->
+        <div id="fc-pane-pomo" class="fc-pane hidden">
+          <div id="pomo-stats-summary" class="pomo-stats-summary"></div>
+          <div class="pomo-stats-grid">
+            <div class="pomo-chart-card">
+              <h3>📅 Thời gian tập trung 7 ngày gần nhất</h3>
+              <div id="pomo-weekly-chart" class="pomo-weekly-chart"></div>
+            </div>
+            <div class="pomo-course-card">
+              <h3>📚 Phân bổ theo môn học (7 ngày)</h3>
+              <div id="pomo-course-breakdown" class="pomo-course-breakdown"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -596,232 +759,320 @@
     </div>
   </div>
 
-  <!-- Settings & Auto-Login Modal -->
+  <!-- Settings & Auto-Login Modal (2-Column v6.0) -->
   <div class="modal-backdrop hidden" id="settings-modal">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card settings-modal-2col" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-header">
-        <h2 id="modal-title">Cài đặt</h2>
+        <div>
+          <h2 id="modal-title">Cài đặt</h2>
+        </div>
         <button id="btn-close-modal" class="icon-btn" title="Đóng" aria-label="Đóng cài đặt">
           <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
       </div>
 
-      <div class="modal-body">
-        <!-- Theme Picker -->
-        <section class="setting-group">
-          <h3>Giao diện</h3>
-          <div class="theme-grid" id="theme-grid">
-            <button class="theme-option" data-theme-value="dark">
-              <span class="theme-preview preview-dark"></span>
-              <span class="theme-name">Tối</span>
+      <div class="settings-layout-2col">
+        <aside class="settings-nav-col">
+          <input type="search" id="settings-search-input" class="settings-search-input" placeholder="🔍 Tìm cài đặt, phím tắt..." autocomplete="off" />
+          <nav class="settings-cat-nav" id="settings-cat-nav" role="tablist" aria-label="Danh mục cài đặt">
+            <button type="button" class="settings-cat-btn active" data-settings-cat="appearance" role="tab" aria-selected="true">
+              <span class="settings-cat-ic">🎨</span>
+              <span>Giao diện &amp; Chủ đề</span>
             </button>
-            <button class="theme-option" data-theme-value="light">
-              <span class="theme-preview preview-light"></span>
-              <span class="theme-name">Sáng dịu</span>
+            <button type="button" class="settings-cat-btn" data-settings-cat="account" role="tab" aria-selected="false">
+              <span class="settings-cat-ic">🔐</span>
+              <span>Tài khoản &amp; Bảo mật</span>
             </button>
-            <button class="theme-option" data-theme-value="original">
-              <span class="theme-preview preview-original"></span>
-              <span class="theme-name">Bản gốc</span>
+            <button type="button" class="settings-cat-btn" data-settings-cat="keybindings" role="tab" aria-selected="false">
+              <span class="settings-cat-ic">⌨️</span>
+              <span>Phím tắt</span>
             </button>
-          </div>
-        </section>
+            <button type="button" class="settings-cat-btn" data-settings-cat="sync" role="tab" aria-selected="false">
+              <span class="settings-cat-ic">🔄</span>
+              <span>Đồng bộ &amp; Nhắc nhở</span>
+            </button>
+            <button type="button" class="settings-cat-btn" data-settings-cat="study" role="tab" aria-selected="false">
+              <span class="settings-cat-ic">🎧</span>
+              <span>Học tập &amp; Công cụ</span>
+            </button>
+            <button type="button" class="settings-cat-btn" data-settings-cat="data" role="tab" aria-selected="false">
+              <span class="settings-cat-ic">💾</span>
+              <span>Dữ liệu &amp; Hệ thống</span>
+            </button>
+          </nav>
+        </aside>
 
-        <!-- 3 Default Dark Presets -->
-        <section class="setting-group">
-          <h3>Nền tối mặc định</h3>
-          <div class="theme-grid" id="dark-preset-grid">
-            <button type="button" class="preset-option" data-preset-value="vscode-agy">
-              <span class="theme-preview preview-preset-vscode"></span>
-              <span class="theme-name">VS Code × AGY</span>
-            </button>
-            <button type="button" class="preset-option" data-preset-value="aurora">
-              <span class="theme-preview preview-preset-aurora"></span>
-              <span class="theme-name">Midnight Aurora</span>
-            </button>
-            <button type="button" class="preset-option" data-preset-value="carbon">
-              <span class="theme-preview preview-preset-carbon"></span>
-              <span class="theme-name">Obsidian Carbon</span>
-            </button>
-          </div>
-        </section>
-
-        <!-- Custom Wallpaper & Interactive Crop Studio -->
-        <section class="setting-group wallpaper-studio">
-          <div class="row-between">
-            <h3>Hình nền (4K)</h3>
-            <label class="switch" title="Bật / Tắt hình nền">
-              <input type="checkbox" id="toggle-wallpaper" />
-              <span class="slider"></span>
-            </label>
-          </div>
-
-          <div class="wp-source-row">
-            <button type="button" id="btn-pick-wallpaper" class="secondary-btn">🖼️ Chọn ảnh</button>
-            <input type="url" id="input-wallpaper-url" placeholder="Hoặc dán link ảnh (https://...)" autocomplete="off" />
-            <button type="button" id="btn-apply-wp-url" class="primary-btn">Áp dụng</button>
-          </div>
-
-          <div class="wp-crop-wrap hidden" id="wp-crop-wrap">
-            <div class="wp-crop-stage" id="wp-crop-stage" title="Kéo ảnh để căn khung">
-              <img id="wp-crop-preview-img" alt="Preview" draggable="false" />
-              <div class="wp-crop-scrim" id="wp-crop-scrim"></div>
-              <span class="wp-res-badge hidden" id="wp-res-badge"></span>
+        <div class="modal-body settings-content-col" id="settings-content-col">
+          <!-- Category 1: Giao diện & Chủ đề -->
+          <section class="setting-group" data-settings-section="appearance" data-keywords="giao dien theme toi sang goc dark light original">
+            <h3>Giao diện</h3>
+            <div class="theme-grid" id="theme-grid">
+              <button class="theme-option" data-theme-value="dark">
+                <span class="theme-preview preview-dark"></span>
+                <span class="theme-name">Tối</span>
+              </button>
+              <button class="theme-option" data-theme-value="light">
+                <span class="theme-preview preview-light"></span>
+                <span class="theme-name">Sáng dịu</span>
+              </button>
+              <button class="theme-option" data-theme-value="original">
+                <span class="theme-preview preview-original"></span>
+                <span class="theme-name">Bản gốc</span>
+              </button>
             </div>
+          </section>
 
-            <div class="wp-sliders">
-              <label class="wp-slider-item">
-                <span>Phóng to <strong id="wp-zoom-val">100%</strong></span>
-                <input type="range" id="wp-zoom" min="100" max="200" step="2" value="100" />
+          <section class="setting-group" data-settings-section="appearance" data-keywords="nen toi preset vscode aurora carbon">
+            <h3>Nền tối mặc định</h3>
+            <div class="theme-grid" id="dark-preset-grid">
+              <button type="button" class="preset-option" data-preset-value="vscode-agy">
+                <span class="theme-preview preview-preset-vscode"></span>
+                <span class="theme-name">VS Code × AGY</span>
+              </button>
+              <button type="button" class="preset-option" data-preset-value="aurora">
+                <span class="theme-preview preview-preset-aurora"></span>
+                <span class="theme-name">Midnight Aurora</span>
+              </button>
+              <button type="button" class="preset-option" data-preset-value="carbon">
+                <span class="theme-preview preview-preset-carbon"></span>
+                <span class="theme-name">Obsidian Carbon</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="setting-group wallpaper-studio" data-settings-section="appearance" data-keywords="hinh nen wallpaper 4k anh blur zoom xoay">
+            <div class="row-between">
+              <h3>Hình nền (4K)</h3>
+              <label class="switch" title="Bật / Tắt hình nền">
+                <input type="checkbox" id="toggle-wallpaper" />
+                <span class="slider"></span>
               </label>
-              <label class="wp-slider-item">
-                <span>Độ tối <strong id="wp-dim-val">45%</strong></span>
-                <input type="range" id="wp-dim" min="0" max="85" step="1" value="45" />
+            </div>
+
+            <div class="wp-source-row">
+              <button type="button" id="btn-pick-wallpaper" class="secondary-btn">🖼️ Chọn ảnh</button>
+              <input type="url" id="input-wallpaper-url" placeholder="Hoặc dán link ảnh (https://...)" autocomplete="off" />
+              <button type="button" id="btn-apply-wp-url" class="primary-btn">Áp dụng</button>
+            </div>
+
+            <div class="wp-crop-wrap hidden" id="wp-crop-wrap">
+              <div class="wp-crop-stage" id="wp-crop-stage" title="Kéo ảnh để căn khung">
+                <img id="wp-crop-preview-img" alt="Preview" draggable="false" />
+                <div class="wp-crop-scrim" id="wp-crop-scrim"></div>
+                <span class="wp-res-badge hidden" id="wp-res-badge"></span>
+              </div>
+
+              <div class="wp-sliders">
+                <label class="wp-slider-item">
+                  <span>Phóng to <strong id="wp-zoom-val">100%</strong></span>
+                  <input type="range" id="wp-zoom" min="100" max="200" step="2" value="100" />
+                </label>
+                <label class="wp-slider-item">
+                  <span>Độ tối <strong id="wp-dim-val">45%</strong></span>
+                  <input type="range" id="wp-dim" min="0" max="85" step="1" value="45" />
+                </label>
+                <label class="wp-slider-item">
+                  <span>Độ mờ <strong id="wp-blur-val">0px</strong></span>
+                  <input type="range" id="wp-blur" min="0" max="20" step="1" value="0" />
+                </label>
+              </div>
+
+              <div class="wp-actions">
+                <div class="wp-rotate-group">
+                  <button type="button" id="btn-wp-rot-left" class="secondary-btn" title="Xoay trái 90°">↺ -90°</button>
+                  <button type="button" id="btn-wp-rot-right" class="secondary-btn" title="Xoay phải 90°">↻ +90°</button>
+                </div>
+                <div class="wp-rotate-group">
+                  <button type="button" id="btn-wp-autofit" class="secondary-btn">Tự căn khung</button>
+                  <button type="button" id="btn-wp-clear" class="danger-ghost-btn">Xóa</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="setting-group row-between" data-settings-section="appearance" data-keywords="thu phong zoom ti le hien thi">
+            <h3>Thu phóng</h3>
+            <div class="zoom-controls">
+              <button id="btn-zoom-out" class="secondary-btn">−</button>
+              <span id="zoom-label" class="zoom-value">100%</span>
+              <button id="btn-zoom-in" class="secondary-btn">+</button>
+              <button id="btn-zoom-reset" class="ghost-btn">Đặt lại</button>
+            </div>
+          </section>
+
+          <!-- Category 2: Tài khoản & Bảo mật -->
+          <section class="setting-group hidden" data-settings-section="account" data-keywords="sso tai khoan mat khau bknetid dang nhap tu dong dpapi">
+            <div class="row-between">
+              <h3>Tự động đăng nhập SSO</h3>
+              <label class="switch">
+                <input type="checkbox" id="toggle-autologin" />
+                <span class="slider"></span>
               </label>
-              <label class="wp-slider-item">
-                <span>Độ mờ <strong id="wp-blur-val">0px</strong></span>
-                <input type="range" id="wp-blur" min="0" max="20" step="1" value="0" />
-              </label>
             </div>
 
-            <div class="wp-actions">
-              <div class="wp-rotate-group">
-                <button type="button" id="btn-wp-rot-left" class="secondary-btn" title="Xoay trái 90°">↺ -90°</button>
-                <button type="button" id="btn-wp-rot-right" class="secondary-btn" title="Xoay phải 90°">↻ +90°</button>
+            <form id="credentials-form" class="cred-form">
+              <div class="field">
+                <label for="input-username">BKNetID</label>
+                <input type="text" id="input-username" placeholder="nguyen.van.a" autocomplete="off" />
               </div>
-              <div class="wp-rotate-group">
-                <button type="button" id="btn-wp-autofit" class="secondary-btn">Tự căn khung</button>
-                <button type="button" id="btn-wp-clear" class="danger-ghost-btn">Xóa</button>
+              <div class="field">
+                <label for="input-password">Mật khẩu</label>
+                <div class="password-wrap">
+                  <input type="password" id="input-password" placeholder="Mật khẩu SSO" autocomplete="off" />
+                  <button type="button" id="btn-toggle-pass" class="ghost-btn small">Hiện</button>
+                </div>
               </div>
+              <div class="cred-actions">
+                <button type="submit" class="primary-btn">Lưu</button>
+                <button type="button" id="btn-clear-creds" class="danger-ghost-btn">Xóa</button>
+                <button type="button" id="btn-clear-session" class="secondary-btn">Đăng xuất</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="setting-group hidden" data-settings-section="account" data-keywords="gemini api key ai bao mat dpapi aistudio">
+            <div class="row-between">
+              <h3>Gemini API Key (Mã hóa DPAPI)</h3>
+              <span class="music-source-badge" id="settings-ai-key-status">Chưa lưu</span>
             </div>
-          </div>
-        </section>
-
-        <!-- Background Music Studio (Lo-Fi Default + Spotify / YouTube Music) -->
-        <section class="setting-group music-studio">
-          <div class="row-between">
-            <h3>Nhạc nền</h3>
-            <span class="music-source-badge" id="music-source-badge">Lo-Fi Piano</span>
-          </div>
-
-          <div class="music-row">
-            <button type="button" id="btn-music-play-modal" class="primary-btn">▶ Phát nhạc</button>
-            <button type="button" id="btn-music-open-drawer" class="secondary-btn hidden">Mở trình phát</button>
-            <button type="button" id="btn-music-default" class="ghost-btn">Nhạc mặc định</button>
-            <select id="select-spotify-mode" class="split-select" title="Chế độ phát Spotify">
-              <option value="embed">Spotify: Embed gọn</option>
-              <option value="web">Spotify: Web Full bài</option>
-            </select>
-          </div>
-
-          <div class="music-vol-wrap">
-            <span>Âm lượng</span>
-            <input type="range" id="music-volume" min="0" max="100" step="1" value="18" />
-            <strong id="music-volume-val">18%</strong>
-          </div>
-
-          <div class="music-row">
-            <input type="url" id="input-music-url" placeholder="Link playlist Spotify / YouTube Music..." autocomplete="off" />
-            <button type="button" id="btn-apply-music-url" class="primary-btn">Áp dụng</button>
-          </div>
-        </section>
-
-        <!-- System Tray & Auto-Update -->
-        <section class="setting-group">
-          <div class="row-between">
-            <h3>Thu gọn xuống khay hệ thống khi bấm ×</h3>
-            <label class="switch">
-              <input type="checkbox" id="toggle-tray" checked />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="music-row" style="margin-top: 10px;">
-            <button type="button" id="btn-check-updates" class="secondary-btn">🔄 Kiểm tra cập nhật</button>
-            <button type="button" id="btn-quit-app" class="danger-ghost-btn">Thoát hẳn app</button>
-          </div>
-        </section>
-
-        <!-- Encrypted Backup & Restore -->
-        <section class="setting-group">
-          <div class="row-between">
-            <h3>Sao lưu &amp; Khôi phục dữ liệu</h3>
-            <span class="music-source-badge">AES-256-GCM</span>
-          </div>
-          <p class="setting-hint" style="margin: 4px 0 10px; font-size: 12px; color: var(--text-muted);">
-            Xuất hoặc nhập toàn bộ cài đặt, lộ trình, đề thi và ghi chú (không gồm mật khẩu SSO/API key). Để trống mật khẩu nếu muốn lưu dạng JSON thường.
-          </p>
-          <div class="music-row" style="margin-bottom: 8px;">
-            <input type="password" id="input-backup-password" placeholder="Mật khẩu mã hóa / giải mã (tùy chọn)..." autocomplete="off" />
-          </div>
-          <div class="music-row">
-            <button type="button" id="btn-backup-export" class="primary-btn">💾 Xuất bản sao lưu</button>
-            <button type="button" id="btn-backup-import" class="secondary-btn">📥 Khôi phục từ file</button>
-          </div>
-          <div class="row-between" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,0.08));">
-            <span style="font-size: 12px; color: var(--text-muted);">
-              Selector đồng bộ: <strong id="selector-config-badge">v5.1.0-default</strong>
-            </span>
-            <button type="button" id="btn-refresh-selectors" class="ghost-btn">🔄 Cập nhật Selector</button>
-          </div>
-        </section>
-
-        <!-- Zoom & Display -->
-        <section class="setting-group row-between">
-          <h3>Thu phóng</h3>
-          <div class="zoom-controls">
-            <button id="btn-zoom-out" class="secondary-btn">−</button>
-            <span id="zoom-label" class="zoom-value">100%</span>
-            <button id="btn-zoom-in" class="secondary-btn">+</button>
-            <button id="btn-zoom-reset" class="ghost-btn">Đặt lại</button>
-          </div>
-        </section>
-
-        <!-- Encrypted Auto-Login -->
-        <section class="setting-group">
-          <div class="row-between">
-            <h3>Tự động đăng nhập SSO</h3>
-            <label class="switch">
-              <input type="checkbox" id="toggle-autologin" />
-              <span class="slider"></span>
-            </label>
-          </div>
-
-          <form id="credentials-form" class="cred-form">
-            <div class="field">
-              <label for="input-username">BKNetID</label>
-              <input type="text" id="input-username" placeholder="nguyen.van.a" autocomplete="off" />
-            </div>
-            <div class="field">
-              <label for="input-password">Mật khẩu</label>
-              <div class="password-wrap">
-                <input type="password" id="input-password" placeholder="Mật khẩu SSO" autocomplete="off" />
-                <button type="button" id="btn-toggle-pass" class="ghost-btn small">Hiện</button>
-              </div>
+            <p class="setting-hint">
+              Khóa API được mã hóa an toàn bằng Windows DPAPI trên máy, dùng cho Phòng Thi Thử AI, Tóm tắt &amp; AI Copilot.
+            </p>
+            <div class="music-row" style="margin-bottom: 8px;">
+              <input type="password" id="input-settings-ai-key" placeholder="AIza..." autocomplete="off" />
             </div>
             <div class="cred-actions">
-              <button type="submit" class="primary-btn">Lưu</button>
-              <button type="button" id="btn-clear-creds" class="danger-ghost-btn">Xóa</button>
-              <button type="button" id="btn-clear-session" class="secondary-btn">Đăng xuất</button>
+              <button type="button" id="btn-settings-save-ai-key" class="primary-btn">Lưu API Key</button>
+              <button type="button" id="btn-settings-open-aistudio" class="secondary-btn">Lấy Key ↗</button>
+              <button type="button" id="btn-settings-clear-ai-key" class="danger-ghost-btn">Xóa Key</button>
             </div>
-          </form>
-        </section>
+          </section>
 
-        <!-- Shortcuts -->
-        <section class="setting-group shortcuts-box">
-          <h3>Phím tắt</h3>
-          <div class="shortcut-list">
-            <span><kbd>Ctrl</kbd>+<kbd>K</kbd> Bảng lệnh nhanh</span>
-            <span><kbd>Ctrl</kbd>+<kbd>1..5</kbd> Cổng MyBK</span>
-            <span><kbd>Ctrl</kbd>+<kbd>6</kbd> Thi thử AI</span>
-            <span><kbd>Ctrl</kbd>+<kbd>7</kbd> Lộ trình & ĐKMH</span>
-            <span><kbd>Ctrl</kbd>+<kbd>\</kbd> Chia đôi màn hình</span>
-            <span><kbd>Ctrl</kbd>+<kbd>B</kbd> Ẩn / Hiện thanh bên</span>
-            <span><kbd>Ctrl</kbd>+<kbd>R</kbd> Tải lại trang</span>
-            <span><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> Đổi giao diện</span>
-            <span><kbd>Ctrl</kbd>+<kbd>+</kbd>/<kbd>-</kbd>/<kbd>0</kbd> Thu phóng</span>
-            <span><kbd>Alt</kbd>+<kbd>←</kbd>/<kbd>→</kbd> Lùi / Tiến trang</span>
-            <span><kbd>Alt</kbd>+<kbd>N</kbd>/<kbd>P</kbd>/<kbd>F</kbd> Điều hướng & cờ câu thi</span>
-          </div>
-        </section>
+          <!-- Category 3: Phím tắt tùy chỉnh -->
+          <section class="setting-group hidden" data-settings-section="keybindings" data-keywords="phim tat shortcut keybinding key recorder dat lai">
+            <div class="row-between" style="margin-bottom: 6px;">
+              <h3>Phím tắt tùy chỉnh</h3>
+              <button type="button" id="btn-reset-keybindings" class="secondary-btn small-btn">↺ Khôi phục mặc định</button>
+            </div>
+            <p class="setting-hint">
+              Nhấn vào ô phím tắt để ghi tổ hợp mới (nhấn <kbd>Esc</kbd> để hủy). Hệ thống tự kiểm tra xung đột và chặn các phím hệ thống chuẩn (<kbd>Alt+F4</kbd>, <kbd>Ctrl+W</kbd>, <kbd>Ctrl+C/V</kbd>...).
+            </p>
+            <div id="keybinding-error-banner" class="keybinding-error-banner hidden" role="alert"></div>
+            <div id="keybindings-list" class="keybindings-list"></div>
+          </section>
+
+          <!-- Category 4: Đồng bộ & Nhắc nhở -->
+          <section class="setting-group hidden" data-settings-section="sync" data-keywords="dong bo selector css remote sync cap nhat stinfo lms dkmh url">
+            <div class="row-between">
+              <h3>Cấu hình Selector đồng bộ</h3>
+              <span class="music-source-badge" id="selector-config-badge">v6.0.0-default</span>
+            </div>
+            <p class="setting-hint">
+              Cho phép cập nhật quy tắc đọc dữ liệu BK-LMS, StInfo &amp; ĐKMH từ xa mà không cần cài lại ứng dụng.
+            </p>
+            <div class="selector-meta-line" id="selector-config-meta">Nguồn: Mặc định (offline fallback)</div>
+            <div class="music-row selector-url-row" style="margin-bottom: 8px;">
+              <input type="url" id="input-selector-remote-url" placeholder="https://.../default-selectors.json (để trống = GitHub mặc định)" autocomplete="off" />
+              <button type="button" id="btn-save-selector-url" class="secondary-btn small-btn">Lưu URL</button>
+              <button type="button" id="btn-reset-selector-url" class="ghost-btn small-btn" title="Dùng lại URL mặc định">Mặc định</button>
+            </div>
+            <div class="music-row">
+              <button type="button" id="btn-refresh-selectors" class="secondary-btn">🔄 Cập nhật Selector</button>
+              <button type="button" id="btn-settings-quick-sync" class="primary-btn">⚡ Đồng bộ nhanh ngay</button>
+            </div>
+          </section>
+
+          <section class="setting-group hidden" data-settings-section="sync" data-keywords="nhac nho thong bao reminder telegram ntfy gio yen tinh">
+            <div class="row-between">
+              <h3>Nhắc nhở &amp; Thông báo điện thoại</h3>
+              <button type="button" id="btn-settings-open-reminders" class="secondary-btn">Mở mục Nhắc nhở ›</button>
+            </div>
+            <p class="setting-hint">
+              Cấu hình cảnh báo deadline LMS, đợt ĐKMH, lịch thi, giờ yên tĩnh, ntfy.sh và Telegram Bot ngay trong tab <strong>Nhắc nhở</strong>.
+            </p>
+          </section>
+
+          <!-- Category 5: Học tập & Công cụ -->
+          <section class="setting-group music-studio hidden" data-settings-section="study" data-keywords="nhac nen music lofi spotify youtube am luong">
+            <div class="row-between">
+              <h3>Nhạc nền</h3>
+              <span class="music-source-badge" id="music-source-badge">Lo-Fi Piano</span>
+            </div>
+
+            <div class="music-row">
+              <button type="button" id="btn-music-play-modal" class="primary-btn">▶ Phát nhạc</button>
+              <button type="button" id="btn-music-open-drawer" class="secondary-btn hidden">Mở trình phát</button>
+              <button type="button" id="btn-music-default" class="ghost-btn">Nhạc mặc định</button>
+              <select id="select-spotify-mode" class="split-select" title="Chế độ phát Spotify">
+                <option value="embed">Spotify: Embed gọn</option>
+                <option value="web">Spotify: Web Full bài</option>
+              </select>
+            </div>
+
+            <div class="music-vol-wrap">
+              <span>Âm lượng</span>
+              <input type="range" id="music-volume" min="0" max="100" step="1" value="18" />
+              <strong id="music-volume-val">18%</strong>
+            </div>
+
+            <div class="music-row">
+              <input type="url" id="input-music-url" placeholder="Link playlist Spotify / YouTube Music..." autocomplete="off" />
+              <button type="button" id="btn-apply-music-url" class="primary-btn">Áp dụng</button>
+            </div>
+          </section>
+
+          <section class="setting-group hidden" data-settings-section="study" data-keywords="pomodoro tap trung hen gio hoc nghi">
+            <h3>Đồng hồ Pomodoro</h3>
+            <p class="setting-hint">Tùy chỉnh thời lượng mặc định cho mỗi phiên tập trung và nghỉ ngắn.</p>
+            <div class="pomo-settings-inline">
+              <label class="lp-field">
+                <span>Học (phút)</span>
+                <input type="number" id="settings-pomo-focus" min="5" max="120" value="25" />
+              </label>
+              <label class="lp-field">
+                <span>Nghỉ (phút)</span>
+                <input type="number" id="settings-pomo-break" min="1" max="60" value="5" />
+              </label>
+              <button type="button" id="btn-settings-pomo-save" class="primary-btn">Lưu thời lượng</button>
+            </div>
+          </section>
+
+          <!-- Category 6: Dữ liệu & Hệ thống -->
+          <section class="setting-group hidden" data-settings-section="data" data-keywords="sao luu backup restore khoi phuc du lieu aes ma hoa">
+            <div class="row-between">
+              <h3>Sao lưu &amp; Khôi phục dữ liệu</h3>
+              <span class="music-source-badge">AES-256-GCM</span>
+            </div>
+            <p class="setting-hint">
+              Xuất hoặc nhập toàn bộ cài đặt, lộ trình, đề thi, ghi chú &amp; dữ liệu học tập (không gồm mật khẩu SSO/API key DPAPI). Khi khôi phục, hệ thống kiểm tra checksum và tự tạo bản <code>.bak</code> dự phòng.
+            </p>
+            <div class="password-wrap" style="margin-bottom: 8px;">
+              <input type="password" id="input-backup-password" placeholder="Mật khẩu mã hóa / giải mã (tùy chọn)..." autocomplete="off" />
+              <button type="button" id="btn-toggle-backup-pass" class="ghost-btn small">Hiện</button>
+            </div>
+            <div id="backup-status-banner" class="backup-status-banner hidden" role="status"></div>
+            <div class="music-row">
+              <button type="button" id="btn-backup-export" class="primary-btn">💾 Xuất bản sao lưu</button>
+              <button type="button" id="btn-backup-import" class="secondary-btn">📥 Khôi phục từ file</button>
+            </div>
+          </section>
+
+          <section class="setting-group hidden" data-settings-section="data" data-keywords="khay he thong tray cap nhat update thoat app">
+            <div class="row-between">
+              <h3>Thu gọn xuống khay hệ thống khi bấm ×</h3>
+              <label class="switch">
+                <input type="checkbox" id="toggle-tray" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="music-row" style="margin-top: 10px;">
+              <button type="button" id="btn-check-updates" class="secondary-btn">🔄 Kiểm tra cập nhật</button>
+              <button type="button" id="btn-quit-app" class="danger-ghost-btn">Thoát hẳn app</button>
+            </div>
+          </section>
+
+          <div id="settings-search-empty" class="clean-empty hidden">Không tìm thấy mục cài đặt phù hợp.</div>
+        </div>
       </div>
     </div>
   </div>
@@ -833,6 +1084,7 @@
   <script src="study-tools.js"></script>
   <script src="study-planner.js"></script>
   <script src="exam-studio.js"></script>
+  <script src="copilot.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

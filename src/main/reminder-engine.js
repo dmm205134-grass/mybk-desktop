@@ -174,7 +174,7 @@ function parseExamDateTime(ex) {
   return null;
 }
 
-function evaluateDueReminders({ state, now = new Date() } = {}) {
+function evaluateDueReminders({ state, flashcardsSummary = null, now = new Date() } = {}) {
   const safeState = state && typeof state === 'object' ? state : {};
   const nowDate = now instanceof Date ? now : new Date(now);
   const nowMs = nowDate.getTime();
@@ -295,6 +295,35 @@ function evaluateDueReminders({ state, now = new Date() } = {}) {
     }
   }
 
+  // 6. Spaced Repetition (SM-2) Due Flashcards Daily Reminder (strictly respects Quiet Hours)
+  const fcSummary = flashcardsSummary || safeState.flashcardsSummary || null;
+  const dueCount = fcSummary && Number(fcSummary.dueCount) > 0
+    ? Math.floor(Number(fcSummary.dueCount))
+    : 0;
+  if (dueCount > 0 && settings.flashcardsEnabled !== false) {
+    const dateKey = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+    const byCourseObj = (fcSummary && fcSummary.dueByCourse && typeof fcSummary.dueByCourse === 'object')
+      ? fcSummary.dueByCourse
+      : {};
+    const breakdown = Object.entries(byCourseObj)
+      .filter(([, cnt]) => Number(cnt) > 0)
+      .slice(0, 5)
+      .map(([code, cnt]) => `${code} (${cnt})`)
+      .join(', ');
+    alerts.push({
+      alertKey: `flashcards_due:${dateKey}`,
+      category: 'flashcards_due',
+      title: `🃏 Ôn tập Flashcards SM-2 (${dueCount} thẻ đến hạn)`,
+      body: breakdown
+        ? `Cần ôn hôm nay: ${breakdown} — Mở Hộp Flashcards (Alt+S) để giữ chuỗi ghi nhớ!`
+        : `Bạn có ${dueCount} thẻ Flashcard cần ôn tập hôm nay — Mở Hộp Flashcards (Alt+S) nhé!`,
+      urgent: false,
+      dueAt: nowDate.toISOString(),
+      msUntilDue: 6 * 3600 * 1000,
+      milestoneLabel: 'hôm nay',
+    });
+  }
+
   return alerts;
 }
 
@@ -388,6 +417,7 @@ async function sendTelegramNotification({
 
 function createReminderEngine({
   store,
+  flashcardsStore = null,
   telegramVault,
   onDesktopNotify,
   onInAppNotify,
@@ -440,7 +470,11 @@ function createReminderEngine({
     const settings = state.reminderSettings || {};
     if (settings.enabled === false) return [];
 
-    const due = evaluateDueReminders({ state, now });
+    const flashcardsSummary =
+      flashcardsStore && typeof flashcardsStore.getSummary === 'function'
+        ? flashcardsStore.getSummary(now)
+        : null;
+    const due = evaluateDueReminders({ state, flashcardsSummary, now });
     const quiet = settings.quietHours || { enabled: true, start: '23:00', end: '06:30' };
     const fired = [];
 

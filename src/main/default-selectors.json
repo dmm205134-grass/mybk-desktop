@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "configVersion": "5.1.0-default",
-  "updatedAt": "2026-12-27",
+  "configVersion": "6.0.0-default",
+  "updatedAt": "2026-12-30",
   "portals": {
     "stinfoUrl": "https://mybk.hcmut.edu.vn/app/",
     "stinfoFallbackRoutes": [
@@ -18,7 +18,26 @@
     "navVisible": "nav a, .sidebar a, aside a",
     "spaNavCandidates": "a, button, [role=\"menuitem\"], .nav-link, .menu-item, .card, li",
     "domReady": "table tr, [role=\"row\"], .course-info-container, .dashboard-card, [data-region=\"event-list-item\"]",
-    "lmsEventItem": "[data-region=\"event-list-item\"], .event, .calendar_event_course",
-    "dkmhRow": "table tr, [role=\"row\"]"
+    "stinfoTableRow": "table tr, [role=\"row\"]",
+    "lmsCourseCards": ".course-info-container, .dashboard-card, .coursebox, [data-region=\"course-content\"]",
+    "lmsCourseLink": "a[href*=\"/course/view.php\"]",
+    "lmsCourseTitle": ".multiline, .coursename, h3, h4, .card-title",
+    "lmsCourseShortname": ".text-muted, .categoryname, .shortname",
+    "lmsEventItem": ".block_timeline [data-region=\"event-list-item\"], [data-region=\"event-list-item\"], .block_calendar_upcoming .event, .event, [data-type=\"event\"], .calendar_event_course",
+    "lmsAnnouncementItem": ".forumpost, .announcement, [data-region=\"announcements\"] li, .block_news_items .post, .news-item",
+    "dkmhWindowNotice": ".alert, .panel, .card, .notice, .banner, p, li, tr",
+    "dkmhTable": "table",
+    "dkmhRow": "table tr, [role=\"row\"]",
+    "lmsCoursePage": {
+      "courseHeader": ".page-header-headings h1, #page-header h1, h1",
+      "breadcrumbCourse": ".breadcrumb a[href*=\"/course/view.php\"], nav[aria-label*=\"breadcrumb\" i] a[href*=\"/course/view.php\"]",
+      "sectionContainer": "li.section.main, .course-content ul.topics li.section, .course-content ul.weeks li.section, [data-for=\"section\"], .section.main, li.section",
+      "sectionTitle": ".sectionname, h3.sectionname, .course-section-header h3, [data-for=\"section_title\"], h3, h2",
+      "sectionSummary": ".summary, .summarytext, .course-description-item",
+      "activityItem": "li.activity, .activity-item, [data-for=\"cmitem\"], .activity",
+      "activityTitle": ".instancename, .activityname a, .aalink, a[href]",
+      "activityLink": "a.aalink[href], .activityname a[href], a[href*=\"/mod/\"], a[href]",
+      "activityDates": "[data-region=\"activity-dates\"], .activity-dates, .description .course-description-item, .contentafterlink"
+    }
   }
 }

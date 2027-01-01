@@ -1293,7 +1293,31 @@ function buildStInfoExtractScript() {
   })();`;
 }
 
-function buildLmsExtractScript() {
+function buildLmsExtractScript(selectors = null) {
+  const s = selectors && typeof selectors === 'object' ? selectors : {};
+  const cp = s.lmsCoursePage && typeof s.lmsCoursePage === 'object' ? s.lmsCoursePage : {};
+  const safeCourseCards = JSON.stringify(
+    s.lmsCourseCards || '.course-info-container, .dashboard-card, .coursebox, [data-region="course-content"]'
+  );
+  const safeCourseLink = JSON.stringify(s.lmsCourseLink || 'a[href*="/course/view.php"]');
+  const safeCourseTitle = JSON.stringify(s.lmsCourseTitle || '.multiline, .coursename, h3, h4, .card-title');
+  const safeCourseShortname = JSON.stringify(s.lmsCourseShortname || '.text-muted, .categoryname, .shortname');
+  const safeEventItem = JSON.stringify(
+    s.lmsEventItem ||
+      '.block_timeline [data-region="event-list-item"], [data-region="event-list-item"], .block_calendar_upcoming .event, .event, [data-type="event"], .calendar_event_course'
+  );
+  const safeSectionContainer = JSON.stringify(
+    cp.sectionContainer || '.section.main, li.section, [data-for="section"]'
+  );
+  const safeSectionTitle = JSON.stringify(
+    cp.sectionTitle || '.sectionname, h3.sectionname, .course-section-header, h3, h2'
+  );
+  const safeSectionSummary = JSON.stringify(cp.sectionSummary || '.summary, .course-description-item');
+  const safeAnnouncementItem = JSON.stringify(
+    s.lmsAnnouncementItem ||
+      '.forumpost, .announcement, [data-region="announcements"] li, .block_news_items .post, .news-item'
+  );
+
   return `(() => {
     try {
       const clean = (s) => String(s == null ? '' : s).replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
@@ -1349,14 +1373,12 @@ function buildLmsExtractScript() {
         });
       };
 
-      const courseCards = Array.from(
-        document.querySelectorAll('.course-info-container, .dashboard-card, .coursebox, [data-region="course-content"]')
-      );
+      const courseCards = Array.from(document.querySelectorAll(${safeCourseCards}));
       for (const card of courseCards) {
-        const link = card.querySelector('a[href*="/course/view.php"]') || card.querySelector('a.aalink, a.coursename, a');
+        const link = card.querySelector(${safeCourseLink}) || card.querySelector('a.aalink, a.coursename, a');
         const url = link ? clean(getAttr(link, 'href') || link.href || '') : '';
-        const nameEl = card.querySelector('.multiline, .coursename, h3, h4, .card-title') || link;
-        const shortEl = card.querySelector('.text-muted, .categoryname, .shortname');
+        const nameEl = card.querySelector(${safeCourseTitle}) || link;
+        const shortEl = card.querySelector(${safeCourseShortname});
         const progEl = card.querySelector('.progress-bar, [aria-valuenow], .progress-text');
 
         let progress = null;
@@ -1420,11 +1442,7 @@ function buildLmsExtractScript() {
         return { ts: '', text: '' };
       };
 
-      const eventNodes = Array.from(
-        document.querySelectorAll(
-          '.block_timeline [data-region="event-list-item"], [data-region="event-list-item"], .block_calendar_upcoming .event, .event, [data-type="event"], .calendar_event_course'
-        )
-      );
+      const eventNodes = Array.from(document.querySelectorAll(${safeEventItem}));
 
       for (const node of eventNodes) {
         const link = node.querySelector('a[href*="/mod/"], a[href*="calendar/"], a[href]');
@@ -1478,10 +1496,10 @@ function buildLmsExtractScript() {
 
       // Course sections / weekly outline (when viewing a course page)
       const rawSections = [];
-      const sectionNodes = Array.from(document.querySelectorAll('.section.main, li.section, [data-for="section"]'));
+      const sectionNodes = Array.from(document.querySelectorAll(${safeSectionContainer}));
       for (const sec of sectionNodes) {
-        const headingEl = sec.querySelector('.sectionname, h3.sectionname, .course-section-header, h3, h2');
-        const summaryEl = sec.querySelector('.summary, .course-description-item');
+        const headingEl = sec.querySelector(${safeSectionTitle});
+        const summaryEl = sec.querySelector(${safeSectionSummary});
         const actNodes = Array.from(sec.querySelectorAll('.activity a[href], li.activity a[href]'));
         const items = [];
         for (const a of actNodes) {
@@ -1507,11 +1525,7 @@ function buildLmsExtractScript() {
 
       // Announcements / Forum notices
       const rawAnnouncements = [];
-      const annNodes = Array.from(
-        document.querySelectorAll(
-          '.forumpost, .announcement, [data-region="announcements"] li, .block_news_items .post, .news-item'
-        )
-      );
+      const annNodes = Array.from(document.querySelectorAll(${safeAnnouncementItem}));
       for (const ann of annNodes) {
         const subjectEl = ann.querySelector('.subject, h3, h4, .title, a[href]');
         const authorEl = ann.querySelector('.author, .byline, .name');
@@ -1550,7 +1564,10 @@ function buildLmsExtractScript() {
   })();`;
 }
 
-function buildDkmhExtractScript() {
+function buildDkmhExtractScript(selectors = null) {
+  const s = selectors && typeof selectors === 'object' ? selectors : {};
+  const safeWindowNotice = JSON.stringify(s.dkmhWindowNotice || '.alert, .panel, .card, .notice, .banner, p, li, tr');
+  const safeDkmhTable = JSON.stringify(s.dkmhTable || 'table');
   return `(() => {
     try {
       const clean = (s) => String(s == null ? '' : s).replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim();
@@ -1565,7 +1582,7 @@ function buildDkmhExtractScript() {
       const dateRe = /(\\d{1,2}[/-]\\d{1,2}[/-]\\d{4}(?:\\s+\\d{1,2}:\\d{2})?|\\d{4}-\\d{2}-\\d{2}(?:[T\\s]\\d{1,2}:\\d{2})?)/g;
       const windowKwRe = /(dot\\s*dang\\s*ky|dot\\s*dkmh|\\bdkmh\\b|hieu\\s*chinh|ke\\s*hoach\\s*hoc\\s*tap|thoi\\s*gian\\s*dang\\s*ky|mo\\s*dang\\s*ky)/;
 
-      const windowNodes = Array.from(document.querySelectorAll('.alert, .panel, .card, .notice, .banner, p, li, tr'));
+      const windowNodes = Array.from(document.querySelectorAll(${safeWindowNotice}));
       for (const node of windowNodes) {
         const txt = getText(node);
         if (!txt || txt.length > 500) continue;
@@ -1595,7 +1612,7 @@ function buildDkmhExtractScript() {
       }
 
       const rawSections = [];
-      const tables = Array.from(document.querySelectorAll('table'));
+      const tables = Array.from(document.querySelectorAll(${safeDkmhTable}));
 
       for (const table of tables) {
         const allRows = Array.from(table.querySelectorAll('tr'));
