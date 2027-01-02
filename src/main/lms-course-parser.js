@@ -465,6 +465,7 @@ async function deepInspectCourseItems({
   maxItems = 60,
   maxBytes = 6 * 1024 * 1024,
   timeoutMs = 8000,
+  signal = null,
 } = {}) {
   const list = Array.isArray(items) ? items.slice(0, maxItems) : [];
   const total = list.length;
@@ -484,6 +485,7 @@ async function deepInspectCourseItems({
 
   const worker = async () => {
     while (true) {
+      if (signal && signal.aborted) break;
       const idx = nextIdx;
       nextIdx += 1;
       if (idx >= total) break;
@@ -498,7 +500,7 @@ async function deepInspectCourseItems({
 
   const poolSize = Math.max(1, Math.min(concurrency, total || 1));
   await Promise.all(Array.from({ length: poolSize }, () => worker()));
-  return results;
+  return results.map((r, idx) => r || { ...list[idx], snippet: '', detectedFileType: detectFileTypeFromMeta(list[idx].url, '', list[idx].title), inspected: false });
 }
 
 function buildLmsCourseScanScript(selectors = null) {
@@ -816,6 +818,7 @@ async function classifyCourseFilesWithAi({
   fetchWithSession = null,
   onProgress = null,
   fetchImpl = global.fetch,
+  signal = null,
 } = {}) {
   if (!courseData || typeof courseData !== 'object' || !Array.isArray(courseData.chapters)) {
     throw new Error('Chưa có dữ liệu môn học để đọc & phân loại.');
@@ -842,6 +845,7 @@ async function classifyCourseFilesWithAi({
     items: flatItems,
     fetchWithSession,
     onProgress,
+    signal,
   });
 
   // Build default local classification first (works 100% offline & as safety fallback)
@@ -861,8 +865,8 @@ async function classifyCourseFilesWithAi({
   let usedAi = false;
   let aiModel = '';
 
-  // Step 2: If Gemini API key is configured, ask AI to classify every item using its real extracted text snippet
-  if (apiKey) {
+  // Step 2: If Gemini API key is configured and not aborted, ask AI to classify every item using its real extracted text snippet
+  if (apiKey && !(signal && signal.aborted)) {
     if (typeof onProgress === 'function') {
       try {
         onProgress({ current: flatItems.length, total: flatItems.length, title: 'AI đang phân tích nội dung từng tệp...', status: 'ai' });
@@ -1131,6 +1135,481 @@ function createCourseMaterialsStore(baseDir) {
   };
 }
 
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code >= 32 && code <= 65535 ? String.fromCharCode(code) : ' ';
+    });
+}
+
+function htmlToPlainText(htmlFragment) {
+  return stripMoodleNoise(
+    decodeHtmlEntities(
+      String(htmlFragment || '')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<span[^>]+class=["'][^"']*(?:accesshide|sr-only|visually-hidden)[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, ' ')
+        .replace(/<button[^>]+class=["'][^"']*collapseall[^"']*["'][^>]*>[\s\S]*?<\/button>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+    )
+  );
+}
+
+/**
+ * Pure Node HTML parser for Moodle 4 /course/view.php?id=... pages (used by 1-click batch scanner).
+ */
+function parseLmsCourseHtmlPage(html, pageUrl = '') {
+  const s = String(html || '');
+  const titleTagMatch = s.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const pageTitle = titleTagMatch ? htmlToPlainText(titleTagMatch[1]) : '';
+  const h1Match = s.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const courseHeader = (h1Match ? htmlToPlainText(h1Match[1]) : '') || pageTitle;
+
+  const extractActivitiesFromChunk = (chunkHtml) => {
+    const items = [];
+    const seen = new Set();
+    // Match Moodle <li class="...activity...modtype_XXX..."> blocks
+    const actStartRe = /<li\b[^>]*class=["'][^"']*\bactivity\b[^"']*["'][^>]*>/gi;
+    const starts = [];
+    let m;
+    while ((m = actStartRe.exec(chunkHtml)) !== null) {
+      starts.push({ idx: m.index, tag: m[0] });
+    }
+    for (let i = 0; i < starts.length; i += 1) {
+      const start = starts[i].idx;
+      const end = i + 1 < starts.length ? starts[i + 1].idx : chunkHtml.length;
+      const block = chunkHtml.slice(start, end);
+      const modMatch = starts[i].tag.match(/modtype_([a-z0-9_]+)/i);
+      const modType = modMatch ? modMatch[1].toLowerCase() : '';
+      const linkMatch = block.match(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
+      let url = '';
+      let title = '';
+      if (linkMatch) {
+        try {
+          url = new URL(decodeHtmlEntities(linkMatch[1]), pageUrl || 'https://lms.hcmut.edu.vn').href;
+        } catch {
+          url = '';
+        }
+        const instMatch = linkMatch[2].match(/<span[^>]*class=["'][^"']*instancename[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+        title = htmlToPlainText(instMatch ? instMatch[1] : linkMatch[2]);
+      } else {
+        const instMatch = block.match(/<span[^>]*class=["'][^"']*instancename[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+        title = htmlToPlainText(instMatch ? instMatch[1] : '');
+      }
+      if ((!title || isPureMoodleNoiseTitle(title)) && !url) continue;
+      const dateMatch = block.match(/(?:due|hạn\s*nộp|closes|đóng)\s*:?\s*([^<\n|;]{4,70})/i);
+      const deadline = dateMatch ? cleanText(decodeHtmlEntities(dateMatch[1])) : '';
+      const key = `${url.toLowerCase()}|${title.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ title: title || url, url, modType, deadline });
+    }
+    if (items.length === 0) {
+      const modLinkRe = /<a\b[^>]*href=["']([^"']*\/mod\/([a-z0-9_]+)\/[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+      let lm;
+      while ((lm = modLinkRe.exec(chunkHtml)) !== null) {
+        let url = '';
+        try {
+          url = new URL(decodeHtmlEntities(lm[1]), pageUrl || 'https://lms.hcmut.edu.vn').href;
+        } catch {
+          url = '';
+        }
+        const modType = String(lm[2] || '').toLowerCase();
+        const title = htmlToPlainText(lm[3]);
+        if (!url || !title || isPureMoodleNoiseTitle(title)) continue;
+        const key = `${url.toLowerCase()}|${title.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({ title, url, modType, deadline: '' });
+      }
+    }
+    return items;
+  };
+
+  const rawSections = [];
+  const secStartRe = /<li\b[^>]*class=["'][^"']*\bsection\b[^"']*(?:course-section|main)[^"']*["'][^>]*>/gi;
+  const secStarts = [];
+  let sm;
+  while ((sm = secStartRe.exec(s)) !== null) {
+    secStarts.push({ idx: sm.index, tag: sm[0] });
+  }
+
+  if (secStarts.length > 0) {
+    for (let i = 0; i < secStarts.length; i += 1) {
+      const start = secStarts[i].idx;
+      const end = i + 1 < secStarts.length ? secStarts[i + 1].idx : s.length;
+      const chunk = s.slice(start, end);
+      const attrNameMatch = secStarts[i].tag.match(/data-sectionname=["']([^"']+)["']/i);
+      const headMatch = chunk.match(/<h[23][^>]*class=["'][^"']*sectionname[^"']*["'][^>]*>([\s\S]*?)<\/h[23]>/i);
+      const secTitle = stripMoodleNoise(
+        (attrNameMatch ? decodeHtmlEntities(attrNameMatch[1]) : '') ||
+        (headMatch ? htmlToPlainText(headMatch[1]) : '')
+      );
+      const items = extractActivitiesFromChunk(chunk);
+      if (secTitle || items.length > 0) {
+        rawSections.push({ title: secTitle || `Mục ${rawSections.length + 1}`, summary: '', items });
+      }
+    }
+  } else {
+    const flatItems = extractActivitiesFromChunk(s);
+    if (flatItems.length > 0) {
+      rawSections.push({ title: 'Nội dung môn học', summary: '', items: flatItems });
+    }
+  }
+
+  return {
+    ok: true,
+    pageUrl,
+    pageTitle,
+    courseHeader,
+    breadcrumbTitle: '',
+    rawSections,
+    scannedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Discover all current-semester ("In progress") courses on BK-LMS using the authenticated session.
+ * Layer 1: Moodle 4 native AJAX `core_course_get_enrolled_courses_by_classification` (inprogress)
+ * Layer 2: HTML /course/view.php?id=... links on /my/courses.php
+ * Layer 3: Fallback synced state.lmsCourses
+ */
+async function discoverCurrentSemesterLmsCourses({
+  fetchWithSession = null,
+  fallbackLmsCourses = [],
+  timeoutMs = 10000,
+} = {}) {
+  const dedupeCourses = (list) => {
+    const out = [];
+    const seen = new Set();
+    for (const c of list || []) {
+      if (!c || !isHcmutLmsUrl(c.url)) continue;
+      const idMatch = String(c.url).match(/[?&]id=(\d+)/i);
+      const normUrl = idMatch ? `https://lms.hcmut.edu.vn/course/view.php?id=${idMatch[1]}` : cleanText(c.url);
+      if (seen.has(normUrl)) continue;
+      seen.add(normUrl);
+      const name = stripMoodleNoise(c.name || c.fullname || '');
+      const courseCode =
+        cleanText(c.courseCode || c.code || '').toUpperCase() ||
+        extractCourseCodeFromText(name, normUrl) ||
+        (idMatch ? `LMS_${idMatch[1]}` : '');
+      if (!courseCode) continue;
+      // Skip non-credit PE / MI / general university announcements
+      if (/^(PE|MI|SA|SK)\d/i.test(courseCode)) continue;
+      out.push({ courseCode, name: name || courseCode, url: normUrl });
+    }
+    return out;
+  };
+
+  if (typeof fetchWithSession === 'function') {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const pageRes = await fetchWithSession('https://lms.hcmut.edu.vn/my/courses.php', {
+        method: 'GET',
+        redirect: 'follow',
+        signal: controller ? controller.signal : undefined,
+      });
+      if (pageRes && pageRes.ok) {
+        const finalUrl = String(pageRes.url || '');
+        const html = await pageRes.text();
+        if (/sso\.hcmut\.edu\.vn|\/login\/index\.php/i.test(finalUrl) || /cas\/login/i.test(html.slice(0, 4000))) {
+          return {
+            ok: false,
+            needsLogin: true,
+            courses: [],
+            error: 'Phiên BK-LMS chưa đăng nhập. Hãy mở cổng BK-LMS để đăng nhập SSO rồi bấm lại.',
+          };
+        }
+
+        // Layer 1: Moodle 4 AJAX API for "inprogress" (current semester) courses
+        const sessMatch = html.match(/"sesskey"\s*:\s*"([a-zA-Z0-9_-]{6,})"/);
+        if (sessMatch && sessMatch[1]) {
+          try {
+            const ajaxUrl = `https://lms.hcmut.edu.vn/lib/ajax/service.php?sesskey=${encodeURIComponent(sessMatch[1])}&info=core_course_get_enrolled_courses_by_classification`;
+            const ajaxRes = await fetchWithSession(ajaxUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify([
+                {
+                  index: 0,
+                  methodname: 'core_course_get_enrolled_courses_by_classification',
+                  args: {
+                    offset: 0,
+                    limit: 30,
+                    classification: 'inprogress',
+                    sort: 'fullname',
+                    customfieldname: '',
+                    customfieldvalue: '',
+                  },
+                },
+              ]),
+            });
+            if (ajaxRes && ajaxRes.ok) {
+              const json = await ajaxRes.json();
+              const entry = Array.isArray(json) ? json[0] : null;
+              const rawList = entry && !entry.error && entry.data && Array.isArray(entry.data.courses)
+                ? entry.data.courses
+                : [];
+              const mapped = dedupeCourses(
+                rawList.map((rc) => ({
+                  courseCode: extractCourseCodeFromText(`${rc.shortname || ''} ${rc.fullname || ''}`, rc.viewurl || ''),
+                  name: rc.fullname || rc.shortname || '',
+                  url: rc.viewurl || (rc.id ? `https://lms.hcmut.edu.vn/course/view.php?id=${rc.id}` : ''),
+                }))
+              );
+              if (mapped.length > 0) {
+                return { ok: true, courses: mapped, source: 'moodle-ajax-inprogress' };
+              }
+            }
+          } catch {
+            // Fall through to Layer 2 HTML links
+          }
+        }
+
+        // Layer 2: Parse /course/view.php?id=... anchors directly from /my/courses.php HTML
+        const htmlCourses = [];
+        const aRe = /<a\b[^>]*href=["']([^"']*\/course\/view\.php\?id=\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi;
+        let am;
+        while ((am = aRe.exec(html)) !== null) {
+          let href = '';
+          try {
+            href = new URL(decodeHtmlEntities(am[1]), 'https://lms.hcmut.edu.vn').href;
+          } catch {
+            href = '';
+          }
+          const text = htmlToPlainText(am[2]);
+          if (href && text) {
+            htmlCourses.push({ name: text, url: href });
+          }
+        }
+        const dedupedHtml = dedupeCourses(htmlCourses);
+        if (dedupedHtml.length > 0) {
+          return { ok: true, courses: dedupedHtml, source: 'moodle-html' };
+        }
+      }
+    } catch {
+      // Fall through to Layer 3 fallbackLmsCourses
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  // Layer 3: Fallback from already-synced academicStore.lmsCourses
+  const fromSynced = dedupeCourses(
+    (Array.isArray(fallbackLmsCourses) ? fallbackLmsCourses : []).map((lc) => ({
+      courseCode: lc.courseCode || lc.code || '',
+      name: lc.name || '',
+      url: lc.url || lc.courseUrl || '',
+    }))
+  );
+  if (fromSynced.length > 0) {
+    return { ok: true, courses: fromSynced, source: 'synced-lms-fallback' };
+  }
+
+  return {
+    ok: false,
+    courses: [],
+    error: 'Không tìm thấy môn học nào đang mở trong kỳ hiện tại trên BK-LMS. Hãy mở cổng BK-LMS kiểm tra đăng nhập rồi thử lại.',
+  };
+}
+
+/**
+ * 1-Click Batch Scanner: Discovers all current-semester BK-LMS courses, reads every file inside each,
+ * classifies into 5 categories with Gemini AI (or offline fallback), saves each course immediately,
+ * and supports instant AbortSignal cancellation.
+ */
+async function scanAllCurrentLmsCourses({
+  fetchWithSession = null,
+  apiKey = '',
+  fallbackLmsCourses = [],
+  courseMaterialsStore = null,
+  onProgress = null,
+  onCourseSaved = null,
+  signal = null,
+  fetchImpl = global.fetch,
+} = {}) {
+  const emit = (payload) => {
+    if (typeof onProgress === 'function') {
+      try {
+        onProgress(payload);
+      } catch {
+        // Ignore progress errors
+      }
+    }
+  };
+
+  emit({
+    batch: true,
+    phase: 'discover',
+    courseIndex: 0,
+    totalCourses: 0,
+    current: 0,
+    total: 1,
+    title: 'Đang lấy danh sách môn kỳ hiện tại từ BK-LMS...',
+    status: 'scanning',
+  });
+
+  const disc = await discoverCurrentSemesterLmsCourses({ fetchWithSession, fallbackLmsCourses });
+  if (!disc.ok || !Array.isArray(disc.courses) || disc.courses.length === 0) {
+    return {
+      ok: false,
+      needsLogin: Boolean(disc.needsLogin),
+      error: disc.error || 'Không tìm thấy môn học nào trong kỳ hiện tại trên BK-LMS.',
+    };
+  }
+
+  const totalCourses = disc.courses.length;
+  const results = [];
+  let completedCourses = 0;
+  let lastSavedCoursesMap = courseMaterialsStore ? courseMaterialsStore.getAll() : {};
+
+  for (let i = 0; i < totalCourses; i += 1) {
+    if (signal && signal.aborted) {
+      return {
+        ok: true,
+        cancelled: true,
+        completedCourses,
+        totalCourses,
+        results,
+        courses: lastSavedCoursesMap,
+      };
+    }
+
+    const target = disc.courses[i];
+    emit({
+      batch: true,
+      phase: 'course',
+      courseIndex: i + 1,
+      totalCourses,
+      courseCode: target.courseCode,
+      courseName: target.name,
+      current: 0,
+      total: 1,
+      title: `Đang mở trang môn ${target.courseCode} — ${target.name}...`,
+      status: 'scanning',
+    });
+
+    try {
+      const pageRes = await fetchWithSession(target.url, { method: 'GET', redirect: 'follow' });
+      if (!pageRes || !pageRes.ok) {
+        results.push({ courseCode: target.courseCode, ok: false, error: 'Không thể tải trang môn học.' });
+        continue;
+      }
+      const html = await pageRes.text();
+      if (/cas\/login/i.test(String(pageRes.url || '')) || /cas\/login/i.test(html.slice(0, 3000))) {
+        return {
+          ok: false,
+          needsLogin: true,
+          error: 'Phiên đăng nhập BK-LMS đã hết hạn. Hãy đăng nhập lại rồi thử lại.',
+        };
+      }
+
+      const raw = parseLmsCourseHtmlPage(html, target.url);
+      const normalized = normalizeCourseMaterialsPayload(raw, {
+        fallbackCourseCode: target.courseCode,
+        fallbackCourseName: target.name,
+      });
+
+      if (!normalized.chapters || normalized.chapters.length === 0) {
+        results.push({ courseCode: normalized.courseCode, ok: false, error: 'Môn chưa có tài liệu trên BK-LMS.' });
+        continue;
+      }
+
+      const clsRes = await classifyCourseFilesWithAi({
+        apiKey: apiKey || '',
+        courseData: normalized,
+        fetchWithSession,
+        fetchImpl,
+        signal,
+        onProgress: (p) => {
+          emit({
+            batch: true,
+            phase: 'files',
+            courseIndex: i + 1,
+            totalCourses,
+            courseCode: normalized.courseCode,
+            courseName: normalized.courseName,
+            ...p,
+          });
+        },
+      });
+
+      const buildSummaryReturn = (cancelledFlag) => {
+        const totalFiles = results.reduce((sum, r) => sum + (Number(r.totalItems) || 0), 0);
+        const totalInspected = results.reduce((sum, r) => sum + (Number(r.inspectedCount) || 0), 0);
+        return {
+          ok: true,
+          cancelled: cancelledFlag,
+          completedCourses,
+          processedCount: completedCourses,
+          totalCourses,
+          totalFiles,
+          totalInspected,
+          results,
+          courses: lastSavedCoursesMap,
+        };
+      };
+
+      if (signal && signal.aborted) {
+        return buildSummaryReturn(true);
+      }
+
+      let savedCourse = clsRes.course;
+      if (courseMaterialsStore && typeof courseMaterialsStore.upsertCourse === 'function') {
+        const saved = courseMaterialsStore.upsertCourse(clsRes.course);
+        savedCourse = saved.course;
+        lastSavedCoursesMap = saved.courses;
+        if (typeof onCourseSaved === 'function') {
+          try {
+            onCourseSaved(saved);
+          } catch {}
+        }
+      }
+
+      completedCourses += 1;
+      results.push({
+        courseCode: savedCourse.courseCode,
+        ok: true,
+        inspectedCount: clsRes.inspectedCount || 0,
+        totalItems: clsRes.totalItems || 0,
+        usedAi: Boolean(clsRes.usedAi),
+      });
+
+      if (signal && signal.aborted) {
+        return buildSummaryReturn(true);
+      }
+    } catch (err) {
+      results.push({
+        courseCode: target.courseCode,
+        ok: false,
+        error: (err && err.message) || 'Lỗi quét môn học.',
+      });
+    }
+  }
+
+  const totalFiles = results.reduce((sum, r) => sum + (Number(r.totalItems) || 0), 0);
+  const totalInspected = results.reduce((sum, r) => sum + (Number(r.inspectedCount) || 0), 0);
+  return {
+    ok: true,
+    cancelled: false,
+    completedCourses,
+    processedCount: completedCourses,
+    totalCourses,
+    totalFiles,
+    totalInspected,
+    results,
+    courses: lastSavedCoursesMap,
+  };
+}
+
 module.exports = {
   COURSE_MATERIALS_SCHEMA_VERSION,
   VALID_RESOURCE_TYPES,
@@ -1143,8 +1622,11 @@ module.exports = {
   extractPdfTextSnippet,
   extractDocxTextSnippet,
   extractMoodleHtmlSnippet,
+  parseLmsCourseHtmlPage,
+  discoverCurrentSemesterLmsCourses,
   deepInspectCourseItems,
   classifyCourseFilesWithAi,
+  scanAllCurrentLmsCourses,
   buildLmsCourseScanScript,
   normalizeCourseMaterialsPayload,
   validateOrganizedCourseMaterials,

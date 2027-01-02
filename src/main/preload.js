@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('mybk', {
   // Study Planner, MyBK Sync, ĐKMH Scheduler & Mobile Reminders (v4.0+)
   plannerGetState: () => ipcRenderer.invoke('planner:get-state'),
   plannerUpdateCourse: (code, patch) => ipcRenderer.invoke('planner:update-course', { code, patch }),
+  plannerUpdateCreditOverrides: (patch) => ipcRenderer.invoke('planner:update-credit-overrides', patch || {}),
   plannerSyncPortal: (portalId) => ipcRenderer.invoke('planner:sync-portal', portalId || 'all'),
   plannerAiExtractCurrentPage: () => ipcRenderer.invoke('planner:ai-extract-current-page'),
   plannerImportManual: (kind, text) => ipcRenderer.invoke('planner:import-manual', { kind, text }),
@@ -249,9 +250,11 @@ contextBridge.exposeInMainWorld('mybk', {
     return () => ipcRenderer.removeListener('copilot:selection-action', handler);
   },
 
-  // Stage 4 + v6.1.0: LMS Deep File Reader & Course Hub
+  // Stage 4 + v6.1.0 + v6.2.0: LMS Deep File Reader & 1-Click Batch Course Hub
   getCourseMaterials: () => ipcRenderer.invoke('coursehub:get-all'),
   scanCurrentLmsCourse: () => ipcRenderer.invoke('coursehub:scan-current'),
+  scanAllCurrentLmsCourses: () => ipcRenderer.invoke('coursehub:scan-all-current'),
+  cancelCourseHubBatchScan: () => ipcRenderer.invoke('coursehub:cancel-scan-all'),
   deepClassifyCourseMaterials: (courseCode) => ipcRenderer.invoke('coursehub:deep-classify', courseCode),
   updateCourseItemCategory: (courseCode, payload) =>
     ipcRenderer.invoke('coursehub:update-item-category', { courseCode, ...(payload || {}) }),

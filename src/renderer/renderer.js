@@ -1591,6 +1591,20 @@ function buildCommandCatalog() {
       },
     },
     {
+      id: 'coursehub:scan-all-current',
+      icon: '⚡',
+      title: 'Course Hub: Đọc hết BK-LMS kỳ hiện tại',
+      subtitle: 'Tự tìm mọi môn kỳ này trên BK-LMS, đọc sâu từng tệp & phân loại bằng AI',
+      shortcut: '',
+      keywords: 'doc het lms ky hien tai batch course hub ai phan loai',
+      run: async () => {
+        await openPlannerTab('coursehub');
+        if (studyPlanner && typeof studyPlanner.scanAllCurrentLmsCourses === 'function') {
+          await studyPlanner.scanAllCurrentLmsCourses();
+        }
+      },
+    },
+    {
       id: 'planner:roadmap',
       group: 'Lộ trình & ĐKMH',
       icon: '🗺️',

@@ -49,16 +49,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.pkg.outputs.version }}
-          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — Mindmap Tiên quyết, So sánh CTĐT, Công cụ gọn & Course Hub AI Đọc Tệp (Windows)
+          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — Sửa lỗi Zoom Mindmap, Đường nối Hover-only, Chỉnh Tín chỉ, Đồng bộ 2 chiều & Đọc 1 chạm BK-LMS (Windows)
           body: |
             ## MyBK Desktop v${{ steps.pkg.outputs.version }} cho Windows 10/11
 
             ### Điểm mới nổi bật ở bản v${{ steps.pkg.outputs.version }}
-            - **Mindmap Lộ trình 132 TC (Pan & Zoom theo 6 nhánh chuyên môn) & Sửa triệt để đếm tín chỉ**: Sơ đồ kéo-thả/phóng-to tự do nối trực tiếp mọi môn qua đường cong SVG **Tiên quyết (`TQ`)**, **Song hành (`SHT`)** và **Khuyến nghị (`KN`)**, tìm kiếm bay tới môn, soi chuỗi phụ thuộc & bảng **🔍 Kiểm tra chi tiết tín chỉ** (giữ nguyên môn đang học từ BK-LMS/TKB, loại `PE/MI/SA/SK`, giới hạn tín chỉ tự chọn chuẩn CTĐT).
-            - **Bảng Lộ trình kéo-thả & Đối chiếu song song CTĐT mẫu**: Gỡ bỏ mục *AI tối ưu* rườm rà, thêm nút **📖 So sánh CTĐT mẫu** đặt cố định CTĐT TKVM K2024 bên trái song song bảng **Tự kéo-thả** bên phải — kéo thả trực tiếp từng môn từ CTĐT mẫu sang bất kỳ học kỳ chính/hè nào.
-            - **Gọn hóa thanh tiêu đề thành Hộp `🧰 Công cụ` thống nhất**: Gom Pomodoro, Nhạc nền (kèm thanh tua), Flashcards SM-2, Chia đôi màn hình, Tải xuống, Máy tính kỹ thuật & Mở trình duyệt ngoài vào 1 popover Liquid Glass duy nhất; thanh trên cùng chỉ hiện mini-pill trạng thái khi Pomodoro/Nhạc đang chạy.
-            - **Course Hub AI Đọc Sâu Từng Tệp (PDF / DOCX / Trang LMS)**: Tự dọn nhiễu Moodle (`Collapse all`), đọc nội dung thực tế bên trong từng file bằng phiên đăng nhập BK-LMS an toàn và phân loại tự động bằng Gemini AI (có fallback offline) vào **5 thể loại học tập**: *Lý thuyết chính & Slide*, *Bài tập/Lab/Quiz*, *Tham khảo & Video*, *Điểm số & Thi cử*, *Thông báo & Khảo sát* — kèm tóm tắt 1 dòng, thẻ chương, đổi thể loại thủ công 1 chạm & chế độ xem song song *5 Thể loại ↔ Theo chương*.
-            - **Hệ thống Chuyển động Liquid Glass 60fps mượt mà**: Thanh tab có pill lướt động (`planner-tab-indicator`), chuyển tab trượt ngang theo hướng, accordion mở/đóng mượt bằng CSS Grid & hiệu ứng nhấn/di chuột trên toàn bộ nút/thẻ tương tác ở cả 3 giao diện (Tối / Sáng / Nguyên bản), tôn trọng `prefers-reduced-motion`.
+            - **Sửa triệt để lỗi đen màn hình / mất hình khi Zoom Mindmap & mở bảng Tín chỉ trên Windows**: Gỡ xung đột GPU compositor (`backdrop-filter` + `will-change: transform` + `translate3d` trên canvas lớn và container sticky), giúp phóng to / thu nhỏ Mindmap 100% sắc nét, không bao giờ bị biến mất hình hay tạo ô đen trên Electron 35 Windows.
+            - **Mindmap gọn gàng với đường nối Hover-only**: Mặc định ẩn toàn bộ mạng lưới đường nối để sơ đồ cực kỳ thoáng mắt; chỉ hiện sáng mượt chuỗi **Tiên quyết (`TQ`)**, **Song hành (`SHT`)** và **Khuyến nghị (`KN`)** đúng tại môn bạn di chuột hoặc bấm vào (có thêm nút **👁️ Hiện tất cả đường** khi cần xem tổng thể).
+            - **Điều chỉnh Tín chỉ trực tiếp ngay trong bảng `🔍 Kiểm tra & Chỉnh TC`**: Cho phép chỉnh **Mục tiêu tốt nghiệp** (mặc định 132 TC), đặt **Bù chênh lệch (± TC)** hoặc **Nhập trực tiếp tổng TC tích lũy**, sửa số TC của từng môn học (lưu bền vững trong `academic-db.json`), và đánh dấu nhanh các môn bị thiếu ngay tại chỗ.
+            - **Đồng bộ 2 chiều Mindmap ↔ Bảng kéo-thả cho các học kỳ sắp tới**: Môn đã đạt giữ nguyên trạng thái `✓ ĐẠT`; mọi môn đã xếp vào học kỳ dự kiến ở *Bảng kéo-thả* tự động hiện nhãn kỳ (`📌 HK261`, `☀️ HK263`) trên Mindmap, hỗ trợ lọc theo học kỳ dự kiến và chọn đổi học kỳ ngay trong *Course Detail Drawer* ở Mindmap.
+            - **Course Hub 1 chạm `⚡ Đọc hết BK-LMS kỳ hiện tại`**: Tự động quét danh sách toàn bộ môn đang học kỳ hiện tại qua phiên đăng nhập BK-LMS (Moodle 4 AJAX + HTML fallback), lần lượt đọc sâu từng file (`PDF`, `DOCX`, trang bài giảng) và phân loại gọn vào 5 nhóm bằng Gemini AI (kèm fallback offline), hiển thị tiến độ trực tiếp từng môn/tệp & nút **✕ Hủy** an toàn.
 
             Chọn 1 trong 2 file bên dưới để tải về:
             - **MyBK.Desktop.Setup.${{ steps.pkg.outputs.version }}.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.

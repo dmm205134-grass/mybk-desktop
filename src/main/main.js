@@ -82,6 +82,7 @@ const {
   normalizeCourseMaterialsPayload,
   organizeCourseWithAi,
   classifyCourseFilesWithAi,
+  scanAllCurrentLmsCourses,
   createCourseMaterialsStore,
 } = require('./lms-course-parser');
 const { createFlashcardsStore } = require('./flashcards-store');
@@ -2070,6 +2071,60 @@ function registerIpcHandlers() {
     }
   });
 
+  let activeCourseHubBatchAbort = null;
+
+  ipcMain.handle('coursehub:scan-all-current', async () => {
+    if (!courseMaterialsStore) return { ok: false, error: 'Kho học liệu chưa sẵn sàng.' };
+    if (activeCourseHubBatchAbort) {
+      return { ok: false, error: 'Đang có tiến trình đọc toàn bộ BK-LMS kỳ này chạy sẵn.' };
+    }
+    const fetchWithSession = getAuthenticatedLmsFetch();
+    if (!fetchWithSession) {
+      return { ok: false, error: 'Phiên trình duyệt BK-LMS chưa sẵn sàng.' };
+    }
+
+    const controller = new AbortController();
+    activeCourseHubBatchAbort = controller;
+    const apiKey = aiKeyVault ? aiKeyVault.loadApiKey() : '';
+    const fallbackLmsCourses = academicStore ? (academicStore.getState().lmsCourses || []) : [];
+
+    try {
+      const res = await scanAllCurrentLmsCourses({
+        fetchWithSession,
+        apiKey: apiKey || '',
+        fallbackLmsCourses,
+        courseMaterialsStore,
+        signal: controller.signal,
+        onProgress: (p) => sendToShell('coursehub:scan-progress', p),
+        onCourseSaved: (saved) => {
+          sendToShell('coursehub:updated', {
+            courses: saved.courses,
+            activeCourseCode: saved.course.courseCode,
+          });
+        },
+      });
+      sendToShell('coursehub:scan-progress', null);
+      return res;
+    } catch (err) {
+      sendToShell('coursehub:scan-progress', null);
+      return { ok: false, error: (err && err.message) || 'Không thể đọc hàng loạt môn BK-LMS kỳ hiện tại.' };
+    } finally {
+      if (activeCourseHubBatchAbort === controller) {
+        activeCourseHubBatchAbort = null;
+      }
+    }
+  });
+
+  ipcMain.handle('coursehub:cancel-scan-all', () => {
+    if (activeCourseHubBatchAbort) {
+      try {
+        activeCourseHubBatchAbort.abort();
+      } catch {}
+      return { ok: true, cancelling: true };
+    }
+    return { ok: true, cancelling: false };
+  });
+
   ipcMain.handle('coursehub:deep-classify', async (_event, courseCode) => {
     if (!courseMaterialsStore) return { ok: false, error: 'Kho học liệu chưa sẵn sàng.' };
     const existing = courseMaterialsStore.getCourse(courseCode);
@@ -2255,6 +2310,16 @@ function registerIpcHandlers() {
   ipcMain.handle('planner:update-course', (_event, { code, patch }) => {
     try {
       academicStore.updateCourseStatus(code, patch || {});
+      broadcastPlannerUpdated();
+      return { ok: true, data: buildPlannerFullState() };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('planner:update-credit-overrides', (_event, patch) => {
+    try {
+      academicStore.updateCreditOverrides(patch || {});
       broadcastPlannerUpdated();
       return { ok: true, data: buildPlannerFullState() };
     } catch (err) {

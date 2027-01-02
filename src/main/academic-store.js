@@ -115,6 +115,39 @@ function createDefaultSyncEntry() {
   return { lastSyncAt: null, status: 'idle', count: 0, error: '' };
 }
 
+function normalizeCreditOverrides(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const rawTarget = Number(src.targetCredits);
+  const targetCredits =
+    Number.isFinite(rawTarget) && rawTarget >= 60 && rawTarget <= 240
+      ? Math.round(rawTarget)
+      : CURRICULUM_META.totalRequiredCredits;
+
+  const rawAdj = Number(src.completedAdjustment);
+  const completedAdjustment =
+    Number.isFinite(rawAdj) && rawAdj >= -100 && rawAdj <= 100
+      ? Math.round(rawAdj)
+      : 0;
+
+  let manualCompletedCredits = null;
+  if (
+    src.manualCompletedCredits !== null &&
+    src.manualCompletedCredits !== undefined &&
+    src.manualCompletedCredits !== ''
+  ) {
+    const rawManual = Number(src.manualCompletedCredits);
+    if (Number.isFinite(rawManual) && rawManual >= 0 && rawManual <= 240) {
+      manualCompletedCredits = Math.round(rawManual);
+    }
+  }
+
+  return {
+    targetCredits,
+    completedAdjustment,
+    manualCompletedCredits,
+  };
+}
+
 function createDefaultState() {
   return {
     schemaVersion: 1,
@@ -128,6 +161,7 @@ function createDefaultState() {
       targetCreditsPerTerm: 17,
       currentSemester: '',
     },
+    creditOverrides: normalizeCreditOverrides(null),
     courses: {},
     termSummaries: {},
     timetable: [],
@@ -409,6 +443,7 @@ function normalizeState(raw) {
       ...defaults.profile,
       ...profileSrc,
     },
+    creditOverrides: normalizeCreditOverrides(raw.creditOverrides),
     courses: normalizedCourses,
     termSummaries: isPlainObject(raw.termSummaries) ? raw.termSummaries : {},
     timetable: Array.isArray(raw.timetable) ? raw.timetable : [],
@@ -548,6 +583,11 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
     status = letter === 'F' ? 'failed' : 'completed';
   }
 
+  const manualOverride =
+    patch.manualOverride !== undefined
+      ? Boolean(patch.manualOverride)
+      : defaultManualOverride;
+
   let credits = base.credits;
   const hasExplicitCredits =
     patch.credits !== undefined &&
@@ -555,17 +595,15 @@ function normalizeCourseEntry(code, patch = {}, existing = null, defaultManualOv
     patch.credits !== '' &&
     Number.isFinite(Number(patch.credits));
   if (hasExplicitCredits) {
-    const parsedCredits = Math.max(0, Number(patch.credits));
-    // Never let a spurious 0 overwrite a known credit-bearing catalog course
-    credits = parsedCredits === 0 && catalog && catalog.credits > 0 ? catalog.credits : parsedCredits;
+    const parsedCredits = Math.max(0, Math.min(15, Math.round(Number(patch.credits))));
+    // Never let a spurious auto-sync 0 overwrite a known credit-bearing catalog course,
+    // but allow intentional user manual edits (manualOverride === true).
+    credits = parsedCredits === 0 && !manualOverride && catalog && catalog.credits > 0 ? catalog.credits : parsedCredits;
+  } else if (base.manualOverride && Number.isFinite(Number(base.credits))) {
+    credits = Math.max(0, Math.min(15, Math.round(Number(base.credits))));
   } else if (catalog) {
     credits = catalog.credits;
   }
-
-  const manualOverride =
-    patch.manualOverride !== undefined
-      ? Boolean(patch.manualOverride)
-      : defaultManualOverride;
 
   let name =
     typeof patch.name === 'string' && patch.name.trim()
@@ -1227,11 +1265,14 @@ function createAcademicStore(filePath) {
       if (!entry || !entry.code) continue;
       const code = normalizeCode(entry.code);
       const catalog = getCourseByCode(code);
-      const credits = catalog
-        ? catalog.credits
-        : Number.isFinite(Number(entry.credits))
-          ? Math.max(0, Number(entry.credits))
-          : 0;
+      const credits =
+        entry.manualOverride && Number.isFinite(Number(entry.credits))
+          ? Math.max(0, Math.min(15, Math.round(Number(entry.credits))))
+          : catalog
+            ? catalog.credits
+            : Number.isFinite(Number(entry.credits))
+              ? Math.max(0, Number(entry.credits))
+              : 0;
       const status = entry.status;
 
       if (status === 'completed') {
@@ -1379,7 +1420,8 @@ function createAcademicStore(filePath) {
     const freeRawCompleted = freeDirectCompleted + overflowCredits;
     const freeCounted = Math.min(freeRawCompleted, reqFree);
 
-    const totalRequired = CURRICULUM_META.totalRequiredCredits; // 132
+    const creditOverrides = normalizeCreditOverrides(state.creditOverrides);
+    const totalRequired = creditOverrides.targetCredits;
     const calculatedCompletedCredits =
       compulsoryCompleted + groupACounted + groupBCounted + groupCCounted + freeCounted;
     const officialCredits =
@@ -1390,7 +1432,11 @@ function createAcademicStore(filePath) {
       Number(state.profile.completedCredits) > 0
         ? Math.round(Number(state.profile.completedCredits))
         : null;
-    const completedCredits = officialCredits !== null ? officialCredits : calculatedCompletedCredits;
+    const autoCompletedCredits = officialCredits !== null ? officialCredits : calculatedCompletedCredits;
+    const completedCredits =
+      creditOverrides.manualCompletedCredits !== null
+        ? creditOverrides.manualCompletedCredits
+        : Math.max(0, autoCompletedCredits + creditOverrides.completedAdjustment);
     const remainingCredits = Math.max(0, totalRequired - completedCredits);
 
     const gpa10 =
@@ -1443,8 +1489,10 @@ function createAcademicStore(filePath) {
 
     return {
       completedCredits,
+      autoCompletedCredits,
       calculatedCompletedCredits,
       officialCompletedCredits: officialCredits,
+      creditOverrides,
       inProgressCredits,
       remainingCredits,
       totalRequired,
@@ -1657,11 +1705,26 @@ function createAcademicStore(filePath) {
     return clone(state);
   }
 
+  function updateCreditOverrides(patch = {}) {
+    const state = loadState();
+    if (patch && patch.reset) {
+      state.creditOverrides = normalizeCreditOverrides(null);
+    } else {
+      state.creditOverrides = normalizeCreditOverrides({
+        ...(state.creditOverrides || {}),
+        ...(isPlainObject(patch) ? patch : {}),
+      });
+    }
+    writeState(state);
+    return clone(state);
+  }
+
   return {
     filePath: dbPath,
     getState,
     mergeSyncedData,
     updateCourseStatus,
+    updateCreditOverrides,
     resetSyncedAcademicData,
     saveCourseSummary,
     saveRoadmap,
