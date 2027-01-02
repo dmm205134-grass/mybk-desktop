@@ -139,10 +139,23 @@ window.buildRoadmapSCurveSvgPath = function buildRoadmapSCurveSvgPath(x1, y1, x2
   return `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`;
 };
 
-window.traceRoadmapDependencyChain = function traceRoadmapDependencyChain(originCode, graph = {}) {
+window.buildMindmapBezierSvgPath = function buildMindmapBezierSvgPath(x1, y1, x2, y2) {
+  const sx = Math.round(Number(x1) || 0);
+  const sy = Math.round(Number(y1) || 0);
+  const ex = Math.round(Number(x2) || 0);
+  const ey = Math.round(Number(y2) || 0);
+  const dx = Math.max(42, Math.round(Math.abs(ex - sx) * 0.48));
+  const c1x = sx + (ex >= sx ? dx : -dx);
+  const c2x = ex - (ex >= sx ? dx : -dx);
+  return `M ${sx} ${sy} C ${c1x} ${sy}, ${c2x} ${ey}, ${ex} ${ey}`;
+};
+
+window.traceRoadmapDependencyChain = function traceRoadmapDependencyChain(originCode, graph = {}, options = {}) {
   const start = String(originCode || '').trim().toUpperCase();
   const prereqsByCode = graph.prereqsByCode || {};
   const dependentsByCode = graph.dependentsByCode || {};
+  const includeKN = Boolean(options && options.includeKN);
+  const allowedTypes = includeKN ? new Set(['TQ', 'SHT', 'KN']) : new Set(['TQ', 'SHT']);
   const relatedCodes = new Set();
   const edges = [];
   const seenEdge = new Set();
@@ -157,17 +170,18 @@ window.traceRoadmapDependencyChain = function traceRoadmapDependencyChain(origin
     edges.push({ from, to, type });
   };
 
-  // Upstream walk (TQ / SHT prerequisites)
+  // Upstream walk (prerequisites)
   const upQueue = [start];
   const upVisited = new Set([start]);
   while (upQueue.length > 0) {
     const cur = upQueue.shift();
     const reqs = Array.isArray(prereqsByCode[cur]) ? prereqsByCode[cur] : [];
     for (const p of reqs) {
-      if (!p || !p.code || (p.type !== 'TQ' && p.type !== 'SHT')) continue;
+      if (!p || !p.code || !allowedTypes.has(String(p.type || '').toUpperCase())) continue;
       const pCode = String(p.code).trim().toUpperCase();
+      const pType = String(p.type).toUpperCase();
       relatedCodes.add(pCode);
-      pushEdge(pCode, cur, p.type);
+      pushEdge(pCode, cur, pType);
       if (!upVisited.has(pCode)) {
         upVisited.add(pCode);
         upQueue.push(pCode);
@@ -175,17 +189,18 @@ window.traceRoadmapDependencyChain = function traceRoadmapDependencyChain(origin
     }
   }
 
-  // Downstream walk (TQ / SHT dependents)
+  // Downstream walk (dependents)
   const downQueue = [start];
   const downVisited = new Set([start]);
   while (downQueue.length > 0) {
     const cur = downQueue.shift();
     const deps = Array.isArray(dependentsByCode[cur]) ? dependentsByCode[cur] : [];
     for (const d of deps) {
-      if (!d || !d.code || (d.type !== 'TQ' && d.type !== 'SHT')) continue;
+      if (!d || !d.code || !allowedTypes.has(String(d.type || '').toUpperCase())) continue;
       const dCode = String(d.code).trim().toUpperCase();
+      const dType = String(d.type).toUpperCase();
       relatedCodes.add(dCode);
-      pushEdge(cur, dCode, d.type);
+      pushEdge(cur, dCode, dType);
       if (!downVisited.has(dCode)) {
         downVisited.add(dCode);
         downQueue.push(dCode);
@@ -207,6 +222,8 @@ window.buildRoadmapPathModel = function buildRoadmapPathModel({
 } = {}) {
   const catalogCourses = Array.isArray(curriculum.courses) ? curriculum.courses : [];
   const stateCourses = (state && state.courses && typeof state.courses === 'object') ? state.courses : {};
+  const lmsCourses = (state && Array.isArray(state.lmsCourses)) ? state.lmsCourses : [];
+  const timetable = (state && Array.isArray(state.timetable)) ? state.timetable : [];
   const customCourses =
     state && state.customRoadmapRules && Array.isArray(state.customRoadmapRules.customCourses)
       ? state.customRoadmapRules.customCourses
@@ -217,7 +234,7 @@ window.buildRoadmapPathModel = function buildRoadmapPathModel({
     const c = String(code || '').trim().toUpperCase();
     if (!c) return true;
     if (cat === 'non_credit') return true;
-    if (/^(PE|MI)\d/i.test(c)) return true;
+    if (/^(PE|MI|SA|SK)\d/i.test(c)) return true;
     if (Number(credits) <= 0) return true;
     return false;
   };
@@ -279,6 +296,37 @@ window.buildRoadmapPathModel = function buildRoadmapPathModel({
     });
   }
 
+  // Also include active LMS/Timetable credit-bearing courses not yet in courseMap
+  const activeHintMap = new Map();
+  for (const lc of lmsCourses) {
+    const code = String((lc && (lc.courseCode || lc.code)) || '').trim().toUpperCase();
+    if (!code || !/^[A-Z]{2}\d{4}$/.test(code)) continue;
+    if (!activeHintMap.has(code)) activeHintMap.set(code, { name: (lc && lc.name) || code, source: 'lms' });
+  }
+  for (const tt of timetable) {
+    const code = String((tt && (tt.courseCode || tt.code)) || '').trim().toUpperCase();
+    if (!code || !/^[A-Z]{2}\d{4}$/.test(code)) continue;
+    if (!activeHintMap.has(code)) activeHintMap.set(code, { name: (tt && (tt.courseName || tt.name)) || code, source: 'timetable' });
+  }
+  for (const [code, hint] of activeHintMap.entries()) {
+    if (courseMap.has(code)) continue;
+    const sc = stateCourses[code];
+    const credits = Number(sc && sc.credits) > 0 ? Number(sc.credits) : 3;
+    if (isExcludedNonCredit(code, sc && sc.category, credits)) continue;
+    courseMap.set(code, {
+      code,
+      name: (sc && sc.name) || hint.name || code,
+      nameEn: '',
+      credits,
+      semester: 'ELECTIVE',
+      category: 'elective',
+      electiveGroup: 'FREE',
+      color: '#34d399',
+      prerequisites: [],
+      isCustom: true,
+    });
+  }
+
   const completedSet = new Set();
   const inProgressSet = new Set();
   const failedSet = new Set();
@@ -289,6 +337,16 @@ window.buildRoadmapPathModel = function buildRoadmapPathModel({
     if (sc.status === 'completed') completedSet.add(code);
     else if (sc.status === 'in_progress') inProgressSet.add(code);
     else if (sc.status === 'failed') failedSet.add(code);
+  }
+
+  // Reconcile active LMS & Timetable courses as in_progress unless already completed, failed, or manually overridden
+  for (const code of activeHintMap.keys()) {
+    if (completedSet.has(code) || failedSet.has(code)) continue;
+    const sc = stateCourses[code];
+    if (sc && sc.manualOverride && sc.status && sc.status !== 'in_progress') continue;
+    if (courseMap.has(code)) {
+      inProgressSet.add(code);
+    }
   }
 
   const prereqsByCode = {};
@@ -468,24 +526,230 @@ window.buildRoadmapPathModel = function buildRoadmapPathModel({
     };
   });
 
+  // Capped CTĐT credit reconciliation matching academic-store.js
   const totalRequiredCredits = (curriculum.meta && Number(curriculum.meta.totalRequiredCredits)) || 132;
-  const totalCompletedCredits = Object.values(nodesByCode)
+  const allNodes = Object.values(nodesByCode);
+  const countedCompletedCourses = allNodes
     .filter((n) => n.nodeState === 'completed')
-    .reduce((s, n) => s + (n.credits || 0), 0);
-  const totalInProgressCredits = Object.values(nodesByCode)
+    .sort((a, b) => a.code.localeCompare(b.code));
+  const countedInProgressCourses = allNodes
     .filter((n) => n.nodeState === 'in_progress')
+    .sort((a, b) => a.code.localeCompare(b.code));
+
+  const compulsoryDone = countedCompletedCourses
+    .filter((n) => n.category === 'compulsory')
     .reduce((s, n) => s + (n.credits || 0), 0);
+  const elecByKey = new Map(electiveBranches.map((b) => [b.key, b]));
+  const rawB = (elecByKey.get('B') && elecByKey.get('B').completedCredits) || 0;
+  const rawC = (elecByKey.get('C') && elecByKey.get('C').completedCredits) || 0;
+  const rawA = (elecByKey.get('A') && elecByKey.get('A').completedCredits) || 0;
+  const rawFree = (elecByKey.get('FREE') && elecByKey.get('FREE').completedCredits) || 0;
+  const reqB = (elecByKey.get('B') && elecByKey.get('B').requiredCredits) || 3;
+  const reqC = (elecByKey.get('C') && elecByKey.get('C').requiredCredits) || 3;
+  const reqA = (elecByKey.get('A') && elecByKey.get('A').requiredCredits) || 9;
+  const reqFree = (elecByKey.get('FREE') && elecByKey.get('FREE').requiredCredits) || 9;
+
+  const countedB = Math.min(reqB, rawB);
+  const countedC = Math.min(reqC, rawC);
+  const countedA = Math.min(reqA, rawA);
+  const overflowToFree = Math.max(0, rawB - reqB) + Math.max(0, rawC - reqC) + Math.max(0, rawA - reqA);
+  const countedFree = Math.min(reqFree, rawFree + overflowToFree);
+
+  const rawCompletedCredits = countedCompletedCourses.reduce((s, n) => s + (n.credits || 0), 0);
+  const totalCompletedCredits = compulsoryDone + countedB + countedC + countedA + countedFree;
+  const totalInProgressCredits = countedInProgressCourses.reduce((s, n) => s + (n.credits || 0), 0);
 
   return {
     totalRequiredCredits,
     totalCompletedCredits,
+    rawCompletedCredits,
     totalInProgressCredits,
+    countedCompletedCourses,
+    countedInProgressCourses,
     overallPercent: Math.min(100, Math.round((totalCompletedCredits / totalRequiredCredits) * 100)),
     currentUnitId,
     units,
     electiveBranches,
     nodesByCode,
     graph: { prereqsByCode, dependentsByCode },
+  };
+};
+
+window.buildRoadmapMindmapModel = function buildRoadmapMindmapModel({
+  curriculum = {},
+  state = {},
+  courseMaterials = {},
+} = {}) {
+  const base = window.buildRoadmapPathModel({ curriculum, state, courseMaterials });
+  const nodesByCode = base.nodesByCode || {};
+  const prereqsByCode = (base.graph && base.graph.prereqsByCode) || {};
+
+  const DOMAIN_BRANCHES = [
+    { id: 'foundation', label: 'Toán · Lý · Hóa · Anh văn', icon: '📐', color: '#38bdf8' },
+    { id: 'core_ee', label: 'Nền tảng Điện – Điện tử', icon: '⚡', color: '#818cf8' },
+    { id: 'digital_ic', label: 'Số · Vi xử lý · Vi mạch (IC)', icon: '💻', color: '#c084fc' },
+    { id: 'capstone', label: 'Đồ án & Thực tập TKVM', icon: '🏆', color: '#f472b6' },
+    { id: 'electives', label: 'Tự chọn chuyên ngành & Mở rộng', icon: '🌿', color: '#34d399' },
+    { id: 'politics', label: 'Chính trị & Pháp luật', icon: '🏛️', color: '#fbbf24' },
+  ];
+
+  const DIGITAL_IC_CODES = new Set(['EE1009', 'EE2081', 'EE2039', 'EE3201', 'EE3203', 'EE3117', 'EE3207']);
+  const CAPSTONE_CODES = new Set(['EE3211', 'EE3209', 'EE4345', 'EE4349']);
+
+  const classifyBranch = (node) => {
+    const code = node.code;
+    if (CAPSTONE_CODES.has(code)) return 'capstone';
+    if (node.category !== 'compulsory') return 'electives';
+    if (/^SP\d/i.test(code)) return 'politics';
+    if (/^(MT|PH|CH|LA)\d/i.test(code)) return 'foundation';
+    if (DIGITAL_IC_CODES.has(code)) return 'digital_ic';
+    return 'core_ee';
+  };
+
+  // Compute topological prerequisite depth across in-graph TQ/SHT/KN edges (cycle-safe)
+  const depthMemo = new Map();
+  const computeDepth = (code, visiting = new Set()) => {
+    if (depthMemo.has(code)) return depthMemo.get(code);
+    if (visiting.has(code)) return 0;
+    visiting.add(code);
+    const reqs = Array.isArray(prereqsByCode[code]) ? prereqsByCode[code] : [];
+    let best = 0;
+    for (const r of reqs) {
+      if (!r || !r.code || !nodesByCode[r.code]) continue;
+      const parentDepth = computeDepth(r.code, visiting);
+      if (parentDepth + 1 > best) best = parentDepth + 1;
+    }
+    visiting.delete(code);
+    depthMemo.set(code, best);
+    return best;
+  };
+
+  for (const code of Object.keys(nodesByCode)) {
+    computeDepth(code);
+  }
+
+  const NODE_W = 196;
+  const NODE_H = 78;
+  const COL_GAP = 74;
+  const ROW_GAP = 20;
+  const LANE_PAD_X = 28;
+  const LANE_HEAD_H = 44;
+  const LANE_PAD_B = 24;
+  const LANE_GAP_Y = 26;
+  const START_X = 36;
+  let curY = 28;
+
+  const lanes = [];
+  const positionedNodes = {};
+  let maxCanvasX = 1120;
+
+  for (const br of DOMAIN_BRANCHES) {
+    const brNodes = Object.values(nodesByCode).filter((n) => classifyBranch(n) === br.id);
+    if (brNodes.length === 0) continue;
+
+    // Group by topological depth column inside the branch
+    const colMap = new Map();
+    for (const n of brNodes) {
+      let col = depthMemo.get(n.code) || 0;
+      // Keep free electives / Group B / C from piling all on column 0 by spreading slightly
+      if (br.id === 'electives' && col === 0) {
+        if (n.electiveGroup === 'B') col = 0;
+        else if (n.electiveGroup === 'C') col = 1;
+        else if (n.electiveGroup === 'A') col = 2;
+        else col = 3;
+      }
+      if (!colMap.has(col)) colMap.set(col, []);
+      colMap.get(col).push(n);
+    }
+
+    const sortedCols = Array.from(colMap.keys()).sort((a, b) => a - b);
+    // Compact column indices cleanly while preserving left->right depth ordering
+    const maxRowsInLane = Math.max(1, ...sortedCols.map((c) => colMap.get(c).length));
+    const laneHeight = LANE_HEAD_H + maxRowsInLane * NODE_H + Math.max(0, maxRowsInLane - 1) * ROW_GAP + LANE_PAD_B;
+
+    const laneNodes = [];
+    for (let ci = 0; ci < sortedCols.length; ci += 1) {
+      const colKey = sortedCols[ci];
+      const list = colMap.get(colKey).sort((a, b) => a.code.localeCompare(b.code));
+      // Use true topological column so cross-lane arrows flow left->right cleanly
+      const visualCol = Math.max(ci, colKey);
+      const colX = START_X + LANE_PAD_X + visualCol * (NODE_W + COL_GAP);
+      for (let ri = 0; ri < list.length; ri += 1) {
+        const node = list[ri];
+        const y = curY + LANE_HEAD_H + ri * (NODE_H + ROW_GAP);
+        const placed = {
+          ...node,
+          branchId: br.id,
+          depthCol: colKey,
+          x: colX,
+          y,
+          width: NODE_W,
+          height: NODE_H,
+          cx: colX + NODE_W / 2,
+          cy: y + NODE_H / 2,
+        };
+        positionedNodes[node.code] = placed;
+        laneNodes.push(placed);
+        if (colX + NODE_W + 70 > maxCanvasX) {
+          maxCanvasX = colX + NODE_W + 70;
+        }
+      }
+    }
+
+    const doneTc = brNodes.filter((n) => n.nodeState === 'completed').reduce((s, n) => s + (n.credits || 0), 0);
+    const totalTc = brNodes.reduce((s, n) => s + (n.credits || 0), 0);
+    lanes.push({
+      ...br,
+      x: START_X,
+      y: curY,
+      height: laneHeight,
+      completedCredits: doneTc,
+      totalCredits: totalTc,
+      nodeCount: brNodes.length,
+      nodes: laneNodes,
+    });
+    curY += laneHeight + LANE_GAP_Y;
+  }
+
+  for (const lane of lanes) {
+    lane.width = maxCanvasX - START_X * 2;
+  }
+
+  // Build all directed edges (TQ, SHT, KN) between placed nodes
+  const edges = [];
+  const seenEdge = new Set();
+  for (const toNode of Object.values(positionedNodes)) {
+    const reqs = Array.isArray(prereqsByCode[toNode.code]) ? prereqsByCode[toNode.code] : [];
+    for (const r of reqs) {
+      if (!r || !r.code) continue;
+      const fromNode = positionedNodes[r.code];
+      if (!fromNode) continue;
+      const type = String(r.type || 'TQ').toUpperCase();
+      const key = `${fromNode.code}->${toNode.code}:${type}`;
+      if (seenEdge.has(key)) continue;
+      seenEdge.add(key);
+
+      const x1 = fromNode.x + fromNode.width;
+      const y1 = fromNode.cy;
+      const x2 = toNode.x;
+      const y2 = toNode.cy;
+      edges.push({
+        from: fromNode.code,
+        to: toNode.code,
+        type,
+        satisfied: fromNode.nodeState === 'completed' || (type === 'SHT' && fromNode.nodeState === 'in_progress'),
+        d: window.buildMindmapBezierSvgPath(x1, y1, x2, y2),
+      });
+    }
+  }
+
+  return {
+    ...base,
+    canvasWidth: maxCanvasX,
+    canvasHeight: Math.max(540, curY + 28),
+    lanes,
+    mindmapNodes: positionedNodes,
+    edges,
   };
 };
 
@@ -529,12 +793,26 @@ window.createStudyPlanner = function createStudyPlanner({
 
   const ui = {
     activeTab: 'overview',
+    prevTab: 'overview',
+    tabDirection: 'right',
     data: null,
     overviewPanel: '', // '' | 'timetable' | 'exams' | 'insights' | 'manual'
-    roadmapView: 'map', // 'map' (Duolingo/Coddy 132-TC Path) | 'board' (Drag-Drop Semesters)
+    roadmapView: 'map', // 'map' (Mindmap TQ/SHT/KN Pan & Zoom) | 'board' (Drag-Drop + Side-by-Side CTĐT)
     roadmapStatusFilter: 'all', // 'all' | 'completed' | 'in_progress' | 'unlocked' | 'locked' | 'failed'
     roadmapCollapsedUnits: {},
     selectedRoadmapCourse: '',
+    showCreditAudit: false,
+    boardCompareCtdt: true,
+    mindmap: {
+      zoom: 0.85,
+      panX: 16,
+      panY: 16,
+      showTQ: true,
+      showSHT: true,
+      showKN: true,
+      search: '',
+      initialized: false,
+    },
     roadmapDrawer: '', // '' | 'settings' | 'dock'
     deadlineFilter: 'upcoming', // 'upcoming' | 'past'
     timetableView: 'calendar', // 'calendar' | 'list'
@@ -561,9 +839,11 @@ window.createStudyPlanner = function createStudyPlanner({
       courses: {},
       selectedCode: '',
       search: '',
+      viewMode: 'category', // 'category' (AI 5 categories) | 'chapter' (LMS sections)
       expanded: {},
       busyScan: false,
       busyAi: false,
+      scanProgress: null,
     },
     busy: false,
   };
@@ -1240,20 +1520,48 @@ window.createStudyPlanner = function createStudyPlanner({
     }
   }
 
+  const PLANNER_TAB_ORDER = ['overview', 'coursehub', 'roadmap', 'dkmh', 'reminders'];
+
+  function updateTabIndicator() {
+    if (!dom.tabBar) return;
+    const indicator = document.getElementById('planner-tab-indicator');
+    const activeBtn = dom.tabBar.querySelector('.planner-tab-btn.active');
+    if (!indicator || !activeBtn) return;
+    const left = activeBtn.offsetLeft;
+    const width = activeBtn.offsetWidth;
+    if (width > 0) {
+      indicator.style.width = `${width}px`;
+      indicator.style.transform = `translate3d(${left}px, 0, 0)`;
+      indicator.style.opacity = '1';
+    }
+  }
+
   function renderTabs() {
     if (!dom.tabBar) return;
     for (const btn of dom.tabBar.querySelectorAll('.planner-tab-btn')) {
       btn.classList.toggle('active', btn.dataset.tab === ui.activeTab);
     }
+    requestAnimationFrame(updateTabIndicator);
+  }
+
+  function setActiveTab(nextTab) {
+    if (!PLANNER_TAB_ORDER.includes(nextTab)) return;
+    const oldIdx = PLANNER_TAB_ORDER.indexOf(ui.activeTab);
+    const newIdx = PLANNER_TAB_ORDER.indexOf(nextTab);
+    if (oldIdx !== -1 && newIdx !== -1 && oldIdx !== newIdx) {
+      ui.tabDirection = newIdx > oldIdx ? 'right' : 'left';
+    }
+    ui.prevTab = ui.activeTab;
+    ui.activeTab = nextTab;
   }
 
   function render() {
     renderTabs();
     syncMenuStateFromData();
     if (!dom.content || !ui.data) return;
-    dom.content.classList.remove('tab-enter');
+    dom.content.classList.remove('tab-enter', 'tab-slide-left', 'tab-slide-right');
     void dom.content.offsetWidth;
-    dom.content.classList.add('tab-enter');
+    dom.content.classList.add('tab-enter', ui.tabDirection === 'left' ? 'tab-slide-left' : 'tab-slide-right');
     if (ui.activeTab === 'coursehub') renderCourseHub();
     else if (ui.activeTab === 'roadmap') renderRoadmap();
     else if (ui.activeTab === 'dkmh') renderDkmh();
@@ -1265,16 +1573,37 @@ window.createStudyPlanner = function createStudyPlanner({
   }
 
   const RESOURCE_TYPE_META = {
-    pdf: { icon: '📄', label: 'Tài liệu / PDF', cls: 'type-pdf' },
+    pdf: { icon: '📄', label: 'Tài liệu', cls: 'type-pdf' },
     assignment: { icon: '📝', label: 'Bài tập', cls: 'type-assignment' },
     quiz: { icon: '🎯', label: 'Quiz', cls: 'type-quiz' },
     link: { icon: '🔗', label: 'Liên kết', cls: 'type-link' },
     notice: { icon: '📢', label: 'Thông báo', cls: 'type-notice' },
   };
 
+  const CONTENT_CATEGORIES = [
+    { key: 'theory', icon: '📘', label: 'Lý thuyết chính & Slide', desc: 'Bài giảng, slide, đề cương, nội dung học chính' },
+    { key: 'exercises', icon: '📝', label: 'Bài tập, Lab & Quiz', desc: 'Bài tập về nhà, thí nghiệm/Lab, trắc nghiệm, đồ án' },
+    { key: 'reference', icon: '🎬', label: 'Tài liệu tham khảo & Video', desc: 'Tài liệu đọc thêm, video ghi hình, datasheet, link ngoài' },
+    { key: 'grades', icon: '📊', label: 'Điểm số & Thi cử', desc: 'Bảng điểm, đề thi mẫu, đáp án chấm, lịch thi' },
+    { key: 'notices', icon: '📢', label: 'Thông báo & Khảo sát', desc: 'Thông báo lớp học, diễn đàn, khảo sát, link nhóm' },
+  ];
+
+  function inferItemCategoryClient(it, sectionTitle = '') {
+    const raw = String((it && it.category) || '').toLowerCase();
+    if (CONTENT_CATEGORIES.some((c) => c.key === raw)) return raw;
+    const text = `${(it && it.title) || ''} ${sectionTitle || ''} ${(it && it.summary) || ''}`.toLowerCase();
+    if (/(điểm|diem|score|grade|đề thi|de thi|đáp án|midterm|final|lịch thi|rubric)/i.test(text)) return 'grades';
+    if ((it && (it.type === 'assignment' || it.type === 'quiz')) || /(bài tập|bai tap|assignment|homework|lab|thí nghiệm|quiz|đồ án|project)/i.test(text)) return 'exercises';
+    if ((it && it.type === 'notice') || /(thông báo|announcement|forum|diễn đàn|khảo sát|survey|zalo|meet|zoom)/i.test(text)) return 'notices';
+    if (/(tham khảo|reference|video|youtube|record|datasheet|manual|github|drive\.google)/i.test(text)) return 'reference';
+    if ((it && it.type === 'pdf') || /(slide|bài giảng|lecture|chương|chapter|lý thuyết|giáo trình|syllabus)/i.test(text)) return 'theory';
+    return 'reference';
+  }
+
   async function triggerScanCurrentLmsCourse() {
     if (ui.courseHub.busyScan || typeof window.mybk.scanCurrentLmsCourse !== 'function') return null;
     ui.courseHub.busyScan = true;
+    ui.courseHub.scanProgress = { current: 0, total: 1, title: 'Đang kết nối trang BK-LMS...', status: 'scanning' };
     if (ui.activeTab === 'coursehub') renderCourseHub();
     try {
       const res = await window.mybk.scanCurrentLmsCourse();
@@ -1282,8 +1611,10 @@ window.createStudyPlanner = function createStudyPlanner({
         ui.courseHub.courses = res.courses || { ...ui.courseHub.courses, [res.course.courseCode]: res.course };
         ui.courseHub.selectedCode = res.course.courseCode;
         ui.courseHub.expanded = {};
+        const aiTag = res.usedAi ? ' · AI đã phân loại nội dung' : ' · Đã phân loại thông minh';
+        const readTag = res.inspectedCount > 0 ? ` (đọc sâu ${res.inspectedCount} tệp)` : '';
         showToast(
-          `Đã quét ${res.course.courseCode}: ${res.course.chapters.length} chương / mục tài liệu!`,
+          `Đã quét ${res.course.courseCode}${readTag}${aiTag}!`,
           'success'
         );
         return res;
@@ -1292,6 +1623,7 @@ window.createStudyPlanner = function createStudyPlanner({
       return res;
     } finally {
       ui.courseHub.busyScan = false;
+      ui.courseHub.scanProgress = null;
       if (ui.activeTab === 'coursehub') renderCourseHub();
     }
   }
@@ -1308,6 +1640,23 @@ window.createStudyPlanner = function createStudyPlanner({
     }
     const activeCourse = chState.selectedCode ? coursesMap[chState.selectedCode] : null;
     const query = String(chState.search || '').trim().toLowerCase();
+    const viewMode = chState.viewMode === 'chapter' ? 'chapter' : 'category';
+
+    const progressBannerHtml = chState.scanProgress ? (() => {
+      const p = chState.scanProgress;
+      const pct = p.total > 0 ? Math.min(100, Math.round((p.current / p.total) * 100)) : 20;
+      const label = p.status === 'ai'
+        ? '✨ AI đang đọc tóm tắt & phân loại từng tệp vào 5 thể loại...'
+        : (p.total > 1 ? `📖 Đang đọc tệp ${p.current}/${p.total}: ${p.title || ''}` : (p.title || 'Đang quét học liệu BK-LMS...'));
+      return `
+        <div class="coursehub-progress-banner" id="coursehub-scan-progress">
+          <div class="ch-prog-top">
+            <span>${esc(label)}</span>
+            <strong>${pct}%</strong>
+          </div>
+          <div class="stat-bar"><span style="width:${Math.max(8, pct)}%"></span></div>
+        </div>`;
+    })() : '';
 
     const coursePillsHtml = courseList
       .map((c) => {
@@ -1317,99 +1666,181 @@ window.createStudyPlanner = function createStudyPlanner({
           <button type="button" class="coursehub-course-pill${isSel ? ' active' : ''}" data-ch-code="${esc(c.courseCode)}">
             <strong>${esc(c.courseCode)}</strong>
             <span>${esc(c.courseName)}</span>
-            <small>${(c.chapters || []).length} chương · ${totalItems} mục${c.organizedByAi ? ' · ✨ AI' : ''}</small>
+            <small>${totalItems} tệp${c.deepAnalyzed ? ' · 📖 Đã đọc sâu' : ''}${c.organizedByAi ? ' · ✨ AI' : ''}</small>
           </button>
         `;
       })
       .join('');
+
+    const renderFileRowHtml = (it, { showCategorySelect = true } = {}) => {
+      const meta = RESOURCE_TYPE_META[it.type] || RESOURCE_TYPE_META.link;
+      const safeUrl = it.url ? esc(it.url) : '';
+      const ft = it.detectedFileType && it.detectedFileType !== 'link' && it.detectedFileType !== 'html'
+        ? String(it.detectedFileType).toUpperCase()
+        : meta.label;
+      const curCat = inferItemCategoryClient(it, it._sectionTitle || '');
+      return `
+        <div class="coursehub-item-row">
+          <span class="coursehub-type-badge ${meta.cls}">${meta.icon} ${esc(ft)}</span>
+          <div class="coursehub-item-main">
+            <div class="ch-item-title-line">
+              ${safeUrl
+                ? `<button type="button" class="coursehub-item-link" data-open-url="${safeUrl}" title="Mở trực tiếp trên BK-LMS">${esc(it.title)}</button>`
+                : `<span class="coursehub-item-title">${esc(it.title)}</span>`}
+              ${it.chapterTag ? `<span class="ch-chapter-tag">${esc(it.chapterTag)}</span>` : ''}
+              ${it.inspected ? '<span class="ch-inspected-dot" title="Đã đọc nội dung thực tế bên trong tệp">✓ Đã đọc</span>' : ''}
+              ${it.deadline ? `<span class="coursehub-deadline-pill">⏰ ${esc(it.deadline)}</span>` : ''}
+            </div>
+            ${it.summary ? `<div class="ch-item-summary">${esc(it.summary)}</div>` : ''}
+          </div>
+          <div class="ch-item-right">
+            ${showCategorySelect ? `
+              <select class="split-select ch-cat-override-sel" data-item-url="${safeUrl}" data-item-title="${esc(it.title)}" title="Đổi thể loại cho tệp này" aria-label="Đổi thể loại tệp">
+                ${CONTENT_CATEGORIES.map((c) => `<option value="${c.key}" ${curCat === c.key ? 'selected' : ''}>${c.icon} ${c.label.split('&')[0].trim()}</option>`).join('')}
+              </select>` : ''}
+            ${safeUrl ? `<button type="button" class="ghost-btn small-btn coursehub-open-btn" data-open-url="${safeUrl}" title="Mở trên WebContentsView">Mở ↗</button>` : ''}
+          </div>
+        </div>
+      `;
+    };
 
     let bodyHtml = '';
     if (!activeCourse) {
       bodyHtml = `
         <div class="coursehub-empty-card">
           <div class="coursehub-empty-icon">📚</div>
-          <h3>Course Hub — Tổ chức tài liệu BK-LMS theo chương</h3>
+          <h3>Course Hub — Đọc sâu từng tệp &amp; Phân loại thông minh bằng AI</h3>
           <p class="muted">
-            Mở bất kỳ môn học nào trên cổng <strong>BK-LMS</strong> rồi bấm <strong>🔍 Quét &amp; Xếp theo chương</strong> (hoặc bấm nút <strong>📚 Quét chương</strong> trên thanh tiêu đề). Hệ thống chỉ đọc cấu trúc trang theo yêu cầu — không tải file hàng loạt.
+            Mở bất kỳ môn học nào trên cổng <strong>BK-LMS</strong> rồi bấm <strong>🔍 Quét &amp; Đọc từng tệp</strong>. Hệ thống sẽ đọc nội dung từng PDF/DOCX/Trang bài giảng và tự động gom thành 5 nhóm: <em>Lý thuyết chính</em>, <em>Bài tập &amp; Lab</em>, <em>Tham khảo &amp; Video</em>, <em>Điểm &amp; Thi cử</em>, <em>Thông báo</em>.
           </p>
           <div class="planner-btn-row" style="justify-content:center;margin-top:12px;">
             <button type="button" id="btn-ch-open-lms-portal" class="secondary-btn">🏛️ Mở cổng BK-LMS</button>
             <button type="button" id="btn-ch-scan-empty" class="primary-btn" ${chState.busyScan ? 'disabled' : ''}>
-              ${chState.busyScan ? '⏳ Đang quét...' : '🔍 Quét & Xếp theo chương'}
+              ${chState.busyScan ? '⏳ Đang quét & đọc tệp...' : '🔍 Quét & Đọc từng tệp'}
             </button>
           </div>
         </div>
       `;
     } else {
       const chapters = Array.isArray(activeCourse.chapters) ? activeCourse.chapters : [];
-      const filteredChapters = chapters
-        .map((ch) => {
-          const items = Array.isArray(ch.items) ? ch.items : [];
-          if (!query) return { ...ch, _items: items };
-          const chMatch = `${ch.title || ''} ${ch.summary || ''}`.toLowerCase().includes(query);
-          const matchedItems = items.filter((it) => {
-            const meta = RESOURCE_TYPE_META[it.type] || RESOURCE_TYPE_META.link;
-            return `${it.title || ''} ${it.type || ''} ${meta.label} ${it.deadline || ''}`.toLowerCase().includes(query);
-          });
-          if (!chMatch && matchedItems.length === 0) return null;
-          return { ...ch, _items: chMatch ? items : matchedItems };
-        })
-        .filter(Boolean);
+      const flatItems = [];
+      for (const ch of chapters) {
+        for (const it of (ch.items || [])) {
+          flatItems.push({ ...it, _sectionTitle: ch.title || '' });
+        }
+      }
 
-      const accordionHtml = filteredChapters.length === 0
-        ? '<div class="clean-empty">Không tìm thấy chương hoặc tài liệu phù hợp với từ khóa tìm kiếm.</div>'
-        : filteredChapters
-            .map((ch, idx) => {
-              const expKey = `${activeCourse.courseCode}:${ch.index}`;
-              const isOpen = query
-                ? true
-                : (Object.prototype.hasOwnProperty.call(chState.expanded, expKey)
-                    ? Boolean(chState.expanded[expKey])
-                    : idx < 2);
-              const itemsHtml = (ch._items || []).length === 0
-                ? '<div class="coursehub-no-items muted">Chưa có tệp/hoạt động cụ thể trong chương này.</div>'
-                : ch._items
-                    .map((it) => {
-                      const meta = RESOURCE_TYPE_META[it.type] || RESOURCE_TYPE_META.link;
-                      const safeUrl = it.url ? esc(it.url) : '';
-                      return `
-                        <div class="coursehub-item-row">
-                          <span class="coursehub-type-badge ${meta.cls}">${meta.icon} ${meta.label}</span>
-                          <div class="coursehub-item-main">
-                            ${safeUrl
-                              ? `<button type="button" class="coursehub-item-link" data-open-url="${safeUrl}" title="Mở trực tiếp trên BK-LMS">${esc(it.title)}</button>`
-                              : `<span class="coursehub-item-title">${esc(it.title)}</span>`}
-                            ${it.deadline ? `<span class="coursehub-deadline-pill">⏰ ${esc(it.deadline)}</span>` : ''}
-                          </div>
-                          ${safeUrl ? `<button type="button" class="ghost-btn small-btn coursehub-open-btn" data-open-url="${safeUrl}" title="Mở trên WebContentsView">Mở ↗</button>` : ''}
+      let accordionHtml = '';
+      if (viewMode === 'category') {
+        const grouped = new Map(CONTENT_CATEGORIES.map((c) => [c.key, []]));
+        for (const it of flatItems) {
+          const cat = inferItemCategoryClient(it, it._sectionTitle);
+          if (query) {
+            const hay = `${it.title || ''} ${it.summary || ''} ${it.chapterTag || ''} ${it._sectionTitle || ''} ${it.deadline || ''}`.toLowerCase();
+            if (!hay.includes(query)) continue;
+          }
+          (grouped.get(cat) || grouped.get('reference')).push(it);
+        }
+
+        const sections = CONTENT_CATEGORIES.map((catDef, idx) => {
+          const list = grouped.get(catDef.key) || [];
+          if (query && list.length === 0) return '';
+          const expKey = `${activeCourse.courseCode}:cat:${catDef.key}`;
+          const isOpen = query
+            ? list.length > 0
+            : (Object.prototype.hasOwnProperty.call(chState.expanded, expKey)
+                ? Boolean(chState.expanded[expKey])
+                : (list.length > 0 && idx < 3));
+
+          return `
+            <article class="coursehub-chapter ch-cat-card cat-${catDef.key}${isOpen ? ' open' : ''}${list.length === 0 ? ' empty-cat' : ''}" data-category-key="${catDef.key}">
+              <div class="coursehub-chapter-head" data-toggle-chapter="${esc(expKey)}" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}">
+                <div class="coursehub-chapter-title-wrap">
+                  <span class="coursehub-chapter-num ch-cat-icon">${catDef.icon}</span>
+                  <div class="coursehub-chapter-meta">
+                    <strong>${esc(catDef.label)}</strong>
+                    <small>${esc(catDef.desc)}</small>
+                  </div>
+                </div>
+                <div class="coursehub-chapter-actions">
+                  <span class="planner-pill">${list.length} tệp</span>
+                  ${list.length > 0 ? `<button type="button" class="secondary-btn small-btn btn-ch-ask-ai-cat" data-ask-category="${catDef.key}" title="Hỏi AI Copilot về toàn bộ nhóm tài liệu này">✨ Hỏi AI</button>` : ''}
+                  <span class="coursehub-chevron" aria-hidden="true">▸</span>
+                </div>
+              </div>
+              <div class="ch-acc-collapse${isOpen ? ' open' : ''}">
+                <div class="ch-acc-collapse-inner">
+                  <div class="coursehub-chapter-body">
+                    ${list.length === 0
+                      ? '<div class="coursehub-no-items muted">Chưa có tệp nào trong thể loại này. Bạn có thể chuyển tệp từ nhóm khác bằng menu chọn bên phải mỗi mục.</div>'
+                      : list.map((it) => renderFileRowHtml(it, { showCategorySelect: true })).join('')}
+                  </div>
+                </div>
+              </div>
+            </article>
+          `;
+        }).filter(Boolean).join('');
+
+        accordionHtml = sections || '<div class="clean-empty">Không tìm thấy tài liệu nào khớp từ khóa.</div>';
+      } else {
+        const filteredChapters = chapters
+          .map((ch) => {
+            const items = Array.isArray(ch.items) ? ch.items : [];
+            if (!query) return { ...ch, _items: items };
+            const chMatch = `${ch.title || ''} ${ch.summary || ''}`.toLowerCase().includes(query);
+            const matchedItems = items.filter((it) => {
+              const meta = RESOURCE_TYPE_META[it.type] || RESOURCE_TYPE_META.link;
+              return `${it.title || ''} ${it.summary || ''} ${it.type || ''} ${meta.label} ${it.deadline || ''}`.toLowerCase().includes(query);
+            });
+            if (!chMatch && matchedItems.length === 0) return null;
+            return { ...ch, _items: chMatch ? items : matchedItems };
+          })
+          .filter(Boolean);
+
+        accordionHtml = filteredChapters.length === 0
+          ? '<div class="clean-empty">Không tìm thấy chương hoặc tài liệu phù hợp với từ khóa tìm kiếm.</div>'
+          : filteredChapters
+              .map((ch, idx) => {
+                const expKey = `${activeCourse.courseCode}:${ch.index}`;
+                const isOpen = query
+                  ? true
+                  : (Object.prototype.hasOwnProperty.call(chState.expanded, expKey)
+                      ? Boolean(chState.expanded[expKey])
+                      : idx < 2);
+                const itemsHtml = (ch._items || []).length === 0
+                  ? '<div class="coursehub-no-items muted">Chưa có tệp/hoạt động cụ thể trong mục này.</div>'
+                  : ch._items.map((it) => renderFileRowHtml({ ...it, _sectionTitle: ch.title }, { showCategorySelect: true })).join('');
+
+                return `
+                  <article class="coursehub-chapter${isOpen ? ' open' : ''}" data-chapter-idx="${ch.index}">
+                    <div class="coursehub-chapter-head" data-toggle-chapter="${esc(expKey)}" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}">
+                      <div class="coursehub-chapter-title-wrap">
+                        <span class="coursehub-chapter-num">Mục ${ch.index}</span>
+                        <div class="coursehub-chapter-meta">
+                          <strong>${esc(ch.title)}</strong>
+                          ${ch.summary ? `<small>${esc(ch.summary)}</small>` : ''}
                         </div>
-                      `;
-                    })
-                    .join('');
-
-              return `
-                <article class="coursehub-chapter${isOpen ? ' open' : ''}" data-chapter-idx="${ch.index}">
-                  <div class="coursehub-chapter-head" data-toggle-chapter="${esc(expKey)}" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}">
-                    <div class="coursehub-chapter-title-wrap">
-                      <span class="coursehub-chapter-num">Chương ${ch.index}</span>
-                      <div class="coursehub-chapter-meta">
-                        <strong>${esc(ch.title)}</strong>
-                        ${ch.summary ? `<small>${esc(ch.summary)}</small>` : ''}
+                      </div>
+                      <div class="coursehub-chapter-actions">
+                        <span class="planner-pill">${(ch._items || []).length} tệp</span>
+                        <button type="button" class="secondary-btn small-btn btn-ch-ask-ai" data-ask-chapter="${ch.index}" title="Mở AI Copilot để hỏi về chương này">✨ Hỏi AI</button>
+                        <span class="coursehub-chevron" aria-hidden="true">▸</span>
                       </div>
                     </div>
-                    <div class="coursehub-chapter-actions">
-                      <span class="planner-pill">${(ch._items || []).length} mục</span>
-                      <button type="button" class="secondary-btn small-btn btn-ch-ask-ai" data-ask-chapter="${ch.index}" title="Mở AI Copilot để hỏi về chương này">✨ Hỏi AI về chương này</button>
-                      <span class="coursehub-chevron" aria-hidden="true">${isOpen ? '▾' : '▸'}</span>
+                    <div class="ch-acc-collapse${isOpen ? ' open' : ''}">
+                      <div class="ch-acc-collapse-inner">
+                        <div class="coursehub-chapter-body">
+                          ${itemsHtml}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <div class="coursehub-chapter-body${isOpen ? '' : ' hidden'}">
-                    ${itemsHtml}
-                  </div>
-                </article>
-              `;
-            })
-            .join('');
+                  </article>
+                `;
+              })
+              .join('');
+      }
+
+      const inspectedTotal = flatItems.filter((it) => it.inspected).length;
 
       bodyHtml = `
         <div class="coursehub-active-card">
@@ -1417,21 +1848,30 @@ window.createStudyPlanner = function createStudyPlanner({
             <div>
               <h3>${esc(activeCourse.courseCode)} — ${esc(activeCourse.courseName)}</h3>
               <p class="muted" style="font-size:12px;margin-top:2px;">
-                ${chapters.length} chương · Cập nhật: ${activeCourse.updatedAt ? esc(new Date(activeCourse.updatedAt).toLocaleString('vi-VN', { hour12: false })) : '—'}
-                ${activeCourse.organizedByAi ? ' · ✨ Đã tối ưu bởi AI' : (activeCourse.isScattered ? ' · ⚠️ Tài liệu đang rời rạc — nên dùng AI sắp xếp' : '')}
+                ${flatItems.length} tệp · ${chapters.length} mục LMS${inspectedTotal > 0 ? ` · 📖 Đã đọc sâu ${inspectedTotal}/${flatItems.length} tệp` : ''}
+                · Cập nhật: ${activeCourse.updatedAt ? esc(new Date(activeCourse.updatedAt).toLocaleString('vi-VN', { hour12: false })) : '—'}
+                ${activeCourse.organizedByAi ? ' · ✨ AI phân loại' : ''}
               </p>
             </div>
             <div class="planner-btn-row">
-              <button type="button" id="btn-ch-ai-organize" class="primary-btn small-btn" ${chState.busyAi ? 'disabled' : ''}>
-                ${chState.busyAi ? '✨ AI đang xếp...' : '✨ AI tự động sắp xếp theo chương'}
+              <div class="segmented-pill-group" role="tablist" aria-label="Kiểu xem học liệu">
+                <button type="button" class="seg-btn ${viewMode === 'category' ? 'active' : ''}" data-ch-view="category">📂 5 Thể loại</button>
+                <button type="button" class="seg-btn ${viewMode === 'chapter' ? 'active' : ''}" data-ch-view="chapter">📑 Theo chương</button>
+              </div>
+              <button type="button" id="btn-ch-deep-classify" class="primary-btn small-btn" ${chState.busyAi ? 'disabled' : ''}>
+                ${chState.busyAi ? '📖 Đang đọc & phân loại...' : '✨ Đọc từng tệp & Phân loại AI'}
               </button>
-              ${activeCourse.courseUrl ? `<button type="button" id="btn-ch-open-lms" class="secondary-btn small-btn" data-open-url="${esc(activeCourse.courseUrl)}">↗ Mở trên BK-LMS</button>` : ''}
+              ${viewMode === 'chapter' ? `
+                <button type="button" id="btn-ch-ai-organize" class="secondary-btn small-btn" ${chState.busyAi ? 'disabled' : ''} title="Dùng AI gom lại các mục thành Chương 1, 2, 3...">
+                  📑 Xếp chương AI
+                </button>` : ''}
+              ${activeCourse.courseUrl ? `<button type="button" id="btn-ch-open-lms" class="secondary-btn small-btn" data-open-url="${esc(activeCourse.courseUrl)}">↗ BK-LMS</button>` : ''}
               <button type="button" id="btn-ch-delete" class="danger-ghost-btn small-btn" title="Xóa môn này khỏi Course Hub">🗑️</button>
             </div>
           </div>
 
           <div class="coursehub-search-row">
-            <input type="search" id="coursehub-search" class="planner-text-input" placeholder="Tìm nhanh tài liệu, bài tập, quiz, thông báo trong môn này..." value="${esc(chState.search)}" />
+            <input type="search" id="coursehub-search" class="planner-text-input" placeholder="Tìm nhanh slide, bài tập, đề thi, bảng điểm, tóm tắt AI..." value="${esc(chState.search)}" />
           </div>
 
           <div class="coursehub-accordion" id="coursehub-accordion">
@@ -1443,13 +1883,14 @@ window.createStudyPlanner = function createStudyPlanner({
 
     dom.content.innerHTML = `
       <div class="coursehub-layout">
+        ${progressBannerHtml}
         <div class="coursehub-top-bar">
           <div class="coursehub-course-strip" id="coursehub-course-strip">
             ${coursePillsHtml || '<span class="muted" style="font-size:12px;">Chưa có môn học nào được quét.</span>'}
           </div>
           <div class="planner-btn-row">
             <button type="button" id="btn-ch-scan" class="primary-btn small-btn" ${chState.busyScan ? 'disabled' : ''}>
-              ${chState.busyScan ? '⏳ Đang quét...' : '🔍 Quét & Xếp theo chương'}
+              ${chState.busyScan ? '⏳ Đang quét...' : '🔍 Quét & Đọc từng tệp'}
             </button>
           </div>
         </div>
@@ -1476,6 +1917,13 @@ window.createStudyPlanner = function createStudyPlanner({
       });
     });
 
+    dom.content.querySelectorAll('[data-ch-view]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        chState.viewMode = btn.dataset.chView === 'chapter' ? 'chapter' : 'category';
+        renderCourseHub();
+      });
+    });
+
     const searchInput = document.getElementById('coursehub-search');
     if (searchInput) {
       searchInput.addEventListener('input', () => {
@@ -1486,6 +1934,35 @@ window.createStudyPlanner = function createStudyPlanner({
         if (nextInp) {
           nextInp.focus();
           try { nextInp.setSelectionRange(caret, caret); } catch {}
+        }
+      });
+    }
+
+    const btnDeepClassify = document.getElementById('btn-ch-deep-classify');
+    if (btnDeepClassify && activeCourse) {
+      btnDeepClassify.addEventListener('click', async () => {
+        if (chState.busyAi || typeof window.mybk.deepClassifyCourseMaterials !== 'function') return;
+        chState.busyAi = true;
+        chState.scanProgress = { current: 0, total: 1, title: 'Đang mở đọc từng tệp trên BK-LMS...', status: 'reading' };
+        renderCourseHub();
+        try {
+          const res = await window.mybk.deepClassifyCourseMaterials(activeCourse.courseCode);
+          if (res && res.ok && res.course) {
+            chState.courses = res.courses || { ...chState.courses, [res.course.courseCode]: res.course };
+            chState.viewMode = 'category';
+            chState.expanded = {};
+            const modeMsg = res.usedAi ? 'AI Gemini đã phân loại' : 'Đã phân loại thông minh (offline)';
+            showToast(
+              `${modeMsg} ${res.totalItems || 0} tệp (đọc sâu ${res.inspectedCount || 0} tệp) cho ${res.course.courseCode}!`,
+              'success'
+            );
+          } else {
+            showToast((res && res.error) || 'Không thể đọc sâu & phân loại môn học.', 'error');
+          }
+        } finally {
+          chState.busyAi = false;
+          chState.scanProgress = null;
+          renderCourseHub();
         }
       });
     }
@@ -1529,6 +2006,25 @@ window.createStudyPlanner = function createStudyPlanner({
       });
     }
 
+    dom.content.querySelectorAll('.ch-cat-override-sel').forEach((sel) => {
+      sel.addEventListener('change', async (e) => {
+        e.stopPropagation();
+        if (!activeCourse || typeof window.mybk.updateCourseItemCategory !== 'function') return;
+        const res = await window.mybk.updateCourseItemCategory(activeCourse.courseCode, {
+          url: sel.dataset.itemUrl || '',
+          title: sel.dataset.itemTitle || '',
+          category: sel.value,
+        });
+        if (res && res.ok && res.courses) {
+          chState.courses = res.courses;
+          showToast(`Đã chuyển tệp sang "${sel.options[sel.selectedIndex].textContent}"`, 'success');
+          renderCourseHub();
+        } else {
+          showToast((res && res.error) || 'Không thể đổi thể loại tệp.', 'error');
+        }
+      });
+    });
+
     dom.content.querySelectorAll('[data-open-url]').forEach((elBtn) => {
       elBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -1541,13 +2037,21 @@ window.createStudyPlanner = function createStudyPlanner({
       });
     });
 
+    // Smooth CSS Grid Accordion toggle without full DOM nuke
     dom.content.querySelectorAll('[data-toggle-chapter]').forEach((head) => {
       const toggle = (e) => {
-        if (e.target && e.target.closest && e.target.closest('.btn-ch-ask-ai')) return;
+        if (e.target && e.target.closest && (e.target.closest('.btn-ch-ask-ai') || e.target.closest('.btn-ch-ask-ai-cat'))) return;
         const key = head.dataset.toggleChapter;
         const curExpanded = head.getAttribute('aria-expanded') === 'true';
-        chState.expanded[key] = !curExpanded;
-        renderCourseHub();
+        const nextOpen = !curExpanded;
+        chState.expanded[key] = nextOpen;
+        head.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+        const card = head.closest('.coursehub-chapter');
+        if (card) {
+          card.classList.toggle('open', nextOpen);
+          const collapse = card.querySelector('.ch-acc-collapse');
+          if (collapse) collapse.classList.toggle('open', nextOpen);
+        }
       };
       head.addEventListener('click', toggle);
       head.addEventListener('keydown', (e) => {
@@ -1555,6 +2059,37 @@ window.createStudyPlanner = function createStudyPlanner({
           e.preventDefault();
           toggle(e);
         }
+      });
+    });
+
+    dom.content.querySelectorAll('.btn-ch-ask-ai-cat[data-ask-category]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!activeCourse || typeof onAskCopilot !== 'function') return;
+        const catKey = btn.dataset.askCategory;
+        const catDef = CONTENT_CATEGORIES.find((c) => c.key === catKey);
+        if (!catDef) return;
+        const items = [];
+        for (const ch of activeCourse.chapters || []) {
+          for (const it of ch.items || []) {
+            if (inferItemCategoryClient(it, ch.title) === catKey) items.push(it);
+          }
+        }
+        const itemLines = items
+          .slice(0, 18)
+          .map((it) => `- ${it.title}${it.chapterTag ? ` [${it.chapterTag}]` : ''}${it.summary ? `: ${it.summary}` : ''}${it.deadline ? ` (Hạn: ${it.deadline})` : ''}`)
+          .join('\n');
+        onAskCopilot({
+          courseId: activeCourse.courseCode,
+          text:
+            `Hãy tóm tắt trọng tâm & gợi ý cách học hiệu quả cho nhóm **${catDef.label}** của môn **${activeCourse.courseCode} — ${activeCourse.courseName}**.\n` +
+            `Danh sách tệp trong nhóm:\n${itemLines}`,
+          action: 'chat',
+          context: {
+            pageTitle: `${activeCourse.courseCode} · ${catDef.label}`,
+            pageUrl: activeCourse.courseUrl || '',
+          },
+        });
       });
     });
 
@@ -2313,10 +2848,82 @@ window.createStudyPlanner = function createStudyPlanner({
     }
   }
 
-  // --- TAB 3: LỘ TRÌNH 132 TC (🗺️ BẢN ĐỒ DUOLINGO/CODDY & 📋 BẢNG KÉO-THẢ SONG SONG) ---
+  // --- TAB 3: LỘ TRÌNH 132 TC (🗺️ MINDMAP TIÊN QUYẾT TQ/SHT/KN & 📋 BẢNG KÉO-THẢ SONG SONG CTĐT) ---
+  function renderCreditAuditPanel(mapModel) {
+    if (!ui.showCreditAudit) return '';
+    const doneList = Array.isArray(mapModel.countedCompletedCourses) ? mapModel.countedCompletedCourses : [];
+    const progList = Array.isArray(mapModel.countedInProgressCourses) ? mapModel.countedInProgressCourses : [];
+    const rawTc = Number(mapModel.rawCompletedCredits) || mapModel.totalCompletedCredits;
+    const capNote = rawTc > mapModel.totalCompletedCredits
+      ? ` (tổng tất cả môn đạt: ${rawTc} TC · giới hạn tự chọn CTĐT: ${mapModel.totalCompletedCredits} TC)`
+      : '';
+
+    return `
+      <section class="roadmap-credit-audit-panel tab-slide-down" id="roadmap-credit-audit-panel" aria-label="Kiểm tra chi tiết tín chỉ">
+        <div class="rm-audit-head">
+          <div>
+            <h4>🔍 Chi tiết tín chỉ tính vào Lộ trình (${mapModel.totalCompletedCredits} / ${mapModel.totalRequiredCredits} TC)${esc(capNote)}</h4>
+            <p class="muted" style="font-size:12px;margin:2px 0 0;">Bấm vào nút trạng thái cạnh bất kỳ môn nào để chỉnh lại ngay nếu đồng bộ chưa khớp thực tế. (Các môn 0 TC / PE / MI / SA / SK đã tự loại trừ.)</p>
+          </div>
+          <button type="button" class="ghost-btn small-btn" id="btn-close-credit-audit">✕ Đóng</button>
+        </div>
+
+        <div class="rm-audit-cols">
+          <div class="rm-audit-col">
+            <div class="rm-audit-col-head">
+              <strong>✓ Đã hoàn thành (${doneList.length} môn · ${rawTc} TC)</strong>
+            </div>
+            ${doneList.length === 0
+              ? '<div class="muted" style="font-size:12px;padding:8px 0;">Chưa có môn nào ở trạng thái Đã đạt.</div>'
+              : `<div class="rm-audit-list">
+                  ${doneList.map((c) => `
+                    <div class="rm-audit-row">
+                      <div class="rm-audit-info">
+                        <span class="code-mono">${esc(c.code)}</span>
+                        <span class="rm-audit-name">${esc(c.name)}</span>
+                        <span class="rm-audit-tc">${c.credits} TC</span>
+                      </div>
+                      <select class="split-select rm-audit-status-sel" data-audit-code="${esc(c.code)}" aria-label="Đổi trạng thái ${esc(c.code)}">
+                        <option value="completed" selected>✓ Đã đạt</option>
+                        <option value="in_progress">⚡ Đang học</option>
+                        <option value="not_started">⏳ Chưa học</option>
+                        <option value="failed">↻ Học lại</option>
+                      </select>
+                    </div>`).join('')}
+                </div>`}
+          </div>
+
+          <div class="rm-audit-col">
+            <div class="rm-audit-col-head">
+              <strong>⚡ Đang học kỳ này (${progList.length} môn · ${mapModel.totalInProgressCredits} TC)</strong>
+            </div>
+            ${progList.length === 0
+              ? '<div class="muted" style="font-size:12px;padding:8px 0;">Chưa ghi nhận môn đang học (hãy đồng bộ BK-LMS hoặc TKB, hoặc tự cập nhật trạng thái).</div>'
+              : `<div class="rm-audit-list">
+                  ${progList.map((c) => `
+                    <div class="rm-audit-row">
+                      <div class="rm-audit-info">
+                        <span class="code-mono">${esc(c.code)}</span>
+                        <span class="rm-audit-name">${esc(c.name)}</span>
+                        <span class="rm-audit-tc">${c.credits} TC</span>
+                      </div>
+                      <select class="split-select rm-audit-status-sel" data-audit-code="${esc(c.code)}" aria-label="Đổi trạng thái ${esc(c.code)}">
+                        <option value="completed">✓ Đã đạt</option>
+                        <option value="in_progress" selected>⚡ Đang học</option>
+                        <option value="not_started">⏳ Chưa học</option>
+                        <option value="failed">↻ Học lại</option>
+                      </select>
+                    </div>`).join('')}
+                </div>`}
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
   function renderRoadmap() {
     const { state, curriculum } = ui.data;
-    const mapModel = window.buildRoadmapPathModel({
+    const mapModel = window.buildRoadmapMindmapModel({
       curriculum,
       state,
       courseMaterials: ui.courseHub.courses,
@@ -2324,23 +2931,24 @@ window.createStudyPlanner = function createStudyPlanner({
 
     const stickyHeaderHtml = `
       <div class="roadmap-sticky-header" id="roadmap-sticky-header">
-        <div class="roadmap-sticky-progress">
+        <button type="button" class="roadmap-sticky-progress rm-credit-audit-trigger${ui.showCreditAudit ? ' active' : ''}" id="btn-roadmap-credit-audit" title="Bấm để kiểm tra & chỉnh sửa chi tiết từng môn đang được tính tín chỉ">
           <div class="roadmap-sticky-tc-row">
             <strong>🎓 ${mapModel.totalCompletedCredits} / ${mapModel.totalRequiredCredits} TC</strong>
             <span class="roadmap-sticky-pct">${mapModel.overallPercent}% hoàn thành${mapModel.totalInProgressCredits > 0 ? ` · Đang học ${mapModel.totalInProgressCredits} TC` : ''}</span>
+            <span class="rm-audit-hint-pill">🔍 Kiểm tra TC</span>
           </div>
           <div class="stat-bar roadmap-sticky-bar">
             <span style="width:${mapModel.overallPercent}%"></span>
           </div>
-        </div>
+        </button>
 
         <div class="roadmap-sticky-controls">
           <div class="segmented-pill-group" role="tablist" aria-label="Chế độ xem lộ trình">
-            <button type="button" class="seg-btn ${ui.roadmapView === 'map' ? 'active' : ''}" id="btn-roadmap-view-map" data-rm-view="map">🗺️ Bản đồ</button>
-            <button type="button" class="seg-btn ${ui.roadmapView === 'board' ? 'active' : ''}" id="btn-roadmap-view-board" data-rm-view="board">📋 Bảng</button>
+            <button type="button" class="seg-btn ${ui.roadmapView === 'map' ? 'active' : ''}" id="btn-roadmap-view-map" data-rm-view="map">🗺️ Mindmap</button>
+            <button type="button" class="seg-btn ${ui.roadmapView === 'board' ? 'active' : ''}" id="btn-roadmap-view-board" data-rm-view="board">📋 Bảng kéo-thả</button>
           </div>
           ${ui.roadmapView === 'map' ? `
-            <button type="button" class="secondary-btn small-btn" id="btn-roadmap-jump-current" title="Cuộn tới học kỳ hiện tại">🎯 Tới học kỳ hiện tại (${esc(mapModel.currentUnitId)})</button>
+            <button type="button" class="secondary-btn small-btn" id="btn-roadmap-jump-current" title="Tập trung vào các môn đang học hoặc sắp mở khóa">🎯 Môn hiện tại</button>
             <select id="roadmap-status-filter" class="split-select" aria-label="Lọc trạng thái môn học">
               <option value="all" ${ui.roadmapStatusFilter === 'all' ? 'selected' : ''}>Tất cả trạng thái</option>
               <option value="completed" ${ui.roadmapStatusFilter === 'completed' ? 'selected' : ''}>✓ Đã đạt</option>
@@ -2352,20 +2960,51 @@ window.createStudyPlanner = function createStudyPlanner({
           ` : ''}
         </div>
       </div>
+      ${renderCreditAuditPanel(mapModel)}
     `;
 
     if (ui.roadmapView === 'map') {
       renderRoadmapPathView(stickyHeaderHtml, mapModel);
     } else {
-      renderRoadmapBoardView(stickyHeaderHtml);
+      renderRoadmapBoardView(stickyHeaderHtml, mapModel);
     }
   }
 
-  function bindRoadmapStickyHeaderEvents(mapModel) {
+  function bindRoadmapStickyHeaderEvents(mapModel, { onFocusActive = null } = {}) {
+    const btnAudit = document.getElementById('btn-roadmap-credit-audit');
+    if (btnAudit) {
+      btnAudit.addEventListener('click', () => {
+        ui.showCreditAudit = !ui.showCreditAudit;
+        renderRoadmap();
+      });
+    }
+    const btnCloseAudit = document.getElementById('btn-close-credit-audit');
+    if (btnCloseAudit) {
+      btnCloseAudit.addEventListener('click', () => {
+        ui.showCreditAudit = false;
+        renderRoadmap();
+      });
+    }
+    dom.content.querySelectorAll('.rm-audit-status-sel[data-audit-code]').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const code = sel.dataset.auditCode;
+        const nextStatus = sel.value;
+        const res = await window.mybk.plannerUpdateCourse(code, { status: nextStatus });
+        if (res && res.ok) {
+          ui.data = res.data;
+          showToast(`Đã cập nhật ${code} → ${sel.options[sel.selectedIndex].textContent}`, 'success');
+          renderRoadmap();
+        } else {
+          showToast((res && res.error) || 'Không thể cập nhật môn học.', 'error');
+        }
+      });
+    });
+
     dom.content.querySelectorAll('[data-rm-view]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextView = btn.dataset.rmView === 'board' ? 'board' : 'map';
         if (ui.roadmapView !== nextView) {
+          ui.tabDirection = nextView === 'board' ? 'right' : 'left';
           ui.roadmapView = nextView;
           renderRoadmap();
         }
@@ -2375,16 +3014,9 @@ window.createStudyPlanner = function createStudyPlanner({
     const btnJump = document.getElementById('btn-roadmap-jump-current');
     if (btnJump && mapModel) {
       btnJump.addEventListener('click', () => {
-        if (ui.roadmapCollapsedUnits[mapModel.currentUnitId]) {
-          delete ui.roadmapCollapsedUnits[mapModel.currentUnitId];
-          renderRoadmap();
+        if (typeof onFocusActive === 'function') {
+          onFocusActive();
         }
-        requestAnimationFrame(() => {
-          const targetUnit = document.getElementById(`roadmap-unit-${mapModel.currentUnitId}`);
-          if (targetUnit && typeof targetUnit.scrollIntoView === 'function') {
-            targetUnit.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-        });
       });
     }
 
@@ -2395,77 +3027,6 @@ window.createStudyPlanner = function createStudyPlanner({
         renderRoadmap();
       });
     }
-  }
-
-  function renderRoadmapNodeCard(n, { positioned = false, stageWidth = 560 } = {}) {
-    const isSelected = ui.selectedRoadmapCourse === n.code;
-    let iconHtml = '';
-    let stateBadgeHtml = '';
-    let ringHtml = '';
-
-    if (n.nodeState === 'completed') {
-      iconHtml = '<span class="rm-node-icon">✓</span>';
-      stateBadgeHtml = '<span class="rm-node-badge badge-completed">ĐÃ ĐẠT</span>';
-    } else if (n.nodeState === 'in_progress') {
-      ringHtml = `
-        <svg class="rm-progress-ring" viewBox="0 0 68 68" aria-hidden="true">
-          <circle class="ring-bg" cx="34" cy="34" r="30" />
-          <circle class="ring-fg" cx="34" cy="34" r="30" />
-        </svg>`;
-      iconHtml = '<span class="rm-node-icon">⚡</span>';
-      stateBadgeHtml = '<span class="rm-node-badge badge-in-progress">ĐANG HỌC</span>';
-    } else if (n.nodeState === 'failed') {
-      iconHtml = '<span class="rm-node-icon">↻</span>';
-      stateBadgeHtml = '<span class="rm-node-badge badge-failed">HỌC LẠI</span>';
-    } else if (n.nodeState === 'locked') {
-      iconHtml = '<span class="rm-node-icon">🔒</span>';
-      stateBadgeHtml = `<span class="rm-node-badge badge-locked">TQ: ${esc(n.blockedByTQ.join(', '))}</span>`;
-    } else {
-      iconHtml = '<span class="rm-node-icon">🔓</span>';
-      stateBadgeHtml = `<span class="rm-node-badge badge-unlocked">${n.credits} TC</span>`;
-    }
-
-    const tooltipParts = [`${n.code} — ${n.name} (${n.credits} TC)`];
-    if (n.nodeState === 'locked' && n.blockedByTQ.length > 0) {
-      tooltipParts.push(`🔒 Cần qua môn Tiên quyết (TQ): ${n.blockedByTQ.join(', ')}`);
-    }
-    if (n.shtReqs && n.shtReqs.length > 0) {
-      tooltipParts.push(`🔗 Song hành (SHT): ${n.shtReqs.join(', ')}`);
-    }
-    if (n.lmsChapterCount > 0) {
-      tooltipParts.push(`📚 Đã quét ${n.lmsChapterCount} chương BK-LMS`);
-    }
-
-    const posStyle = positioned
-      ? `style="left:${((n.x / stageWidth) * 100).toFixed(2)}%;top:${n.y}px;--node-accent:${esc(n.color || '#38bdf8')};"`
-      : `style="--node-accent:${esc(n.color || '#38bdf8')};"`;
-
-    return `
-      <button
-        type="button"
-        class="roadmap-map-node state-${n.nodeState}${positioned ? ' positioned' : ' compact'}${isSelected ? ' selected' : ''}"
-        data-node-code="${esc(n.code)}"
-        ${posStyle}
-        title="${esc(tooltipParts.join(' · '))}"
-      >
-        <div class="rm-node-orb">
-          ${ringHtml}
-          ${iconHtml}
-          ${n.lmsChapterCount > 0 ? `<span class="rm-lms-dot" title="${n.lmsChapterCount} chương BK-LMS">${n.lmsChapterCount}</span>` : ''}
-        </div>
-        <div class="rm-node-caption">
-          <div class="rm-node-code-line">
-            <strong>${esc(n.code)}</strong>
-            <span class="rm-node-tc">${n.credits}TC</span>
-          </div>
-          <span class="rm-node-name">${esc(n.name)}</span>
-          <div class="rm-node-badges-row">
-            ${stateBadgeHtml}
-            ${n.shtReqs && n.shtReqs.length > 0 ? `<span class="rm-sub-badge badge-sht">SHT ${esc(n.shtReqs[0])}</span>` : ''}
-          </div>
-        </div>
-      </button>
-    `;
   }
 
   function renderRoadmapDetailDrawer(mapModel) {
@@ -2523,12 +3084,12 @@ window.createStudyPlanner = function createStudyPlanner({
         </div>
 
         <div class="rm-drawer-section">
-          <div class="rm-drawer-label">Chuỗi môn Tiên quyết (TQ) &amp; Song hành (SHT)</div>
+          <div class="rm-drawer-label">Chuỗi môn Tiên quyết (TQ), Song hành (SHT) &amp; Khuyến nghị (KN)</div>
           ${prereqList.length === 0
             ? '<p class="muted" style="font-size:12px;margin:0;">Môn này không yêu cầu học phần tiên quyết — mở khóa ngay từ đầu.</p>'
             : `<div class="rm-dep-chips-wrap">${prereqList.map((p) => renderDepChip(p.code, p.type)).join('')}</div>`}
           ${node.dependents && node.dependents.length > 0 ? `
-            <div class="rm-drawer-sublabel">Mở khóa các môn học phía sau (${node.dependents.length})</div>
+            <div class="rm-drawer-sublabel">Mở khóa / Liên kết tới môn phía sau (${node.dependents.length})</div>
             <div class="rm-dep-chips-wrap">
               ${node.dependents.map((d) => renderDepChip(d.code, d.type)).join('')}
             </div>
@@ -2537,20 +3098,20 @@ window.createStudyPlanner = function createStudyPlanner({
 
         <div class="rm-drawer-section">
           <div class="row-between">
-            <div class="rm-drawer-label" style="margin:0;">📚 Chương trình BK-LMS (${chapters.length} chương)</div>
+            <div class="rm-drawer-label" style="margin:0;">📚 Học liệu BK-LMS (${chapters.length} mục)</div>
             ${chapters.length > 0
               ? `<button type="button" class="ghost-btn small-btn" id="btn-rm-open-coursehub">Mở Course Hub ›</button>`
               : `<button type="button" class="ghost-btn small-btn" id="btn-rm-open-lms">Mở BK-LMS ↗</button>`}
           </div>
           ${chapters.length === 0
-            ? '<p class="muted" style="font-size:12px;margin:6px 0 0;">Chưa quét chương BK-LMS cho môn này. Mở môn trên cổng BK-LMS rồi bấm "📚 Quét chương".</p>'
+            ? '<p class="muted" style="font-size:12px;margin:6px 0 0;">Chưa quét học liệu BK-LMS cho môn này. Mở môn trên cổng BK-LMS rồi bấm "📚 Quét môn".</p>'
             : `<div class="rm-lms-chapters-mini">
                 ${chapters.slice(0, 6).map((ch) => `
                   <div class="rm-lms-ch-row">
-                    <span>Chương ${ch.index}: ${esc(ch.title)}</span>
-                    <small>${(ch.items || []).length} mục</small>
+                    <span>${esc(ch.title)}</span>
+                    <small>${(ch.items || []).length} tệp</small>
                   </div>`).join('')}
-                ${chapters.length > 6 ? `<div class="muted" style="font-size:11px;">+ ${chapters.length - 6} chương khác trong Course Hub</div>` : ''}
+                ${chapters.length > 6 ? `<div class="muted" style="font-size:11px;">+ ${chapters.length - 6} mục khác trong Course Hub</div>` : ''}
               </div>`}
         </div>
 
@@ -2563,214 +3124,383 @@ window.createStudyPlanner = function createStudyPlanner({
     `;
   }
 
+  function renderMindmapNodeHtml(n, { dimmed = false, selected = false } = {}) {
+    const stateIcon =
+      n.nodeState === 'completed' ? '✓'
+      : n.nodeState === 'in_progress' ? '⚡'
+      : n.nodeState === 'failed' ? '↻'
+      : n.nodeState === 'locked' ? '🔒'
+      : '🔓';
+
+    const stateTag =
+      n.nodeState === 'completed' ? '<span class="rm-node-badge badge-completed">ĐẠT</span>'
+      : n.nodeState === 'in_progress' ? '<span class="rm-node-badge badge-in-progress">ĐANG HỌC</span>'
+      : n.nodeState === 'failed' ? '<span class="rm-node-badge badge-failed">HỌC LẠI</span>'
+      : n.nodeState === 'locked' ? `<span class="rm-node-badge badge-locked">TQ ${esc(n.blockedByTQ[0] || '')}</span>`
+      : '<span class="rm-node-badge badge-unlocked">MỞ</span>';
+
+    const tooltipParts = [`${n.code} — ${n.name} (${n.credits} TC)`];
+    if (n.blockedByTQ && n.blockedByTQ.length > 0) tooltipParts.push(`🔒 Tiên quyết (TQ): ${n.blockedByTQ.join(', ')}`);
+    if (n.shtReqs && n.shtReqs.length > 0) tooltipParts.push(`🔗 Song hành (SHT): ${n.shtReqs.join(', ')}`);
+    if (n.knReqs && n.knReqs.length > 0) tooltipParts.push(`💡 Khuyến nghị (KN): ${n.knReqs.join(', ')}`);
+    if (n.lmsChapterCount > 0) tooltipParts.push(`📚 Đã quét ${n.lmsChapterCount} mục BK-LMS`);
+
+    return `
+      <button
+        type="button"
+        class="roadmap-map-node mindmap-node state-${n.nodeState}${selected ? ' selected' : ''}${dimmed ? ' filter-dimmed' : ''}"
+        data-node-code="${esc(n.code)}"
+        style="left:${n.x}px;top:${n.y}px;width:${n.width}px;height:${n.height}px;--node-accent:${esc(n.color || '#38bdf8')};"
+        title="${esc(tooltipParts.join(' · '))}"
+      >
+        <div class="mm-node-top">
+          <span class="mm-node-status-icon">${stateIcon}</span>
+          <strong class="mm-node-code">${esc(n.code)}</strong>
+          <span class="rm-node-tc">${n.credits}TC</span>
+          ${n.lmsChapterCount > 0 ? `<span class="mm-lms-pill" title="${n.lmsChapterCount} mục BK-LMS">📚${n.lmsChapterCount}</span>` : ''}
+        </div>
+        <div class="mm-node-name">${esc(n.name)}</div>
+        <div class="mm-node-bottom">
+          ${stateTag}
+          ${n.shtReqs && n.shtReqs.length > 0 ? `<span class="rm-sub-badge badge-sht">SHT</span>` : ''}
+          ${n.knReqs && n.knReqs.length > 0 ? `<span class="rm-sub-badge badge-kn">KN</span>` : ''}
+        </div>
+      </button>
+    `;
+  }
+
   function renderRoadmapPathView(stickyHeaderHtml, mapModel) {
+    const mm = ui.mindmap;
     const filter = ui.roadmapStatusFilter || 'all';
     const matchesFilter = (n) => filter === 'all' || n.nodeState === filter;
-
-    const unitsHtml = mapModel.units
-      .map((u) => {
-        const visibleNodes = u.nodes.filter(matchesFilter);
-        if (filter !== 'all' && visibleNodes.length === 0) return '';
-        const collapsed = Boolean(ui.roadmapCollapsedUnits[u.id]);
-
-        let bodyHtml = '';
-        if (!collapsed) {
-          if (filter === 'all') {
-            const pathsSvg = u.connectors
-              .map(
-                (c) =>
-                  `<path class="scurve-path ${c.solid ? 'solid' : 'dashed'}" d="${c.d}" data-from="${esc(c.from)}" data-to="${esc(c.to)}" />`
-              )
-              .join('');
-            bodyHtml = `
-              <div class="roadmap-unit-stage" style="height:${u.stageHeight}px;">
-                <svg class="roadmap-unit-scurve-svg" viewBox="0 0 ${u.stageWidth} ${u.stageHeight}" preserveAspectRatio="none" aria-hidden="true">
-                  ${pathsSvg}
-                </svg>
-                ${u.nodes.map((n) => renderRoadmapNodeCard(n, { positioned: true, stageWidth: u.stageWidth })).join('')}
-              </div>
-            `;
-          } else {
-            bodyHtml = `
-              <div class="roadmap-unit-filtered-grid">
-                ${visibleNodes.map((n) => renderRoadmapNodeCard(n, { positioned: false })).join('')}
-              </div>
-            `;
-          }
-        }
-
-        return `
-          <section class="roadmap-unit-card unit-order-${((u.order - 1) % 4) + 1}${u.isCurrent ? ' current-unit' : ''}${u.allCompleted ? ' completed-unit' : ''}" id="roadmap-unit-${esc(u.id)}">
-            <header class="roadmap-unit-banner" data-toggle-unit="${esc(u.id)}" role="button" tabindex="0" aria-expanded="${!collapsed}">
-              <div class="roadmap-unit-banner-left">
-                <div class="roadmap-unit-title-line">
-                  <h3>${esc(u.label)}</h3>
-                  ${u.isCurrent ? '<span class="rm-current-pill">🎯 HỌC KỲ HIỆN TẠI</span>' : ''}
-                  ${u.allCompleted ? '<span class="rm-done-pill">✓ Hoàn tất</span>' : ''}
-                </div>
-                <div class="roadmap-unit-sub">
-                  <span>${u.completedCredits} / ${u.totalCredits} TC · ${u.percent}%</span>
-                  ${u.inProgressCredits > 0 ? `<span>· Đang học ${u.inProgressCredits} TC</span>` : ''}
-                </div>
-              </div>
-              <div class="roadmap-unit-banner-right">
-                <div class="roadmap-unit-bar"><span style="width:${u.percent}%"></span></div>
-                <span class="roadmap-unit-chevron" aria-hidden="true">${collapsed ? '▸ Mở rộng' : '▾ Thu gọn'}</span>
-              </div>
-            </header>
-            ${bodyHtml}
-          </section>
-        `;
-      })
-      .join('');
-
-    const electiveHtml = mapModel.electiveBranches
-      .map((br) => {
-        const visibleNodes = br.nodes.filter(matchesFilter);
-        if (filter !== 'all' && visibleNodes.length === 0) return '';
-        return `
-          <div class="roadmap-elec-group-card">
-            <div class="roadmap-elec-head">
-              <div>
-                <strong>🌿 ${esc(br.label)}</strong>
-                <small>Gợi ý từ ${esc(br.hintSemester)}</small>
-              </div>
-              <span class="clean-badge">${br.completedCredits} / ${br.requiredCredits} TC (${br.percent}%)</span>
-            </div>
-            <div class="roadmap-elec-bar"><span style="width:${br.percent}%"></span></div>
-            ${visibleNodes.length === 0
-              ? '<p class="muted" style="font-size:12px;margin:8px 0 0;">Chưa có môn tự chọn tự do — thêm trong chế độ 📋 Bảng → ⚙️ Tùy chỉnh.</p>'
-              : `<div class="roadmap-elec-nodes-grid">
-                  ${visibleNodes.map((n) => renderRoadmapNodeCard(n, { positioned: false })).join('')}
-                </div>`}
-          </div>
-        `;
-      })
-      .join('');
-
     const drawerHtml = renderRoadmapDetailDrawer(mapModel);
+
+    const visibleEdges = (mapModel.edges || []).filter((e) => {
+      if (e.type === 'TQ') return mm.showTQ;
+      if (e.type === 'SHT') return mm.showSHT;
+      if (e.type === 'KN') return mm.showKN;
+      return true;
+    });
+
+    const lanesHtml = (mapModel.lanes || [])
+      .map(
+        (lane) => `
+          <div class="mm-branch-lane" data-branch="${esc(lane.id)}" style="left:${lane.x}px;top:${lane.y}px;width:${lane.width}px;height:${lane.height}px;--lane-color:${esc(lane.color)};">
+            <div class="mm-branch-head">
+              <span class="mm-branch-title">${lane.icon} ${esc(lane.label)}</span>
+              <span class="mm-branch-meta">${lane.completedCredits} / ${lane.totalCredits} TC · ${lane.nodeCount} môn</span>
+            </div>
+          </div>`
+      )
+      .join('');
+
+    const edgesSvgHtml = visibleEdges
+      .map((e) => {
+        const typeCls = e.type === 'SHT' ? 'dep-curve-sht' : (e.type === 'KN' ? 'dep-curve-kn' : 'dep-curve-tq');
+        const satCls = e.satisfied ? 'edge-satisfied' : 'edge-pending';
+        const marker = e.type === 'SHT' ? 'url(#mm-arrow-sht)' : (e.type === 'KN' ? 'url(#mm-arrow-kn)' : 'url(#mm-arrow-tq)');
+        return `<path class="mm-edge ${typeCls} ${satCls}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-type="${esc(e.type)}" d="${e.d}" marker-end="${marker}" />`;
+      })
+      .join('');
+
+    const nodesHtml = Object.values(mapModel.mindmapNodes || {})
+      .map((n) =>
+        renderMindmapNodeHtml(n, {
+          dimmed: !matchesFilter(n),
+          selected: ui.selectedRoadmapCourse === n.code,
+        })
+      )
+      .join('');
+
+    const slideCls = ui.tabDirection === 'left' ? 'tab-slide-left' : 'tab-slide-right';
 
     dom.content.innerHTML = `
       ${stickyHeaderHtml}
-      <div class="roadmap-map-workspace${drawerHtml ? ' with-drawer' : ''}">
-        <div class="roadmap-path-canvas" id="roadmap-path-canvas">
-          <svg class="roadmap-dep-overlay-svg" id="roadmap-dep-overlay-svg" aria-hidden="true"></svg>
-          <div class="roadmap-map-legend">
-            <span><i class="lg-dot completed"></i> Đã đạt</span>
-            <span><i class="lg-dot in-progress"></i> Đang học</span>
-            <span><i class="lg-dot unlocked"></i> Đã mở khóa</span>
-            <span><i class="lg-dot locked"></i> Chưa mở khóa (TQ)</span>
-            <span><i class="lg-dot failed"></i> Học lại</span>
-            <span class="muted">· Di chuột vào môn để soi chuỗi TQ/SHT</span>
+      <div class="roadmap-mindmap-toolbar ${slideCls}">
+        <div class="mm-edge-toggles" role="group" aria-label="Bật tắt đường nối">
+          <button type="button" class="mm-edge-pill tq${mm.showTQ ? ' active' : ''}" data-mm-edge="showTQ">
+            <span class="mm-line-swatch solid"></span> TQ (Tiên quyết)
+          </button>
+          <button type="button" class="mm-edge-pill sht${mm.showSHT ? ' active' : ''}" data-mm-edge="showSHT">
+            <span class="mm-line-swatch dashed"></span> SHT (Song hành)
+          </button>
+          <button type="button" class="mm-edge-pill kn${mm.showKN ? ' active' : ''}" data-mm-edge="showKN">
+            <span class="mm-line-swatch dotted"></span> KN (Khuyến nghị)
+          </button>
+        </div>
+
+        <div class="mm-right-tools">
+          <input type="search" id="roadmap-mindmap-search" class="planner-text-input mm-search-input" value="${esc(mm.search)}" placeholder="Tìm mã / tên môn (Enter để bay tới)..." />
+          <div class="mm-zoom-group">
+            <button type="button" class="ghost-btn small-btn" id="btn-mm-zoom-out" title="Thu nhỏ">−</button>
+            <span class="mm-zoom-pct" id="mm-zoom-label">${Math.round(mm.zoom * 100)}%</span>
+            <button type="button" class="ghost-btn small-btn" id="btn-mm-zoom-in" title="Phóng to">+</button>
+            <button type="button" class="secondary-btn small-btn" id="btn-mm-fit" title="Thu vừa toàn bộ sơ đồ">⊡ Vừa khung</button>
           </div>
-          <div class="roadmap-map-columns">
-            <div class="roadmap-units-stack" id="roadmap-units-stack">
-              ${unitsHtml || '<div class="clean-empty">Không có môn học bắt buộc nào khớp bộ lọc trạng thái hiện tại.</div>'}
+        </div>
+      </div>
+
+      <div class="roadmap-map-workspace mindmap-workspace${drawerHtml ? ' with-drawer' : ''} ${slideCls}">
+        <div class="roadmap-mindmap-viewport" id="roadmap-mindmap-viewport" tabindex="0" aria-label="Sơ đồ Mindmap liên kết môn học (kéo để di chuyển, cuộn chuột để phóng to thu nhỏ)">
+          <div class="roadmap-mindmap-canvas" id="roadmap-mindmap-canvas" style="width:${mapModel.canvasWidth}px;height:${mapModel.canvasHeight}px;transform:translate3d(${mm.panX}px, ${mm.panY}px, 0) scale(${mm.zoom});">
+            ${lanesHtml}
+            <svg class="roadmap-dep-overlay-svg mindmap-edges-svg" id="roadmap-dep-overlay-svg" width="${mapModel.canvasWidth}" height="${mapModel.canvasHeight}" viewBox="0 0 ${mapModel.canvasWidth} ${mapModel.canvasHeight}" aria-hidden="true">
+              <defs>
+                <marker id="mm-arrow-tq" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,1 L7,4 L0,7 Z" fill="#38bdf8" />
+                </marker>
+                <marker id="mm-arrow-sht" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,1 L7,4 L0,7 Z" fill="#c084fc" />
+                </marker>
+                <marker id="mm-arrow-kn" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,1 L7,4 L0,7 Z" fill="#fbbf24" />
+                </marker>
+              </defs>
+              ${edgesSvgHtml}
+            </svg>
+            <div class="mm-nodes-layer">
+              ${nodesHtml}
             </div>
-            <aside class="roadmap-elective-branch" id="roadmap-elective-branch">
-              <div class="roadmap-elective-banner">
-                <h3>🌿 Nhánh Môn tự chọn CTĐT (24 TC)</h3>
-                <p>Hoàn thành đủ tín chỉ tự chọn theo từng nhóm A, B, C và tự do.</p>
-              </div>
-              ${electiveHtml || '<div class="clean-empty">Không có môn tự chọn nào khớp bộ lọc.</div>'}
-            </aside>
           </div>
+          <div class="mm-floating-hint">Kéo nền để di chuyển · Cuộn chuột để thu phóng · Di chuột / Bấm vào môn để soi chuỗi TQ / SHT / KN</div>
         </div>
         ${drawerHtml}
       </div>
     `;
 
-    bindRoadmapStickyHeaderEvents(mapModel);
-
-    // Collapse / Expand Semester Unit Banners
-    dom.content.querySelectorAll('[data-toggle-unit]').forEach((banner) => {
-      const toggle = () => {
-        const uid = banner.dataset.toggleUnit;
-        ui.roadmapCollapsedUnits[uid] = !ui.roadmapCollapsedUnits[uid];
-        renderRoadmap();
-      };
-      banner.addEventListener('click', toggle);
-      banner.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          toggle();
-        }
-      });
-    });
-
-    // Hover SVG TQ/SHT Dependency Chain Overlay + Click to open Course Detail Drawer
-    const canvas = document.getElementById('roadmap-path-canvas');
-    const depSvg = document.getElementById('roadmap-dep-overlay-svg');
+    const viewport = document.getElementById('roadmap-mindmap-viewport');
+    const canvas = document.getElementById('roadmap-mindmap-canvas');
+    const zoomLabel = document.getElementById('mm-zoom-label');
     const allNodeEls = Array.from(dom.content.querySelectorAll('.roadmap-map-node[data-node-code]'));
-    const nodeElMap = new Map(allNodeEls.map((elNode) => [elNode.dataset.nodeCode, elNode]));
+    const allEdgeEls = Array.from(dom.content.querySelectorAll('.mm-edge'));
 
-    const clearDepOverlay = () => {
-      if (depSvg) depSvg.innerHTML = '';
-      for (const elNode of allNodeEls) {
-        elNode.classList.remove('dep-origin', 'dep-related', 'dep-dimmed');
+    const applyTransform = (animate = false) => {
+      if (!canvas) return;
+      canvas.classList.toggle('smooth-camera', animate);
+      canvas.style.transform = `translate3d(${Math.round(mm.panX)}px, ${Math.round(mm.panY)}px, 0) scale(${mm.zoom.toFixed(3)})`;
+      if (zoomLabel) zoomLabel.textContent = `${Math.round(mm.zoom * 100)}%`;
+      if (animate) {
+        setTimeout(() => canvas && canvas.classList.remove('smooth-camera'), 320);
       }
     };
 
-    const showDepOverlay = (originCode) => {
-      if (!canvas || !depSvg) return;
-      const chain = window.traceRoadmapDependencyChain(originCode, mapModel.graph);
-      if (!chain.edges || chain.edges.length === 0) {
-        clearDepOverlay();
+    const fitToViewport = (animate = true) => {
+      if (!viewport) return;
+      const rect = viewport.getBoundingClientRect();
+      if (rect.width < 40 || rect.height < 40) return;
+      const pad = 28;
+      const scaleX = (rect.width - pad * 2) / mapModel.canvasWidth;
+      const scaleY = (rect.height - pad * 2) / mapModel.canvasHeight;
+      mm.zoom = Math.max(0.35, Math.min(1.05, Math.min(scaleX, scaleY)));
+      mm.panX = Math.max(pad, (rect.width - mapModel.canvasWidth * mm.zoom) / 2);
+      mm.panY = pad;
+      mm.initialized = true;
+      applyTransform(animate);
+    };
+
+    const centerOnNode = (code, targetZoom = null) => {
+      const node = mapModel.mindmapNodes && mapModel.mindmapNodes[code];
+      if (!node || !viewport) return;
+      const rect = viewport.getBoundingClientRect();
+      if (targetZoom) mm.zoom = Math.max(0.45, Math.min(1.5, targetZoom));
+      else mm.zoom = Math.max(0.75, Math.min(1.15, mm.zoom));
+      mm.panX = rect.width / 2 - node.cx * mm.zoom;
+      mm.panY = rect.height / 2 - node.cy * mm.zoom;
+      mm.initialized = true;
+      applyTransform(true);
+    };
+
+    const focusActiveCourses = () => {
+      const nodes = Object.values(mapModel.mindmapNodes || {});
+      const target =
+        nodes.find((n) => n.nodeState === 'in_progress') ||
+        nodes.find((n) => n.nodeState === 'failed') ||
+        nodes.find((n) => n.nodeState === 'unlocked') ||
+        nodes[0];
+      if (target) {
+        ui.selectedRoadmapCourse = target.code;
+        centerOnNode(target.code, 0.92);
+        highlightChain(target.code);
+      }
+    };
+
+    const clearChainHighlight = () => {
+      for (const elNode of allNodeEls) {
+        elNode.classList.remove('dep-origin', 'dep-related', 'dep-dimmed');
+      }
+      for (const elEdge of allEdgeEls) {
+        elEdge.classList.remove('edge-active', 'edge-dimmed');
+      }
+    };
+
+    const highlightChain = (originCode) => {
+      if (!originCode) {
+        clearChainHighlight();
         return;
       }
+      const chain = window.traceRoadmapDependencyChain(originCode, mapModel.graph, {
+        includeKN: mm.showKN,
+      });
+      const relatedSet = new Set(chain.relatedCodes || [originCode]);
+      const edgeKeySet = new Set((chain.edges || []).map((e) => `${e.from}->${e.to}:${e.type}`));
 
-      const relatedSet = new Set(chain.relatedCodes);
       for (const elNode of allNodeEls) {
         const c = elNode.dataset.nodeCode;
         elNode.classList.toggle('dep-origin', c === originCode);
         elNode.classList.toggle('dep-related', c !== originCode && relatedSet.has(c));
         elNode.classList.toggle('dep-dimmed', !relatedSet.has(c));
       }
-
-      const canvasRect = canvas.getBoundingClientRect();
-      const w = Math.max(canvas.scrollWidth, Math.round(canvasRect.width));
-      const h = Math.max(canvas.scrollHeight, Math.round(canvasRect.height));
-      depSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      depSvg.style.width = `${w}px`;
-      depSvg.style.height = `${h}px`;
-
-      const paths = [];
-      for (const edge of chain.edges) {
-        const fromEl = nodeElMap.get(edge.from);
-        const toEl = nodeElMap.get(edge.to);
-        if (!fromEl || !toEl) continue;
-        const r1 = fromEl.getBoundingClientRect();
-        const r2 = toEl.getBoundingClientRect();
-        const x1 = r1.left - canvasRect.left + r1.width / 2;
-        const y1 = r1.top - canvasRect.top + r1.height / 2;
-        const x2 = r2.left - canvasRect.left + r2.width / 2;
-        const y2 = r2.top - canvasRect.top + r2.height / 2;
-        const d = window.buildRoadmapSCurveSvgPath(x1, y1, x2, y2);
-        const cls = edge.type === 'SHT' ? 'dep-curve-sht' : 'dep-curve-tq';
-        const marker = edge.type === 'SHT' ? 'url(#rm-arrow-sht)' : 'url(#rm-arrow-tq)';
-        paths.push(`<path class="${cls}" d="${d}" marker-end="${marker}" />`);
+      for (const elEdge of allEdgeEls) {
+        const k = `${elEdge.dataset.from}->${elEdge.dataset.to}:${elEdge.dataset.type}`;
+        const active = edgeKeySet.has(k);
+        elEdge.classList.toggle('edge-active', active);
+        elEdge.classList.toggle('edge-dimmed', !active);
       }
-
-      depSvg.innerHTML = `
-        <defs>
-          <marker id="rm-arrow-tq" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-            <path d="M0,1 L7,4 L0,7 Z" fill="#38bdf8" />
-          </marker>
-          <marker id="rm-arrow-sht" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-            <path d="M0,1 L7,4 L0,7 Z" fill="#c084fc" />
-          </marker>
-        </defs>
-        ${paths.join('')}
-      `;
     };
 
+    bindRoadmapStickyHeaderEvents(mapModel, { onFocusActive: focusActiveCourses });
+
+    // Initial auto-fit on first open
+    if (!mm.initialized) {
+      requestAnimationFrame(() => fitToViewport(false));
+    }
+
+    // Re-apply highlight if a course is currently selected
+    if (ui.selectedRoadmapCourse && mapModel.mindmapNodes[ui.selectedRoadmapCourse]) {
+      highlightChain(ui.selectedRoadmapCourse);
+    }
+
+    // Edge filter toggles (TQ / SHT / KN)
+    dom.content.querySelectorAll('[data-mm-edge]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.mmEdge;
+        mm[key] = !mm[key];
+        renderRoadmap();
+      });
+    });
+
+    // Zoom controls
+    const stepZoom = (delta) => {
+      if (!viewport) return;
+      const rect = viewport.getBoundingClientRect();
+      const cx = rect.width / 2;
+      const cy = rect.height / 2;
+      const prevZoom = mm.zoom;
+      const nextZoom = Math.max(0.32, Math.min(1.65, prevZoom + delta));
+      const scaleRatio = nextZoom / prevZoom;
+      mm.panX = cx - (cx - mm.panX) * scaleRatio;
+      mm.panY = cy - (cy - mm.panY) * scaleRatio;
+      mm.zoom = nextZoom;
+      applyTransform(true);
+    };
+    const btnZoomIn = document.getElementById('btn-mm-zoom-in');
+    const btnZoomOut = document.getElementById('btn-mm-zoom-out');
+    const btnFit = document.getElementById('btn-mm-fit');
+    if (btnZoomIn) btnZoomIn.addEventListener('click', () => stepZoom(0.15));
+    if (btnZoomOut) btnZoomOut.addEventListener('click', () => stepZoom(-0.15));
+    if (btnFit) btnFit.addEventListener('click', () => fitToViewport(true));
+
+    // Search & jump to course
+    const searchInput = document.getElementById('roadmap-mindmap-search');
+    if (searchInput) {
+      const runSearchHighlight = (jumpToFirst = false) => {
+        const q = String(searchInput.value || '').trim().toLowerCase();
+        mm.search = searchInput.value;
+        if (!q) {
+          if (ui.selectedRoadmapCourse) highlightChain(ui.selectedRoadmapCourse);
+          else clearChainHighlight();
+          return;
+        }
+        const matched = Object.values(mapModel.mindmapNodes || []).filter((n) =>
+          `${n.code} ${n.name} ${n.nameEn || ''}`.toLowerCase().includes(q)
+        );
+        const matchSet = new Set(matched.map((n) => n.code));
+        for (const elNode of allNodeEls) {
+          const hit = matchSet.has(elNode.dataset.nodeCode);
+          elNode.classList.toggle('dep-origin', hit && matched[0] && elNode.dataset.nodeCode === matched[0].code);
+          elNode.classList.toggle('dep-related', hit);
+          elNode.classList.toggle('dep-dimmed', !hit);
+        }
+        if (jumpToFirst && matched[0]) {
+          ui.selectedRoadmapCourse = matched[0].code;
+          centerOnNode(matched[0].code, 0.95);
+          renderRoadmap();
+        }
+      };
+      searchInput.addEventListener('input', () => runSearchHighlight(false));
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          runSearchHighlight(true);
+        }
+      });
+    }
+
+    // Pointer Drag Pan + Wheel Zoom on Viewport
+    if (viewport) {
+      let dragging = false;
+      let dragStartX = 0;
+      let dragStartY = 0;
+      let origPanX = 0;
+      let origPanY = 0;
+
+      viewport.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target && e.target.closest && e.target.closest('.roadmap-map-node')) return;
+        dragging = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        origPanX = mm.panX;
+        origPanY = mm.panY;
+        viewport.classList.add('grabbing');
+        try { viewport.setPointerCapture(e.pointerId); } catch {}
+      });
+      viewport.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        mm.panX = origPanX + (e.clientX - dragStartX);
+        mm.panY = origPanY + (e.clientY - dragStartY);
+        applyTransform(false);
+      });
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        viewport.classList.remove('grabbing');
+      };
+      viewport.addEventListener('pointerup', endDrag);
+      viewport.addEventListener('pointercancel', endDrag);
+
+      viewport.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const rect = viewport.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const factor = e.deltaY < 0 ? 1.1 : 0.91;
+        const prevZoom = mm.zoom;
+        const nextZoom = Math.max(0.32, Math.min(1.65, prevZoom * factor));
+        const ratio = nextZoom / prevZoom;
+        mm.panX = mx - (mx - mm.panX) * ratio;
+        mm.panY = my - (my - mm.panY) * ratio;
+        mm.zoom = nextZoom;
+        applyTransform(false);
+      }, { passive: false });
+
+      viewport.addEventListener('dblclick', (e) => {
+        if (e.target && e.target.closest && e.target.closest('.roadmap-map-node')) return;
+        fitToViewport(true);
+      });
+    }
+
+    // Hover & Click events on Mindmap Nodes
     for (const elNode of allNodeEls) {
       const code = elNode.dataset.nodeCode;
-      elNode.addEventListener('mouseenter', () => showDepOverlay(code));
-      elNode.addEventListener('mouseleave', () => clearDepOverlay());
-      elNode.addEventListener('focus', () => showDepOverlay(code));
-      elNode.addEventListener('blur', () => clearDepOverlay());
-      elNode.addEventListener('click', () => {
+      elNode.addEventListener('mouseenter', () => highlightChain(code));
+      elNode.addEventListener('mouseleave', () => {
+        if (ui.selectedRoadmapCourse) highlightChain(ui.selectedRoadmapCourse);
+        else clearChainHighlight();
+      });
+      elNode.addEventListener('focus', () => highlightChain(code));
+      elNode.addEventListener('click', (e) => {
+        e.stopPropagation();
         ui.selectedRoadmapCourse = ui.selectedRoadmapCourse === code ? '' : code;
         renderRoadmap();
       });
@@ -2805,18 +3535,9 @@ window.createStudyPlanner = function createStudyPlanner({
       chip.addEventListener('click', () => {
         const targetCode = chip.dataset.jumpCourse;
         if (!targetCode || !mapModel.nodesByCode[targetCode]) return;
-        const targetNode = mapModel.nodesByCode[targetCode];
-        if (targetNode.semester && ui.roadmapCollapsedUnits[targetNode.semester]) {
-          delete ui.roadmapCollapsedUnits[targetNode.semester];
-        }
         ui.selectedRoadmapCourse = targetCode;
         renderRoadmap();
-        requestAnimationFrame(() => {
-          const elTarget = dom.content.querySelector(`.roadmap-map-node[data-node-code="${targetCode}"]`);
-          if (elTarget && typeof elTarget.scrollIntoView === 'function') {
-            elTarget.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-        });
+        requestAnimationFrame(() => centerOnNode(targetCode, 0.95));
       });
     });
 
@@ -2859,23 +3580,29 @@ window.createStudyPlanner = function createStudyPlanner({
     }
   }
 
-  function renderRoadmapBoardView(stickyHeaderHtml = '') {
+  function renderRoadmapBoardView(stickyHeaderHtml = '', mapModel = null) {
     const { state, curriculum, progress, personalizedPlan } = ui.data;
-    const roadmap = state.roadmap;
     const lp = state.learningProfile || {};
     const rules = state.customRoadmapRules || {};
     const tracksRaw = curriculum.tracks || [];
     const trackList = Array.isArray(tracksRaw)
       ? tracksRaw
       : Object.entries(tracksRaw).map(([id, v]) => ({ id, ...(v || {}) }));
-    const activeTrackId = (roadmap && roadmap.track) || (personalizedPlan && personalizedPlan.track) || 'balanced';
+    const activeTrackId = (personalizedPlan && personalizedPlan.track) || lp.track || 'balanced';
     const bottlenecks = progress.bottleneckCourses || [];
     const plan = personalizedPlan || { semesters: [], warnings: [], pinWarnings: [], dockCompulsory: [], electiveCatalog: {} };
-    const activeMode = plan.mode || lp.roadmapMode || 'ai';
     const startSem = plan.startSemester || lp.startSemester || 'HK252';
     const semLabels = (plan.semesters || []).map((s) => s.semester);
     const dockComp = Array.isArray(plan.dockCompulsory) ? plan.dockCompulsory : [];
     const elecCat = plan.electiveCatalog || {};
+
+    // Track which codes are already placed in the right-hand manual board
+    const plannedSemByCode = new Map();
+    for (const s of plan.semesters || []) {
+      for (const c of s.courseDetails || []) {
+        if (c && c.code) plannedSemByCode.set(String(c.code).toUpperCase(), s.semester);
+      }
+    }
 
     const startSemOptions = ['HK242', 'HK243', 'HK251', 'HK252', 'HK253', 'HK261', 'HK262', 'HK263', 'HK271', 'HK272', 'HK273', 'HK281'];
     if (!startSemOptions.includes(startSem)) startSemOptions.unshift(startSem);
@@ -2907,7 +3634,7 @@ window.createStudyPlanner = function createStudyPlanner({
                   const isDone = c.status === 'completed' || c.status === 'in_progress';
                   const isPlanned = c.status === 'planned';
                   const cls = isDone ? 'elec-done' : (isPlanned ? 'elec-planned' : 'elec-avail');
-                  const icon = c.status === 'completed' ? '✅ ' : (c.status === 'in_progress' ? '🔥 ' : (isPlanned ? '📌 ' : '➕ '));
+                  const icon = c.status === 'completed' ? '✅ ' : (c.status === 'in_progress' ? '⚡ ' : (isPlanned ? '📌 ' : '➕ '));
                   return `
                     <button type="button" ${!isDone ? 'draggable="true"' : ''} class="roadmap-course-chip dock-chip ${cls} ${!isDone ? 'btn-pin-course' : ''}" data-code="${esc(c.code)}" data-from-dock="1" ${isDone ? 'disabled' : ''} title="${esc(c.name)} (${c.credits} TC)">
                       <span class="chip-code">${icon}${esc(c.code)}</span>
@@ -2923,9 +3650,9 @@ window.createStudyPlanner = function createStudyPlanner({
       <div class="planner-reveal-panel roadmap-drawer-panel">
         <div class="planner-card">
           <div class="planner-card-head">
-            <h3>⚙️ Tùy chỉnh phong cách học & Kỳ học</h3>
+            <h3>⚙️ Tùy chỉnh Kỳ học &amp; Môn tự chọn tự do</h3>
             <div class="planner-btn-row">
-              <button type="button" id="btn-save-learning-profile" class="primary-btn small-btn">Lưu & Tối ưu</button>
+              <button type="button" id="btn-save-learning-profile" class="primary-btn small-btn">Lưu cấu hình</button>
               <button type="button" id="btn-reset-roadmap" class="ghost-btn small-btn" title="Đặt lại các môn tự ghim">Đặt lại</button>
               <button type="button" class="ghost-btn small-btn btn-close-roadmap-drawer" aria-label="Đóng">✕</button>
             </div>
@@ -2945,53 +3672,24 @@ window.createStudyPlanner = function createStudyPlanner({
               </select>
             </label>
             <label class="lp-field">
-              <span>Đại cương / Chính trị</span>
-              <select id="lp-gened-strategy" class="split-select">
-                <option value="flexible" ${lp.genEdStrategy === 'flexible' ? 'selected' : ''}>Linh hoạt</option>
-                <option value="defer" ${lp.genEdStrategy === 'defer' ? 'selected' : ''}>Đẩy về kỳ cuối</option>
-                <option value="spread" ${lp.genEdStrategy === 'spread' ? 'selected' : ''}>Rải đều (≤ 2 môn/kỳ)</option>
-                <option value="early" ${lp.genEdStrategy === 'early' ? 'selected' : ''}>Học sớm</option>
-              </select>
-            </label>
-            <label class="lp-field">
-              <span>Mục tiêu tốt nghiệp</span>
-              <select id="lp-grad-goal" class="split-select">
-                <option value="standard" ${lp.graduationGoal === 'standard' ? 'selected' : ''}>Đúng hạn (4 năm)</option>
-                <option value="early" ${lp.graduationGoal === 'early' ? 'selected' : ''}>Sớm (3.5 năm)</option>
-                <option value="high_gpa" ${lp.graduationGoal === 'high_gpa' ? 'selected' : ''}>Nhịp nhẹ (≤ 15 TC/kỳ)</option>
-              </select>
-            </label>
-            <label class="lp-field">
               <span>TC mục tiêu / kỳ chính</span>
               <input type="number" id="roadmap-credits" class="planner-num-input" min="10" max="24" value="${lp.targetCreditsMainTerm || 16}" />
             </label>
             <label class="lp-field">
-              <span>Tối đa môn nặng / kỳ</span>
-              <input type="number" id="lp-max-heavy" class="planner-num-input" min="1" max="5" value="${lp.maxHeavyPerTerm || 2}" />
+              <span>Thêm học kỳ chính / Hè</span>
+              <div class="planner-btn-row" style="gap:6px;">
+                <select id="add-extra-sem-select" class="split-select" style="flex:1;">
+                  <optgroup label="Học kỳ chính">
+                    ${availMain.map((s) => `<option value="${s}">📘 ${s}</option>`).join('')}
+                  </optgroup>
+                  <optgroup label="Học kỳ Hè">
+                    ${availSummer.map((s) => `<option value="${s} (Hè)">☀️ ${s} (Hè)</option>`).join('')}
+                  </optgroup>
+                </select>
+                <button type="button" id="btn-add-extra-term" class="secondary-btn small-btn">+ Thêm</button>
+              </div>
             </label>
           </div>
-
-          <div class="roadmap-settings-extra">
-            <label class="planner-inline-toggle">
-              <input type="checkbox" id="lp-enable-summer" ${lp.enableSummerTerm ? 'checked' : ''} />
-              <span>Tự sinh Kỳ Hè hàng năm</span>
-              <input type="number" id="lp-summer-credits" class="planner-num-input" min="2" max="12" value="${lp.targetCreditsSummer || 6}" style="width:58px;" />
-              <span class="muted">TC</span>
-            </label>
-            <div class="planner-btn-row">
-              <select id="add-extra-sem-select" class="split-select">
-                <optgroup label="Học kỳ chính">
-                  ${availMain.map((s) => `<option value="${s}">📘 ${s}</option>`).join('')}
-                </optgroup>
-                <optgroup label="Học kỳ Hè">
-                  ${availSummer.map((s) => `<option value="${s} (Hè)">☀️ ${s} (Hè)</option>`).join('')}
-                </optgroup>
-              </select>
-              <button type="button" id="btn-add-extra-term" class="secondary-btn small-btn">+ Thêm học kỳ</button>
-            </div>
-          </div>
-
-          <input type="text" id="roadmap-goal" class="planner-text-input" style="margin-top:10px;width:100%;" value="${esc(lp.customNotes || '')}" placeholder="Ghi chú riêng cho AI (VD: Ưu tiên môn RTL trước năm 3, rải đại cương sang kỳ Hè...)" />
 
           <div class="roadmap-custom-course-sub">
             <div class="muted" style="font-size:12px;font-weight:600;margin-bottom:6px;">➕ Thêm môn ngoài khung / Tự chọn tự do</div>
@@ -3044,20 +3742,96 @@ window.createStudyPlanner = function createStudyPlanner({
         </div>
       </div>` : '';
 
+    // Build Fixed Read-Only CTĐT mẫu column (when side-by-side comparison is ON)
+    const renderFixedCtdtReferenceCol = () => {
+      if (!ui.boardCompareCtdt) return '';
+      const units = (mapModel && Array.isArray(mapModel.units)) ? mapModel.units : [];
+      const elecBranches = (mapModel && Array.isArray(mapModel.electiveBranches)) ? mapModel.electiveBranches : [];
+
+      const renderRefChip = (n) => {
+        const isDone = n.nodeState === 'completed';
+        const isInProg = n.nodeState === 'in_progress';
+        const plannedIn = plannedSemByCode.get(n.code) || '';
+        const canDrag = !isDone && !isInProg;
+        const badge = isDone
+          ? '<span class="ctdt-ref-st st-done">✓ Đạt</span>'
+          : isInProg
+            ? '<span class="ctdt-ref-st st-prog">⚡ Đang học</span>'
+            : plannedIn
+              ? `<span class="ctdt-ref-st st-plan">📌 ${esc(plannedIn)}</span>`
+              : '<span class="ctdt-ref-st st-todo">Kéo ⇢</span>';
+
+        return `
+          <button
+            type="button"
+            ${canDrag ? 'draggable="true"' : ''}
+            class="roadmap-course-chip ctdt-ref-chip${isDone ? ' elec-done' : ''}${isInProg ? ' ctdt-in-progress' : ''}${plannedIn ? ' elec-planned' : ''}${canDrag ? ' btn-pin-course' : ''}"
+            data-code="${esc(n.code)}"
+            data-from-ctdt="1"
+            ${!canDrag ? 'disabled' : ''}
+            title="${esc(n.code)} — ${esc(n.name)} (${n.credits} TC)${canDrag ? ' · Kéo thả sang bảng tự xếp bên phải' : ''}"
+          >
+            <span class="chip-code">${esc(n.code)}</span>
+            <span class="chip-name">${esc(n.name)}</span>
+            <span class="chip-tc">${n.credits}TC</span>
+            ${badge}
+          </button>`;
+      };
+
+      return `
+        <aside class="roadmap-ctdt-reference-col" id="roadmap-ctdt-reference-col" aria-label="Chương trình đào tạo mẫu cố định">
+          <div class="ctdt-ref-col-head">
+            <div>
+              <h4>📖 CTĐT mẫu (TKVM K2024 · Cố định)</h4>
+              <small class="muted">Đối chiếu &amp; kéo thả trực tiếp môn chưa học sang cột bên phải</small>
+            </div>
+            <span class="clean-badge">132 TC</span>
+          </div>
+          <div class="ctdt-ref-scroll">
+            ${units.map((u) => `
+              <div class="ctdt-ref-sem-block">
+                <div class="ctdt-ref-sem-head">
+                  <strong>${esc(u.label)}</strong>
+                  <span>${u.completedCredits}/${u.totalCredits} TC</span>
+                </div>
+                <div class="ctdt-ref-chip-list">
+                  ${(u.nodes || []).map(renderRefChip).join('')}
+                </div>
+              </div>`).join('')}
+            ${elecBranches.map((br) => `
+              <div class="ctdt-ref-sem-block elective">
+                <div class="ctdt-ref-sem-head">
+                  <strong>🌿 ${esc(br.label)}</strong>
+                  <span>${br.completedCredits}/${br.requiredCredits} TC</span>
+                </div>
+                <div class="ctdt-ref-chip-list">
+                  ${(br.nodes || []).length === 0
+                    ? '<span class="muted" style="font-size:11.5px;">Thêm môn tự do trong ⚙️ Tùy chỉnh</span>'
+                    : br.nodes.map(renderRefChip).join('')}
+                </div>
+              </div>`).join('')}
+          </div>
+        </aside>
+      `;
+    };
+
+    const slideCls = ui.tabDirection === 'left' ? 'tab-slide-left' : 'tab-slide-right';
+
     dom.content.innerHTML = `
       ${stickyHeaderHtml}
-      <div class="roadmap-toolbar-clean">
-        <div class="segmented-pill-group">
-          <button type="button" class="seg-btn ${activeMode === 'ai' ? 'active' : ''} btn-roadmap-mode" data-mode="ai">AI tối ưu</button>
-          <button type="button" class="seg-btn ${activeMode === 'curriculum' ? 'active' : ''} btn-roadmap-mode" data-mode="curriculum">CTĐT mẫu</button>
-          <button type="button" class="seg-btn ${activeMode === 'manual' ? 'active' : ''} btn-roadmap-mode" data-mode="manual">Tự kéo-thả</button>
+      <div class="roadmap-toolbar-clean ${slideCls}">
+        <div class="planner-btn-row">
+          <button type="button" id="btn-board-compare-ctdt" class="secondary-btn small-btn${ui.boardCompareCtdt ? ' active-toggle' : ''}" title="Bật/tắt đối chiếu song song Chương trình đào tạo mẫu cố định">
+            📖 So sánh CTĐT mẫu ${ui.boardCompareCtdt ? '● Bật' : '○ Tắt'}
+          </button>
+          <span class="muted" style="font-size:12px;">Kéo môn từ CTĐT mẫu hoặc Kho môn thả vào bất kỳ học kỳ nào</span>
         </div>
 
         <div class="planner-btn-row">
           <button type="button" class="secondary-btn small-btn btn-roadmap-drawer ${ui.roadmapDrawer === 'settings' ? 'active' : ''}" data-drawer="settings">⚙️ Tùy chỉnh</button>
           <button type="button" class="secondary-btn small-btn btn-roadmap-drawer ${ui.roadmapDrawer === 'dock' ? 'active' : ''}" data-drawer="dock">📦 Kho môn${dockComp.length ? ` (${dockComp.length})` : ''}</button>
           <div class="roadmap-add-sem-menu-wrap" id="roadmap-add-sem-wrap">
-            <button type="button" id="btn-roadmap-add-sem-trigger" class="secondary-btn small-btn">+ Thêm học kỳ ▾</button>
+            <button type="button" id="btn-roadmap-add-sem-trigger" class="primary-btn small-btn">+ Thêm học kỳ ▾</button>
             <div class="roadmap-add-sem-popover" id="roadmap-add-sem-popover">
               <div class="add-sem-group-label">Học kỳ chính</div>
               <div class="add-sem-grid">
@@ -3069,15 +3843,14 @@ window.createStudyPlanner = function createStudyPlanner({
               </div>
             </div>
           </div>
-          <button type="button" id="btn-gen-roadmap" class="primary-btn small-btn">✨ AI</button>
         </div>
       </div>
 
       ${settingsDrawerHtml}
       ${dockDrawerHtml}
 
-      <div class="roadmap-canvas-meta">
-        <span><strong>${(plan.semesters || []).length} học kỳ</strong> · ${totalPlannedTc} tín chỉ · Bắt đầu ${esc(startSem)}</span>
+      <div class="roadmap-canvas-meta ${slideCls}">
+        <span><strong>${(plan.semesters || []).length} học kỳ dự kiến</strong> · ${totalPlannedTc} tín chỉ · Bắt đầu ${esc(startSem)}</span>
         ${bottlenecks.length ? `<span class="clean-badge warn">Nút cổ chai: ${bottlenecks.slice(0, 4).map((b) => esc(typeof b === 'string' ? b : b.code)).join(', ')}</span>` : ''}
       </div>
 
@@ -3115,65 +3888,51 @@ window.createStudyPlanner = function createStudyPlanner({
           }
         }
         return `
-      <div class="roadmap-sem-grid">
-        ${(plan.semesters || []).map((sem) => `
-          <div class="roadmap-sem-card ${sem.isSummer ? 'summer' : ''}" data-drop-sem="${esc(sem.semester)}">
-            <div class="roadmap-sem-head">
-              <strong>${sem.isSummer ? '☀️ ' : ''}${esc(sem.semester)}</strong>
-              <div class="planner-btn-row">
-                <span class="clean-badge">${sem.totalCredits || 0} TC</span>
-                ${(sem.courseDetails || []).length === 0 ? `<button type="button" class="btn-remove-sem" data-sem="${esc(sem.semester)}" title="Xóa học kỳ trống">✕</button>` : ''}
-              </div>
+        <div class="roadmap-board-split${ui.boardCompareCtdt ? ' split-active' : ''} ${slideCls}">
+          ${renderFixedCtdtReferenceCol()}
+          <div class="roadmap-manual-board-col" id="roadmap-manual-board-col">
+            <div class="roadmap-sem-grid">
+              ${(plan.semesters || []).map((sem) => `
+                <div class="roadmap-sem-card ${sem.isSummer ? 'summer' : ''}" data-drop-sem="${esc(sem.semester)}">
+                  <div class="roadmap-sem-head">
+                    <strong>${sem.isSummer ? '☀️ ' : ''}${esc(sem.semester)}</strong>
+                    <div class="planner-btn-row">
+                      <span class="clean-badge">${sem.totalCredits || 0} TC</span>
+                      ${(sem.courseDetails || []).length === 0 ? `<button type="button" class="btn-remove-sem" data-sem="${esc(sem.semester)}" title="Xóa học kỳ trống">✕</button>` : ''}
+                    </div>
+                  </div>
+                  <div class="roadmap-course-list">
+                    ${(sem.courseDetails || []).length === 0
+                      ? '<div class="roadmap-empty-drop">Kéo môn từ CTĐT mẫu hoặc Kho môn vào đây</div>'
+                      : (sem.courseDetails || []).map((c) => {
+                          const warns = pinWarnByCode.get(c.code) || [];
+                          const warnTitle = warns.length ? `\n⚠️ ${warns.join(' · ')}` : '';
+                          const isMoving = ui.movingCourseCode === c.code;
+                          return `
+                          <button type="button" draggable="true" class="roadmap-course-chip btn-pin-course ${c.pinned ? 'pinned' : ''} ${c.isRetake ? 'retake-active' : ''} ${c.isCustom ? 'custom-course' : ''} ${c.electiveGroup ? 'elec-planned' : ''} ${warns.length ? 'chip-warn' : ''} ${isMoving ? 'moving-selected' : ''}" data-code="${esc(c.code)}" data-sem="${esc(sem.semester)}" title="${esc(c.name)} (${c.credits} TC)${esc(warnTitle)}">
+                            <span class="chip-code">${warns.length ? '⚠️ ' : ''}${c.pinned ? '📌 ' : ''}${c.isRetake ? '🔄 ' : ''}${c.isCustom ? '✨ ' : ''}${esc(c.code)}</span>
+                            <span class="chip-name">${esc(c.name)}</span>
+                            <span class="chip-tc">${c.credits}TC</span>
+                          </button>`;
+                        }).join('')}
+                  </div>
+                </div>`).join('')}
             </div>
-            <div class="roadmap-course-list">
-              ${(sem.courseDetails || []).length === 0
-                ? '<div class="roadmap-empty-drop">Kéo môn vào đây</div>'
-                : (sem.courseDetails || []).map((c) => {
-                    const warns = pinWarnByCode.get(c.code) || [];
-                    const warnTitle = warns.length ? `\n⚠️ ${warns.join(' · ')}` : '';
-                    const isMoving = ui.movingCourseCode === c.code;
-                    return `
-                    <button type="button" draggable="true" class="roadmap-course-chip btn-pin-course ${c.pinned ? 'pinned' : ''} ${c.isRetake ? 'retake-active' : ''} ${c.isCustom ? 'custom-course' : ''} ${c.electiveGroup ? 'elec-planned' : ''} ${warns.length ? 'chip-warn' : ''} ${isMoving ? 'moving-selected' : ''}" data-code="${esc(c.code)}" data-sem="${esc(sem.semester)}" title="${esc(c.name)} (${c.credits} TC)${esc(warnTitle)}">
-                      <span class="chip-code">${warns.length ? '⚠️ ' : ''}${c.pinned ? '📌 ' : ''}${c.isRetake ? '🔄 ' : ''}${c.isCustom ? '✨ ' : ''}${esc(c.code)}</span>
-                      <span class="chip-name">${esc(c.name)}</span>
-                      <span class="chip-tc">${c.credits}TC</span>
-                    </button>`;
-                  }).join('')}
-            </div>
-          </div>`).join('')}
-      </div>`;
-      })()}
-
-      ${roadmap && roadmap.summary ? `
-        <div class="planner-card" style="margin-top:14px;">
-          <div class="planner-card-head">
-            <h3>✨ Nhận xét từ AI</h3>
           </div>
-          <p style="margin:0 0 8px;font-size:13px;line-height:1.55;">${esc(roadmap.summary)}</p>
-          ${Array.isArray(roadmap.styleAdvice) && roadmap.styleAdvice.length ? `<ul class="planner-insights-list">${roadmap.styleAdvice.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
-        </div>` : ''}
+        </div>`;
+      })()}
     `;
 
     const readVal = (id, fallback) => {
       const el = document.getElementById(id);
       return el ? el.value : fallback;
     };
-    const readChecked = (id, fallback) => {
-      const el = document.getElementById(id);
-      return el ? Boolean(el.checked) : Boolean(fallback);
-    };
 
-    const collectProfilePatch = (modeOverride) => ({
-      roadmapMode: modeOverride || activeMode,
+    const collectProfilePatch = () => ({
+      roadmapMode: 'manual',
       track: readVal('roadmap-track', activeTrackId),
       startSemester: readVal('lp-start-semester', startSem),
       targetCreditsMainTerm: Number(readVal('roadmap-credits', lp.targetCreditsMainTerm || 16)) || 16,
-      enableSummerTerm: readChecked('lp-enable-summer', lp.enableSummerTerm),
-      targetCreditsSummer: Number(readVal('lp-summer-credits', lp.targetCreditsSummer || 6)) || 6,
-      genEdStrategy: readVal('lp-gened-strategy', lp.genEdStrategy || 'flexible'),
-      graduationGoal: readVal('lp-grad-goal', lp.graduationGoal || 'standard'),
-      maxHeavyPerTerm: Number(readVal('lp-max-heavy', lp.maxHeavyPerTerm || 2)) || 2,
-      customNotes: String(readVal('roadmap-goal', lp.customNotes || '')).trim(),
     });
 
     const moveCourseToSemester = async (code, targetSem) => {
@@ -3208,6 +3967,14 @@ window.createStudyPlanner = function createStudyPlanner({
       }
     };
 
+    const btnCompare = document.getElementById('btn-board-compare-ctdt');
+    if (btnCompare) {
+      btnCompare.addEventListener('click', () => {
+        ui.boardCompareCtdt = !ui.boardCompareCtdt;
+        renderRoadmap();
+      });
+    }
+
     dom.content.querySelectorAll('.btn-roadmap-drawer').forEach((btn) => {
       btn.addEventListener('click', () => {
         const d = btn.dataset.drawer;
@@ -3220,29 +3987,6 @@ window.createStudyPlanner = function createStudyPlanner({
       btn.addEventListener('click', () => {
         ui.roadmapDrawer = '';
         renderRoadmap();
-      });
-    });
-
-    dom.content.querySelectorAll('.btn-roadmap-mode').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const nextMode = btn.dataset.mode;
-        const res = await window.mybk.plannerUpdateLearningProfile(collectProfilePatch(nextMode));
-        if (res && res.ok) {
-          ui.data = res.data;
-          if (nextMode === 'manual') {
-            ui.dockTab = 'compulsory';
-            ui.roadmapDrawer = 'dock';
-          }
-          showToast(
-            nextMode === 'curriculum'
-              ? 'Đã chuyển sang CTĐT mẫu'
-              : nextMode === 'manual'
-                ? 'Chế độ Tự kéo-thả — kéo môn từ Kho môn vào kỳ'
-                : 'Đã chuyển sang chế độ AI tối ưu',
-            'success'
-          );
-          renderRoadmap();
-        }
       });
     });
 
@@ -3344,32 +4088,8 @@ window.createStudyPlanner = function createStudyPlanner({
         if (res && res.ok) {
           ui.data = res.data;
           ui.roadmapDrawer = '';
-          showToast('Đã lưu và tối ưu lại lộ trình', 'success');
+          showToast('Đã lưu cấu hình lộ trình', 'success');
           renderRoadmap();
-        }
-      });
-    }
-
-    const genBtn = document.getElementById('btn-gen-roadmap');
-    if (genBtn) {
-      genBtn.addEventListener('click', async () => {
-        genBtn.disabled = true;
-        genBtn.textContent = '✨ Đang chạy...';
-        const patch = collectProfilePatch();
-        await window.mybk.plannerUpdateLearningProfile(patch);
-        const res = await window.mybk.plannerGenerateRoadmap({
-          track: readVal('roadmap-track', activeTrackId),
-          targetCreditsPerTerm: patch.targetCreditsMainTerm,
-          goal: patch.customNotes,
-        });
-        if (res && res.ok) {
-          ui.data = res.data;
-          showToast('AI đã cập nhật lộ trình học', 'success');
-          renderRoadmap();
-        } else {
-          genBtn.disabled = false;
-          genBtn.textContent = '✨ AI';
-          showToast((res && res.error) || 'Không thể lập lộ trình AI.', 'error');
         }
       });
     }
@@ -3481,7 +4201,7 @@ window.createStudyPlanner = function createStudyPlanner({
       });
     });
 
-    bindRoadmapStickyHeaderEvents(null);
+    bindRoadmapStickyHeaderEvents(mapModel);
   }
 
   // --- TAB 4: XẾP LỊCH ĐKMH ---
@@ -4087,8 +4807,13 @@ window.createStudyPlanner = function createStudyPlanner({
         const btn = e.target.closest('.planner-tab-btn');
         if (!btn) return;
         closeSyncMenu();
-        ui.activeTab = btn.dataset.tab;
+        setActiveTab(btn.dataset.tab);
         render();
+      });
+      window.addEventListener('resize', () => {
+        if (dom.root && !dom.root.classList.contains('hidden')) {
+          updateTabIndicator();
+        }
       });
     }
 
@@ -4270,6 +4995,30 @@ window.createStudyPlanner = function createStudyPlanner({
         }
       });
     }
+    if (typeof window.mybk.onCourseHubScanProgress === 'function') {
+      window.mybk.onCourseHubScanProgress((prog) => {
+        ui.courseHub.scanProgress = prog || null;
+        if (dom.root && !dom.root.classList.contains('hidden') && ui.activeTab === 'coursehub') {
+          const banner = document.getElementById('coursehub-scan-progress');
+          if (!prog && banner) {
+            banner.remove();
+          } else if (prog && banner) {
+            const pct = prog.total > 0 ? Math.min(100, Math.round((prog.current / prog.total) * 100)) : 20;
+            const label = prog.status === 'ai'
+              ? '✨ AI đang đọc tóm tắt & phân loại từng tệp vào 5 thể loại...'
+              : (prog.total > 1 ? `📖 Đang đọc tệp ${prog.current}/${prog.total}: ${prog.title || ''}` : (prog.title || 'Đang quét học liệu BK-LMS...'));
+            const span = banner.querySelector('.ch-prog-top span');
+            const strong = banner.querySelector('.ch-prog-top strong');
+            const bar = banner.querySelector('.stat-bar span');
+            if (span) span.textContent = label;
+            if (strong) strong.textContent = `${pct}%`;
+            if (bar) bar.style.width = `${Math.max(8, pct)}%`;
+          } else if (prog) {
+            renderCourseHub();
+          }
+        }
+      });
+    }
     syncSelectorBadgeInMenu();
   }
 
@@ -4283,9 +5032,9 @@ window.createStudyPlanner = function createStudyPlanner({
 
   function openTab(tabId, panelKey = null) {
     if (tabId && ['overview', 'coursehub', 'roadmap', 'dkmh', 'reminders'].includes(tabId)) {
-      ui.activeTab = tabId;
+      setActiveTab(tabId);
     } else if (tabId === 'courses') {
-      ui.activeTab = 'coursehub';
+      setActiveTab('coursehub');
     }
     if (ui.activeTab === 'coursehub' && panelKey) {
       ui.courseHub.selectedCode = String(panelKey).trim().toUpperCase();

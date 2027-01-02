@@ -481,6 +481,10 @@ function applyMusicUI(music) {
   if (el.btnMusicPlayModal) {
     el.btnMusicPlayModal.textContent = state.musicPlaying ? '⏸ Tạm dừng' : '▶ Phát nhạc';
   }
+  const liveMusicPill = document.getElementById('toolbox-live-music');
+  if (liveMusicPill) {
+    liveMusicPill.classList.toggle('hidden', !state.musicPlaying);
+  }
 }
 
 async function toggleMusicPlayback() {
@@ -871,7 +875,18 @@ function bindEvents() {
   el.btnForward.addEventListener('click', () => window.mybk.navigateAction('forward'));
   el.btnReload.addEventListener('click', () => window.mybk.navigateAction('reload'));
   el.btnHome.addEventListener('click', () => window.mybk.navigateAction('home'));
-  el.btnExternal.addEventListener('click', () => window.mybk.openExternal());
+  el.btnExternal.addEventListener('click', () => {
+    if (studyTools && typeof studyTools.closePopovers === 'function') studyTools.closePopovers();
+    window.mybk.openExternal();
+  });
+  const liveMusicPill = document.getElementById('toolbox-live-music');
+  if (liveMusicPill) {
+    liveMusicPill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const btnTb = document.getElementById('btn-toolbox-toggle');
+      if (btnTb) btnTb.click();
+    });
+  }
 
   // Collapsible MyBK parent group button
   el.btnMyBkGroup.addEventListener('click', async (event) => {
@@ -1579,20 +1594,20 @@ function buildCommandCatalog() {
       id: 'planner:roadmap',
       group: 'Lộ trình & ĐKMH',
       icon: '🗺️',
-      title: 'Bản đồ Lộ trình 132 TC (Duolingo / Coddy Style)',
-      subtitle: 'Unit theo học kỳ, nhánh tự chọn, đường nối S-Curve & soi chuỗi tiên quyết TQ/SHT',
+      title: 'Mindmap Lộ trình 132 TC (Liên kết TQ / SHT / KN)',
+      subtitle: 'Sơ đồ Pan & Zoom theo 6 nhánh chuyên môn, soi chuỗi tiên quyết & kiểm tra tín chỉ',
       shortcut: '',
-      keywords: 'ban do lo trinh roadmap map 132 tc duolingo coddy tien quyet',
+      keywords: 'ban do lo trinh roadmap map mindmap 132 tc tien quyet khuyen nghi song hanh',
       run: () => openPlannerTab('roadmap', 'map'),
     },
     {
       id: 'planner:roadmap-board',
       group: 'Lộ trình & ĐKMH',
       icon: '📋',
-      title: 'Bảng Lộ trình kéo-thả (Board View + AI)',
-      subtitle: 'Kéo thả môn vào học kỳ chính / hè, kho môn & AI tối ưu',
+      title: 'Bảng Lộ trình kéo-thả & So sánh CTĐT mẫu',
+      subtitle: 'Đối chiếu song song CTĐT mẫu cố định & kéo thả môn vào học kỳ chính / hè',
       shortcut: '',
-      keywords: 'bang lo trinh roadmap board keo tha hoc ky he',
+      keywords: 'bang lo trinh roadmap board keo tha hoc ky he ctdt mau so sanh',
       run: () => openPlannerTab('roadmap', 'board'),
     },
     {

@@ -79,7 +79,7 @@ test('v6 Stage 7: styles.css has balanced braces, 3-theme parity (dark/light/ori
 
 test('v6 Stage 7: CSP & Electron 35 security invariants hold across all renderer & main JS modules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '6.0.0');
+  assert.equal(pkg.version, '6.1.0');
 
   const rendererDir = path.join(ROOT, 'src/renderer');
   const mainDir = path.join(ROOT, 'src/main');

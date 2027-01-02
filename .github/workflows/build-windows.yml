@@ -49,17 +49,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.pkg.outputs.version }}
-          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — AI Copilot, Course Hub, Bản đồ 132 TC & Flashcards SM-2 (Windows)
+          name: MyBK Desktop v${{ steps.pkg.outputs.version }} — Mindmap Tiên quyết, So sánh CTĐT, Công cụ gọn & Course Hub AI Đọc Tệp (Windows)
           body: |
             ## MyBK Desktop v${{ steps.pkg.outputs.version }} cho Windows 10/11
 
             ### Điểm mới nổi bật ở bản v${{ steps.pkg.outputs.version }}
-            - **Cài đặt 2 cột & Phím tắt tùy chỉnh (`Keybindings`)**: Chia 6 danh mục có thanh tìm kiếm trực tiếp, bộ ghi phím (Key Recorder) kiểm tra xung đột & chặn phím hệ thống, đồng bộ tức thì không cần khởi động lại app.
-            - **Sao lưu mã hóa AES-256-GCM & Remote CSS Selector Config**: Xuất/nhập toàn bộ dữ liệu người dùng có checksum SHA-256 + tự tạo `.bak` dự phòng; cập nhật bộ lọc CSS cho BK-LMS, StInfo, ĐKMH từ xa không cần build lại `.exe`.
-            - **Always-On AI Copilot (`Alt+A`) & Highlight-to-Ask (`Alt+Q`)**: Khung chat AI Liquid Glass song song trang web (co `WebContentsView` bằng `setBounds`, kéo resize mượt), streaming Gemini, Markdown + KaTeX, lưu lịch sử theo môn và bôi đen hỏi nhanh.
-            - **LMS Chapter Organizer & Course Hub**: Quét tài liệu môn BK-LMS theo chương (on-demand) + AI sắp xếp theo chương, hiển thị Accordion lọc nhanh và hỏi AI trực tiếp theo từng chương.
-            - **Bản đồ Lộ trình 132 TC (Duolingo / Coddy Style)**: Chế độ Bản đồ S-Curve SVG song song Bảng kéo-thả, 5 trạng thái môn học, rê chuột soi chuỗi `TQ`/`SHT` bằng SVG và Course Detail Drawer liên thông Split Notes / Exam Studio / AI Copilot.
-            - **Công cụ Học tập & Ôn tập nâng cao**: Máy tính Khoa học + Lập trình/Bitwise & IEEE-754 (`Alt+C`), Split Notes (`Ctrl+\`) hỗ trợ tô màu code `highlight.js` (C, Verilog/SystemVerilog, Python, R, JS) + sơ đồ **Mermaid.js** strict, **Flashcards SM-2** (`Alt+S`, lưu câu sai từ Exam Studio & Split Notes, nhắc ôn tuân thủ Quiet Hours) và **Thống kê Pomodoro 7 ngày theo môn**.
+            - **Mindmap Lộ trình 132 TC (Pan & Zoom theo 6 nhánh chuyên môn) & Sửa triệt để đếm tín chỉ**: Sơ đồ kéo-thả/phóng-to tự do nối trực tiếp mọi môn qua đường cong SVG **Tiên quyết (`TQ`)**, **Song hành (`SHT`)** và **Khuyến nghị (`KN`)**, tìm kiếm bay tới môn, soi chuỗi phụ thuộc & bảng **🔍 Kiểm tra chi tiết tín chỉ** (giữ nguyên môn đang học từ BK-LMS/TKB, loại `PE/MI/SA/SK`, giới hạn tín chỉ tự chọn chuẩn CTĐT).
+            - **Bảng Lộ trình kéo-thả & Đối chiếu song song CTĐT mẫu**: Gỡ bỏ mục *AI tối ưu* rườm rà, thêm nút **📖 So sánh CTĐT mẫu** đặt cố định CTĐT TKVM K2024 bên trái song song bảng **Tự kéo-thả** bên phải — kéo thả trực tiếp từng môn từ CTĐT mẫu sang bất kỳ học kỳ chính/hè nào.
+            - **Gọn hóa thanh tiêu đề thành Hộp `🧰 Công cụ` thống nhất**: Gom Pomodoro, Nhạc nền (kèm thanh tua), Flashcards SM-2, Chia đôi màn hình, Tải xuống, Máy tính kỹ thuật & Mở trình duyệt ngoài vào 1 popover Liquid Glass duy nhất; thanh trên cùng chỉ hiện mini-pill trạng thái khi Pomodoro/Nhạc đang chạy.
+            - **Course Hub AI Đọc Sâu Từng Tệp (PDF / DOCX / Trang LMS)**: Tự dọn nhiễu Moodle (`Collapse all`), đọc nội dung thực tế bên trong từng file bằng phiên đăng nhập BK-LMS an toàn và phân loại tự động bằng Gemini AI (có fallback offline) vào **5 thể loại học tập**: *Lý thuyết chính & Slide*, *Bài tập/Lab/Quiz*, *Tham khảo & Video*, *Điểm số & Thi cử*, *Thông báo & Khảo sát* — kèm tóm tắt 1 dòng, thẻ chương, đổi thể loại thủ công 1 chạm & chế độ xem song song *5 Thể loại ↔ Theo chương*.
+            - **Hệ thống Chuyển động Liquid Glass 60fps mượt mà**: Thanh tab có pill lướt động (`planner-tab-indicator`), chuyển tab trượt ngang theo hướng, accordion mở/đóng mượt bằng CSS Grid & hiệu ứng nhấn/di chuột trên toàn bộ nút/thẻ tương tác ở cả 3 giao diện (Tối / Sáng / Nguyên bản), tôn trọng `prefers-reduced-motion`.
 
             Chọn 1 trong 2 file bên dưới để tải về:
             - **MyBK.Desktop.Setup.${{ steps.pkg.outputs.version }}.exe** *(Khuyên dùng)*: Nhấn đúp để cập nhật đè lên bản cũ.

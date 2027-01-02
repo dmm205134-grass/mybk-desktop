@@ -722,13 +722,24 @@ function createAcademicStore(filePath) {
 
       // If this is a semester transcript sync from StInfo (with valid semester tags),
       // remove stale automated records that were previously mis-parsed (e.g. "Chưa rõ HK" / phantom F)
+      // while preserving active current-semester LMS/Timetable in_progress courses.
       if (normalizedSource === 'stinfo' && data.replaceStaleTranscript === true) {
         const incomingCodes = new Set(
           courseEntries.map((e) => (e && typeof e === 'object' ? normalizeCode(e.code) : '')).filter(Boolean)
         );
+        const activeCurrentCodes = new Set();
+        for (const lc of state.lmsCourses || []) {
+          const c = normalizeCode(lc && (lc.courseCode || lc.code));
+          if (/^[A-Z]{2}\d{4}$/.test(c)) activeCurrentCodes.add(c);
+        }
+        for (const tt of state.timetable || []) {
+          const c = normalizeCode(tt && (tt.courseCode || tt.code));
+          if (/^[A-Z]{2}\d{4}$/.test(c)) activeCurrentCodes.add(c);
+        }
         if (incomingCodes.size > 0) {
           for (const [oldCode, oldEntry] of Object.entries(state.courses)) {
             if (oldEntry && oldEntry.manualOverride === true) continue;
+            if (oldEntry && oldEntry.status === 'in_progress' && activeCurrentCodes.has(oldCode)) continue;
             if (!incomingCodes.has(oldCode)) {
               delete state.courses[oldCode];
             }
@@ -1208,6 +1219,9 @@ function createAcademicStore(filePath) {
     let gpa10Credits = 0;
     let gpa4WeightedSum = 0;
     let gpa4Credits = 0;
+    const countedCompletedCourses = [];
+    const countedInProgressCourses = [];
+    const seenInProgress = new Set();
 
     for (const entry of courseEntries) {
       if (!entry || !entry.code) continue;
@@ -1237,19 +1251,30 @@ function createAcademicStore(filePath) {
         continue;
       }
 
+      const displayName = (catalog && catalog.name) || entry.name || code;
+
       if (status === 'in_progress') {
         inProgressCredits += credits;
+        seenInProgress.add(code);
+        countedInProgressCourses.push({
+          code,
+          name: displayName,
+          credits,
+          source: entry.manualOverride ? 'manual' : 'lms',
+        });
       }
 
       // Classify credit-bearing course into Compulsory vs Group A/B/C vs Free
       if (catalog && catalog.category === 'compulsory') {
         if (status === 'completed') {
           compulsoryCompleted += credits;
+          countedCompletedCourses.push({ code, name: displayName, credits, bucket: 'compulsory' });
         }
       } else if (GROUP_A_SET.has(code)) {
         if (status === 'completed') {
           groupARawCompleted += credits;
           groupACourses.push(code);
+          countedCompletedCourses.push({ code, name: displayName, credits, bucket: 'groupA' });
         } else if (status === 'in_progress') {
           groupAInProgress += credits;
         }
@@ -1257,6 +1282,7 @@ function createAcademicStore(filePath) {
         if (status === 'completed') {
           groupBRawCompleted += credits;
           groupBCourses.push(code);
+          countedCompletedCourses.push({ code, name: displayName, credits, bucket: 'groupB' });
         } else if (status === 'in_progress') {
           groupBInProgress += credits;
         }
@@ -1264,6 +1290,7 @@ function createAcademicStore(filePath) {
         if (status === 'completed') {
           groupCRawCompleted += credits;
           groupCCourses.push(code);
+          countedCompletedCourses.push({ code, name: displayName, credits, bucket: 'groupC' });
         } else if (status === 'in_progress') {
           groupCInProgress += credits;
         }
@@ -1272,6 +1299,7 @@ function createAcademicStore(filePath) {
         if (status === 'completed') {
           freeDirectCompleted += credits;
           freeCourses.push(code);
+          countedCompletedCourses.push({ code, name: displayName, credits, bucket: 'free' });
         } else if (status === 'in_progress') {
           freeInProgress += credits;
         }
@@ -1305,6 +1333,33 @@ function createAcademicStore(filePath) {
           gpa4Credits += credits;
         }
       }
+    }
+
+    // Reconcile active LMS & Timetable courses that may not yet have an entry in state.courses
+    const extraInProgressSources = [
+      ...(Array.isArray(state.lmsCourses) ? state.lmsCourses.map((x) => ({ code: x && (x.courseCode || x.code), name: x && x.name, source: 'lms' })) : []),
+      ...(Array.isArray(state.timetable) ? state.timetable.map((x) => ({ code: x && (x.courseCode || x.code), name: x && (x.courseName || x.name), source: 'timetable' })) : []),
+    ];
+    for (const item of extraInProgressSources) {
+      const code = normalizeCode(item.code);
+      if (!/^[A-Z]{2}\d{4}$/.test(code)) continue;
+      if (completedCodes.has(code) || seenInProgress.has(code)) continue;
+      const existingCourse = state.courses && state.courses[code];
+      if (existingCourse && existingCourse.manualOverride === true && existingCourse.status !== 'in_progress') continue;
+      if (/^(PE|MI|SA|SK)\d/i.test(code)) continue;
+      const catalog = getCourseByCode(code);
+      if (catalog && (catalog.category === 'non_credit' || catalog.credits <= 0)) continue;
+      const credits = catalog ? catalog.credits : 3;
+      if (credits <= 0) continue;
+      enrolledCodes.add(code);
+      seenInProgress.add(code);
+      inProgressCredits += credits;
+      countedInProgressCourses.push({
+        code,
+        name: (catalog && catalog.name) || item.name || code,
+        credits,
+        source: item.source,
+      });
     }
 
     const reqA = ELECTIVE_RULES.groupA.requiredCredits; // 9
@@ -1388,9 +1443,13 @@ function createAcademicStore(filePath) {
 
     return {
       completedCredits,
+      calculatedCompletedCredits,
+      officialCompletedCredits: officialCredits,
       inProgressCredits,
       remainingCredits,
       totalRequired,
+      countedCompletedCourses,
+      countedInProgressCourses,
       gpa10,
       gpa4,
       electiveProgress: {

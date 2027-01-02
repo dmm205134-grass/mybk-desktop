@@ -956,6 +956,15 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
     updatePillText: document.getElementById('update-pill-text'),
     btnCheckUpdates: document.getElementById('btn-check-updates'),
 
+    btnToolboxToggle: document.getElementById('btn-toolbox-toggle'),
+    toolboxPopover: document.getElementById('toolbox-popover'),
+    btnCloseToolbox: document.getElementById('btn-close-toolbox'),
+    toolboxLivePomo: document.getElementById('toolbox-live-pomo'),
+    toolboxLivePomoTime: document.getElementById('toolbox-live-pomo-time'),
+    toolboxBadgeDot: document.getElementById('toolbox-badge-dot'),
+    btnToolboxPomoCfg: document.getElementById('btn-toolbox-pomo-cfg'),
+    btnToolboxCalc: document.getElementById('btn-toolbox-calc'),
+
     calcPanel: document.getElementById('exam-calc-panel'),
     btnCloseCalc: document.getElementById('btn-close-calc'),
     calcInput: document.getElementById('calc-expr-input'),
@@ -964,12 +973,20 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
     scratchpadInput: document.getElementById('exam-scratchpad-input'),
   };
 
+  function syncToolboxBadge() {
+    if (!dom.toolboxBadgeDot) return;
+    const dueHidden = !dom.flashcardsDueBadge || dom.flashcardsDueBadge.classList.contains('hidden');
+    const dlHidden = !dom.downloadsDot || dom.downloadsDot.classList.contains('hidden');
+    dom.toolboxBadgeDot.classList.toggle('hidden', dueHidden && dlHidden);
+  }
+
   function notifyOverlayState() {
+    const tbOpen = Boolean(dom.toolboxPopover && !dom.toolboxPopover.classList.contains('hidden'));
     const dlOpen = Boolean(dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden'));
     const pomoOpen = Boolean(dom.pomoPopover && !dom.pomoPopover.classList.contains('hidden'));
     const calcOpen = Boolean(dom.calcPanel && !dom.calcPanel.classList.contains('hidden'));
     const fcOpen = Boolean(dom.flashcardsModal && !dom.flashcardsModal.classList.contains('hidden'));
-    const anyOpen = dlOpen || pomoOpen || calcOpen || fcOpen;
+    const anyOpen = tbOpen || dlOpen || pomoOpen || calcOpen || fcOpen;
     if (typeof onOverlayChange === 'function') {
       onOverlayChange(anyOpen);
     } else if (window.mybk && typeof window.mybk.setModalOpen === 'function') {
@@ -977,9 +994,30 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
     }
   }
 
+  function setToolboxOpen(open) {
+    if (!dom.toolboxPopover) return;
+    if (open) {
+      if (dom.downloadsPopover) dom.downloadsPopover.classList.add('hidden');
+      if (dom.pomoPopover) dom.pomoPopover.classList.add('hidden');
+    }
+    dom.toolboxPopover.classList.toggle('hidden', !open);
+    if (dom.btnToolboxToggle) {
+      dom.btnToolboxToggle.classList.toggle('active', Boolean(open));
+      dom.btnToolboxToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    notifyOverlayState();
+  }
+
   function setDownloadsOpen(open) {
     if (!dom.downloadsPopover) return;
-    if (open && dom.pomoPopover) dom.pomoPopover.classList.add('hidden');
+    if (open) {
+      if (dom.pomoPopover) dom.pomoPopover.classList.add('hidden');
+      if (dom.toolboxPopover) dom.toolboxPopover.classList.add('hidden');
+      if (dom.btnToolboxToggle) {
+        dom.btnToolboxToggle.classList.remove('active');
+        dom.btnToolboxToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
     dom.downloadsPopover.classList.toggle('hidden', !open);
     notifyOverlayState();
   }
@@ -1010,7 +1048,14 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
 
   function setPomoPopoverOpen(open) {
     if (!dom.pomoPopover) return;
-    if (open && dom.downloadsPopover) dom.downloadsPopover.classList.add('hidden');
+    if (open) {
+      if (dom.downloadsPopover) dom.downloadsPopover.classList.add('hidden');
+      if (dom.toolboxPopover) dom.toolboxPopover.classList.add('hidden');
+      if (dom.btnToolboxToggle) {
+        dom.btnToolboxToggle.classList.remove('active');
+        dom.btnToolboxToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
     if (open) {
       populatePomoCourseSelect();
       if (dom.pomoFocusInput) dom.pomoFocusInput.value = String(Math.round(pomo.focusSec / 60));
@@ -1028,6 +1073,14 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
 
   function closePopovers() {
     let closed = false;
+    if (dom.toolboxPopover && !dom.toolboxPopover.classList.contains('hidden')) {
+      dom.toolboxPopover.classList.add('hidden');
+      if (dom.btnToolboxToggle) {
+        dom.btnToolboxToggle.classList.remove('active');
+        dom.btnToolboxToggle.setAttribute('aria-expanded', 'false');
+      }
+      closed = true;
+    }
     if (dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden')) {
       dom.downloadsPopover.classList.add('hidden');
       closed = true;
@@ -1089,8 +1142,9 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
     const fMin = Math.round(pomo.focusSec / 60);
     const bMin = Math.round(pomo.breakSec / 60);
     const courseTag = pomo.courseCode && pomo.courseCode !== 'GENERAL' ? ` [${pomo.courseCode}]` : '';
+    const timeText = formatMinSec(pomo.remaining);
     if (dom.pomoLabel) {
-      dom.pomoLabel.textContent = formatMinSec(pomo.remaining);
+      dom.pomoLabel.textContent = timeText;
     }
     if (dom.btnPomo) {
       dom.btnPomo.classList.toggle('running', pomo.running);
@@ -1098,6 +1152,11 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
       dom.btnPomo.title = pomo.mode === 'focus'
         ? `Pomodoro Học${courseTag} (${fMin}p · hôm nay ${pomo.todayCount} phiên) — Bấm chạy/dừng, chuột phải tuỳ chỉnh`
         : `Pomodoro Nghỉ (${bMin}p · hôm nay ${pomo.todayCount} phiên) — Bấm chạy/dừng, chuột phải tuỳ chỉnh`;
+    }
+    if (dom.toolboxLivePomo) {
+      dom.toolboxLivePomo.classList.toggle('hidden', !pomo.running);
+      dom.toolboxLivePomo.classList.toggle('break-mode', pomo.mode === 'break');
+      if (dom.toolboxLivePomoTime) dom.toolboxLivePomoTime.textContent = timeText;
     }
   }
 
@@ -1230,6 +1289,7 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
       dom.downloadsDot.classList.toggle('hidden', downloadsItems.length === 0);
       dom.downloadsDot.classList.toggle('active', hasActive);
     }
+    syncToolboxBadge();
     if (!dom.downloadsList) return;
     if (downloadsItems.length === 0) {
       dom.downloadsList.innerHTML = '<div class="dl-empty">Chưa có file tải xuống nào</div>';
@@ -1627,6 +1687,13 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
   function toggleCalcPanel(force) {
     if (!dom.calcPanel) return;
     const show = typeof force === 'boolean' ? force : dom.calcPanel.classList.contains('hidden');
+    if (show && dom.toolboxPopover) {
+      dom.toolboxPopover.classList.add('hidden');
+      if (dom.btnToolboxToggle) {
+        dom.btnToolboxToggle.classList.remove('active');
+        dom.btnToolboxToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
     dom.calcPanel.classList.toggle('hidden', !show);
     notifyOverlayState();
     if (show && dom.calcInput) dom.calcInput.focus();
@@ -1642,6 +1709,7 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
     if (dom.btnFlashcardsOpen) {
       dom.btnFlashcardsOpen.classList.toggle('has-due', due > 0);
     }
+    syncToolboxBadge();
   }
 
   function applyFlashcardsState(payload) {
@@ -1909,6 +1977,13 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
 
   async function openFlashcardsModal(initialTab = 'cards', prefillCard = null) {
     if (!dom.flashcardsModal) return;
+    if (dom.toolboxPopover) {
+      dom.toolboxPopover.classList.add('hidden');
+      if (dom.btnToolboxToggle) {
+        dom.btnToolboxToggle.classList.remove('active');
+        dom.btnToolboxToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
     if (dom.downloadsPopover) dom.downloadsPopover.classList.add('hidden');
     if (dom.pomoPopover) dom.pomoPopover.classList.add('hidden');
 
@@ -2250,22 +2325,70 @@ window.createStudyTools = function createStudyTools({ showToast, getPortals, onO
       });
     }
 
+    if (dom.btnToolboxToggle) {
+      dom.btnToolboxToggle.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const isOpen = dom.toolboxPopover && !dom.toolboxPopover.classList.contains('hidden');
+        setToolboxOpen(!isOpen);
+      });
+    }
+    if (dom.btnCloseToolbox) {
+      dom.btnCloseToolbox.addEventListener('click', () => setToolboxOpen(false));
+    }
+    if (dom.toolboxLivePomo) {
+      dom.toolboxLivePomo.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setToolboxOpen(true);
+      });
+    }
+    if (dom.btnToolboxPomoCfg) {
+      dom.btnToolboxPomoCfg.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setPomoPopoverOpen(true);
+      });
+    }
+    if (dom.btnToolboxCalc) {
+      dom.btnToolboxCalc.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCalcPanel(true);
+      });
+    }
+
     // Close popovers when clicking outside
     document.addEventListener('pointerdown', (e) => {
+      if (dom.toolboxPopover && !dom.toolboxPopover.classList.contains('hidden')) {
+        if (
+          !dom.toolboxPopover.contains(e.target) &&
+          (!dom.btnToolboxToggle || !dom.btnToolboxToggle.contains(e.target)) &&
+          (!dom.toolboxLivePomo || !dom.toolboxLivePomo.contains(e.target))
+        ) {
+          const liveMusic = document.getElementById('toolbox-live-music');
+          if (!liveMusic || !liveMusic.contains(e.target)) {
+            setToolboxOpen(false);
+          }
+        }
+      }
       if (dom.downloadsPopover && !dom.downloadsPopover.classList.contains('hidden')) {
         if (!dom.downloadsPopover.contains(e.target) && (!dom.btnDownloads || !dom.btnDownloads.contains(e.target))) {
           setDownloadsOpen(false);
         }
       }
       if (dom.pomoPopover && !dom.pomoPopover.classList.contains('hidden')) {
-        if (!dom.pomoPopover.contains(e.target) && (!dom.btnPomo || !dom.btnPomo.contains(e.target))) {
+        if (
+          !dom.pomoPopover.contains(e.target) &&
+          (!dom.btnPomo || !dom.btnPomo.contains(e.target)) &&
+          (!dom.btnToolboxPomoCfg || !dom.btnToolboxPomoCfg.contains(e.target))
+        ) {
           setPomoPopoverOpen(false);
         }
       }
     });
 
     if (dom.btnSplitToggle) {
-      dom.btnSplitToggle.addEventListener('click', () => toggleSplit());
+      dom.btnSplitToggle.addEventListener('click', () => {
+        setToolboxOpen(false);
+        toggleSplit();
+      });
     }
     if (dom.btnCloseSplit) {
       dom.btnCloseSplit.addEventListener('click', () => toggleSplit(false));

@@ -73,43 +73,9 @@
           <span id="update-pill-text">Cập nhật</span>
         </button>
 
-        <div class="pomo-controls">
-          <button id="btn-pomo-toggle" class="pill-btn pomo-pill" title="Pomodoro 25p — Bấm để chạy/dừng, chuột phải tuỳ chỉnh">
-            <span>🍅</span>
-            <span id="pomo-label">25:00</span>
-          </button>
-          <button id="btn-pomo-reset" class="mini-music-btn" title="Đặt lại Pomodoro" aria-label="Đặt lại Pomodoro">
-            <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><polyline points="3 3 3 8 8 8" /></svg>
-          </button>
-          <button id="btn-flashcards-open" class="pill-btn flashcards-pill" title="Flashcards SM-2 &amp; Thống kê Pomodoro (Alt+S)" aria-label="Mở Flashcards SM-2 và Thống kê Pomodoro">
-            <span>🃏</span>
-            <span class="fc-due-badge hidden" id="flashcards-due-badge">0</span>
-          </button>
-        </div>
-
-        <div class="music-bar-controls" id="music-bar-controls">
-          <button id="btn-music-prev" class="mini-music-btn" title="Bài trước" aria-label="Bài trước">
-            <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" /><line x1="5" y1="19" x2="5" y2="5" /></svg>
-          </button>
-          <button id="btn-music-toggle" class="pill-btn music-pill" title="Bật / Tắt nhạc nền">
-            <span class="music-dot" id="music-dot"></span>
-            <span id="music-btn-label">Nhạc</span>
-          </button>
-          <button id="btn-music-next" class="mini-music-btn" title="Bài tiếp theo" aria-label="Bài tiếp theo">
-            <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" y1="5" x2="19" y2="19" /></svg>
-          </button>
-          <div class="mini-seek-wrap" id="mini-seek-wrap" title="Kéo để tua thời lượng">
-            <input type="range" id="mini-music-seek" min="0" max="180" step="1" value="0" aria-label="Tua thời lượng nhạc" />
-            <span class="mini-seek-time" id="mini-music-time">0:00</span>
-          </div>
-          <button id="btn-music-drawer" class="mini-music-btn hidden" title="Mở / Ẩn trình phát nhỏ góc trên" aria-label="Mở trình phát nhạc">
-            <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" /></svg>
-          </button>
-        </div>
-
-        <button id="btn-scan-lms-course" class="pill-btn lms-scan-pill hidden" title="Quét & Xếp tài liệu môn BK-LMS đang mở theo chương" aria-label="Quét chương môn BK-LMS">
+        <button id="btn-scan-lms-course" class="pill-btn lms-scan-pill hidden" title="Quét & phân loại thông minh tài liệu môn BK-LMS đang mở" aria-label="Quét học liệu môn BK-LMS">
           <span>📚</span>
-          <span>Quét chương</span>
+          <span>Quét môn</span>
         </button>
 
         <button id="btn-copilot-toggle" class="pill-btn copilot-pill" title="AI Copilot (Alt+A)" aria-label="Bật hoặc tắt AI Copilot">
@@ -117,13 +83,21 @@
           <span>Copilot</span>
         </button>
 
-        <button id="btn-split-toggle" class="icon-btn" title="Chia đôi màn hình (Ctrl+\)" aria-label="Chia đôi màn hình">
-          <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><line x1="12" y1="4" x2="12" y2="20" /></svg>
+        <!-- Live mini status pills (hidden unless actively running) -->
+        <button id="toolbox-live-pomo" class="pill-btn toolbox-live-pill hidden" title="Pomodoro đang chạy — bấm để tạm dừng / mở Công cụ">
+          <span>🍅</span>
+          <span id="toolbox-live-pomo-time">25:00</span>
+        </button>
+        <button id="toolbox-live-music" class="pill-btn toolbox-live-pill music hidden" title="Nhạc nền đang phát — bấm để điều khiển">
+          <span class="music-dot live"></span>
+          <span>Nhạc</span>
         </button>
 
-        <button id="btn-downloads" class="icon-btn dl-icon-btn" title="Tệp đã tải xuống" aria-label="Tệp đã tải xuống">
-          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
-          <span class="dl-badge-dot hidden" id="downloads-dot"></span>
+        <!-- Unified Toolbox Popover Trigger -->
+        <button id="btn-toolbox-toggle" class="pill-btn toolbox-pill" title="Hộp Công cụ học tập (Pomodoro, Nhạc, Flashcards, Chia đôi, Tải xuống, Máy tính)" aria-haspopup="dialog" aria-expanded="false">
+          <span>🧰</span>
+          <span>Công cụ</span>
+          <span class="toolbox-badge-dot hidden" id="toolbox-badge-dot"></span>
         </button>
 
         <button id="btn-theme" class="pill-btn" title="Đổi giao diện (Ctrl+Shift+T)">
@@ -131,12 +105,8 @@
           <span id="theme-label">Tối</span>
         </button>
 
-        <button id="btn-external" class="icon-btn" title="Mở trang hiện tại bằng trình duyệt mặc định" aria-label="Mở bằng trình duyệt ngoài">
-          <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
-        </button>
-
         <button id="btn-settings" class="icon-btn" title="Cài đặt & Tự động đăng nhập" aria-label="Cài đặt">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
         </button>
 
         <div class="window-controls">
@@ -426,6 +396,7 @@
           </div>
 
           <div class="planner-tab-bar" id="planner-tab-bar">
+            <div class="planner-tab-indicator" id="planner-tab-indicator" aria-hidden="true"></div>
             <button type="button" class="planner-tab-btn active" data-tab="overview">Tổng quan</button>
             <button type="button" class="planner-tab-btn" data-tab="coursehub">📚 Course Hub</button>
             <button type="button" class="planner-tab-btn" data-tab="roadmap">Lộ trình</button>
@@ -606,6 +577,87 @@
           <textarea id="exam-scratchpad-input" class="scratchpad-input" rows="4" placeholder="Giấy nháp tính toán..."></textarea>
         </aside>
       </main>
+    </div>
+  </div>
+
+  <!-- Unified Study Toolbox Popover (v6.1.0) -->
+  <div class="toolbox-popover hidden" id="toolbox-popover" role="dialog" aria-label="Hộp Công cụ học tập">
+    <div class="dl-header toolbox-popover-head">
+      <strong>🧰 Công cụ học tập</strong>
+      <button type="button" id="btn-close-toolbox" class="icon-btn" title="Đóng Công cụ" aria-label="Đóng Công cụ">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+      </button>
+    </div>
+
+    <div class="toolbox-section">
+      <div class="toolbox-section-label">🍅 Pomodoro tập trung</div>
+      <div class="pomo-controls toolbox-pomo-row">
+        <button id="btn-pomo-toggle" class="pill-btn pomo-pill" title="Pomodoro 25p — Bấm để chạy/dừng, chuột phải tuỳ chỉnh">
+          <span>🍅</span>
+          <span id="pomo-label">25:00</span>
+        </button>
+        <button id="btn-pomo-reset" class="mini-music-btn" title="Đặt lại Pomodoro" aria-label="Đặt lại Pomodoro">
+          <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><polyline points="3 3 3 8 8 8" /></svg>
+        </button>
+        <button type="button" id="btn-toolbox-pomo-cfg" class="ghost-btn small-btn" title="Cài đặt phiên &amp; chọn môn Pomodoro">⚙️ Tuỳ chỉnh</button>
+      </div>
+    </div>
+
+    <div class="toolbox-section">
+      <div class="toolbox-section-label">🎵 Nhạc nền tập trung</div>
+      <div class="music-bar-controls toolbox-music-row" id="music-bar-controls">
+        <div class="toolbox-music-btns">
+          <button id="btn-music-prev" class="mini-music-btn" title="Bài trước" aria-label="Bài trước">
+            <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20" /><line x1="5" y1="19" x2="5" y2="5" /></svg>
+          </button>
+          <button id="btn-music-toggle" class="pill-btn music-pill" title="Bật / Tắt nhạc nền">
+            <span class="music-dot" id="music-dot"></span>
+            <span id="music-btn-label">Nhạc</span>
+          </button>
+          <button id="btn-music-next" class="mini-music-btn" title="Bài tiếp theo" aria-label="Bài tiếp theo">
+            <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" /><line x1="19" y1="5" x2="19" y2="19" /></svg>
+          </button>
+          <button id="btn-music-drawer" class="mini-music-btn hidden" title="Mở / Ẩn trình phát nhỏ góc trên" aria-label="Mở trình phát nhạc">
+            <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9" /></svg>
+          </button>
+        </div>
+        <div class="mini-seek-wrap toolbox-seek-wrap" id="mini-seek-wrap" title="Kéo để tua thời lượng">
+          <input type="range" id="mini-music-seek" min="0" max="180" step="1" value="0" aria-label="Tua thời lượng nhạc" />
+          <span class="mini-seek-time" id="mini-music-time">0:00</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="toolbox-section">
+      <div class="toolbox-section-label">⚡ Tiện ích nhanh</div>
+      <div class="toolbox-actions-grid">
+        <button id="btn-flashcards-open" class="toolbox-action-tile flashcards-pill" title="Flashcards SM-2 &amp; Thống kê Pomodoro (Alt+S)" aria-label="Mở Flashcards SM-2 và Thống kê Pomodoro">
+          <span class="tb-tile-icon">🃏</span>
+          <span class="tb-tile-text">Flashcards</span>
+          <span class="fc-due-badge hidden" id="flashcards-due-badge">0</span>
+        </button>
+
+        <button id="btn-split-toggle" class="toolbox-action-tile" title="Chia đôi màn hình (Ctrl+\)" aria-label="Chia đôi màn hình">
+          <span class="tb-tile-icon">🧩</span>
+          <span class="tb-tile-text">Chia đôi</span>
+        </button>
+
+        <button id="btn-downloads" class="toolbox-action-tile dl-icon-btn" title="Tệp đã tải xuống" aria-label="Tệp đã tải xuống">
+          <span class="tb-tile-icon">⬇️</span>
+          <span class="tb-tile-text">Tải xuống</span>
+          <span class="dl-badge-dot hidden" id="downloads-dot"></span>
+        </button>
+
+        <button type="button" id="btn-toolbox-calc" class="toolbox-action-tile" title="Máy tính Khoa học &amp; Lập trình (Bitwise / IEEE-754)">
+          <span class="tb-tile-icon">🧮</span>
+          <span class="tb-tile-text">Máy tính</span>
+        </button>
+
+        <button id="btn-external" class="toolbox-action-tile toolbox-action-wide" title="Mở trang hiện tại bằng trình duyệt mặc định" aria-label="Mở bằng trình duyệt ngoài">
+          <span class="tb-tile-icon">↗</span>
+          <span class="tb-tile-text">Mở trang trên trình duyệt ngoài</span>
+        </button>
+      </div>
     </div>
   </div>
 

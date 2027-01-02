@@ -81,6 +81,7 @@ const {
   buildLmsCourseScanScript,
   normalizeCourseMaterialsPayload,
   organizeCourseWithAi,
+  classifyCourseFilesWithAi,
   createCourseMaterialsStore,
 } = require('./lms-course-parser');
 const { createFlashcardsStore } = require('./flashcards-store');
@@ -1970,7 +1971,19 @@ function registerIpcHandlers() {
     return captureSelectionAndSend(action || 'ask');
   });
 
-  // Stage 4: LMS Chapter Organizer & Course Hub IPC
+  // Stage 4 + v6.1.0: LMS Deep File Reader & Course Hub IPC
+  const getAuthenticatedLmsFetch = () => {
+    try {
+      const ses = session.fromPartition(SESSION_PARTITION);
+      if (ses && typeof ses.fetch === 'function') {
+        return ses.fetch.bind(ses);
+      }
+    } catch {
+      // Fallback
+    }
+    return null;
+  };
+
   ipcMain.handle('coursehub:get-all', () => {
     if (!courseMaterialsStore) return { ok: false, error: 'Kho học liệu chưa sẵn sàng.' };
     return { ok: true, courses: courseMaterialsStore.getAll() };
@@ -2002,25 +2015,102 @@ function registerIpcHandlers() {
         };
       }
 
+      sendToShell('coursehub:scan-progress', { current: 0, total: 1, title: 'Đang đọc danh sách tài liệu trên trang BK-LMS...', status: 'scanning' });
+
       const activeSelectors = selectorConfigManager ? selectorConfigManager.getConfig().selectors : null;
       const raw = await wc.executeJavaScript(buildLmsCourseScanScript(activeSelectors), true);
       if (!raw || raw.ok === false) {
-        return { ok: false, error: (raw && raw.error) || 'Không thể đọc cấu trúc chương trên trang BK-LMS.' };
+        sendToShell('coursehub:scan-progress', null);
+        return { ok: false, error: (raw && raw.error) || 'Không thể đọc cấu trúc tài liệu trên trang BK-LMS.' };
       }
 
       const normalized = normalizeCourseMaterialsPayload(raw);
       if (!normalized.chapters || normalized.chapters.length === 0) {
+        sendToShell('coursehub:scan-progress', null);
         return {
           ok: false,
           error: 'Không tìm thấy mục/tài liệu nào trên trang môn học này. Hãy cuộn để trang tải đủ nội dung rồi thử lại.',
         };
       }
 
-      const saved = courseMaterialsStore.upsertCourse(normalized);
+      // Immediately inspect each file & classify into 5 learning categories (AI if key configured, else smart offline)
+      const apiKey = aiKeyVault ? aiKeyVault.loadApiKey() : '';
+      let finalCourse = normalized;
+      let inspectedCount = 0;
+      let usedAi = false;
+      try {
+        const clsRes = await classifyCourseFilesWithAi({
+          apiKey: apiKey || '',
+          courseData: normalized,
+          fetchWithSession: getAuthenticatedLmsFetch(),
+          onProgress: (p) => sendToShell('coursehub:scan-progress', p),
+        });
+        if (clsRes && clsRes.course) {
+          finalCourse = clsRes.course;
+          inspectedCount = clsRes.inspectedCount || 0;
+          usedAi = Boolean(clsRes.usedAi);
+        }
+      } catch {
+        // Fallback cleanly to normalized local categorization
+      }
+
+      const saved = courseMaterialsStore.upsertCourse(finalCourse);
+      sendToShell('coursehub:scan-progress', null);
+      sendToShell('coursehub:updated', { courses: saved.courses, activeCourseCode: saved.course.courseCode });
+      return {
+        ok: true,
+        course: saved.course,
+        courses: saved.courses,
+        inspectedCount,
+        usedAi,
+      };
+    } catch (err) {
+      sendToShell('coursehub:scan-progress', null);
+      return { ok: false, error: (err && err.message) || 'Quét tài liệu môn học thất bại.' };
+    }
+  });
+
+  ipcMain.handle('coursehub:deep-classify', async (_event, courseCode) => {
+    if (!courseMaterialsStore) return { ok: false, error: 'Kho học liệu chưa sẵn sàng.' };
+    const existing = courseMaterialsStore.getCourse(courseCode);
+    if (!existing) {
+      return { ok: false, error: 'Không tìm thấy dữ liệu môn học đã quét. Hãy bấm "🔍 Quét & Đọc từng tệp" trước.' };
+    }
+    const apiKey = aiKeyVault ? aiKeyVault.loadApiKey() : '';
+    try {
+      const clsRes = await classifyCourseFilesWithAi({
+        apiKey: apiKey || '',
+        courseData: existing,
+        fetchWithSession: getAuthenticatedLmsFetch(),
+        onProgress: (p) => sendToShell('coursehub:scan-progress', p),
+      });
+      const saved = courseMaterialsStore.upsertCourse(clsRes.course);
+      sendToShell('coursehub:scan-progress', null);
+      sendToShell('coursehub:updated', { courses: saved.courses, activeCourseCode: saved.course.courseCode });
+      return {
+        ok: true,
+        usedAi: clsRes.usedAi,
+        inspectedCount: clsRes.inspectedCount,
+        totalItems: clsRes.totalItems,
+        model: clsRes.model,
+        course: saved.course,
+        courses: saved.courses,
+      };
+    } catch (err) {
+      sendToShell('coursehub:scan-progress', null);
+      return { ok: false, error: (err && err.message) || 'Không thể đọc sâu & phân loại học liệu.' };
+    }
+  });
+
+  ipcMain.handle('coursehub:update-item-category', (_event, payload) => {
+    if (!courseMaterialsStore) return { ok: false, error: 'Kho học liệu chưa sẵn sàng.' };
+    try {
+      const { courseCode, url, title, category } = payload || {};
+      const saved = courseMaterialsStore.updateItemCategory(courseCode, { url, title, category });
       sendToShell('coursehub:updated', { courses: saved.courses, activeCourseCode: saved.course.courseCode });
       return { ok: true, course: saved.course, courses: saved.courses };
     } catch (err) {
-      return { ok: false, error: (err && err.message) || 'Quét tài liệu môn học thất bại.' };
+      return { ok: false, error: (err && err.message) || 'Không thể đổi thể loại tệp.' };
     }
   });
 
@@ -2036,7 +2126,7 @@ function registerIpcHandlers() {
     }
     const existing = courseMaterialsStore.getCourse(courseCode);
     if (!existing) {
-      return { ok: false, error: 'Không tìm thấy dữ liệu môn học đã quét. Hãy bấm "Quét & Xếp theo chương" trước.' };
+      return { ok: false, error: 'Không tìm thấy dữ liệu môn học đã quét. Hãy bấm "🔍 Quét & Đọc từng tệp" trước.' };
     }
     try {
       const aiRes = await organizeCourseWithAi({ apiKey, courseData: existing });

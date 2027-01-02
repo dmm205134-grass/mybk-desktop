@@ -249,9 +249,12 @@ contextBridge.exposeInMainWorld('mybk', {
     return () => ipcRenderer.removeListener('copilot:selection-action', handler);
   },
 
-  // Stage 4: LMS Chapter Organizer & Course Hub
+  // Stage 4 + v6.1.0: LMS Deep File Reader & Course Hub
   getCourseMaterials: () => ipcRenderer.invoke('coursehub:get-all'),
   scanCurrentLmsCourse: () => ipcRenderer.invoke('coursehub:scan-current'),
+  deepClassifyCourseMaterials: (courseCode) => ipcRenderer.invoke('coursehub:deep-classify', courseCode),
+  updateCourseItemCategory: (courseCode, payload) =>
+    ipcRenderer.invoke('coursehub:update-item-category', { courseCode, ...(payload || {}) }),
   aiOrganizeCourseMaterials: (courseCode) => ipcRenderer.invoke('coursehub:ai-organize', courseCode),
   deleteCourseMaterials: (courseCode) => ipcRenderer.invoke('coursehub:delete-course', courseCode),
   openLmsUrlInApp: (url) => ipcRenderer.invoke('coursehub:open-url', url),
@@ -259,6 +262,11 @@ contextBridge.exposeInMainWorld('mybk', {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('coursehub:updated', handler);
     return () => ipcRenderer.removeListener('coursehub:updated', handler);
+  },
+  onCourseHubScanProgress: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('coursehub:scan-progress', handler);
+    return () => ipcRenderer.removeListener('coursehub:scan-progress', handler);
   },
 
   // Stage 6: Spaced Repetition Flashcards (SM-2) & Pomodoro Weekly Stats
